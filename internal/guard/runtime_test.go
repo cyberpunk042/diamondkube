@@ -92,3 +92,14 @@ func TestGuardModes(t *testing.T) {
 		t.Errorf("name has %d characters", len(n))
 	}
 }
+
+// The container runtime wraps the reason in a long message, so it must not be cut before we read it.
+func TestExecErrors(t *testing.T) {
+	long := strings.Repeat("Internal error occurred: failed to start exec: ", 10)
+	if r := (execResult{stderr: long + `exec: "/bin/sh": permission denied`}); !r.denied() || r.missing() {
+		t.Error("refusal not recognised")
+	}
+	if r := (execResult{stderr: long + `exec: "/bin/bash": stat /bin/bash: no such file or directory`}); r.denied() || !r.missing() {
+		t.Error("missing program not recognised")
+	}
+}

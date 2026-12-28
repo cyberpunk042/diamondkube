@@ -34,7 +34,7 @@ const (
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR}
 
 // systemNamespaces are never checked or covered by a policy.
-var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno"}
+var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
 
 // Choices are the answers given in the wizard.
 type Choices struct {

@@ -77,7 +77,9 @@ var Guards = []Guard{
 	{
 		ID: "no-credentials", Title: "Nothing reads the app's Kubernetes credentials", Attack: "Read the app's Kubernetes credentials",
 		Why: "Stolen credentials let an attacker talk to your cluster.", severity: 9,
-		spec: map[string]any{"file": map[string]any{"matchDirectories": directories("/run/secrets/kubernetes.io/serviceaccount/")}},
+		spec: map[string]any{"file": map[string]any{"matchDirectories": directories(
+			// /var/run is a link to /run in most images, but not in small ones such as BusyBox.
+			"/run/secrets/kubernetes.io/serviceaccount/", "/var/run/secrets/kubernetes.io/serviceaccount/")}},
 		conflict: func(pod map[string]any) string {
 			spec, _ := pod["spec"].(map[string]any)
 			if sa, _ := spec["serviceAccountName"].(string); sa != "" && sa != "default" {
@@ -513,7 +515,7 @@ func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (ou
 			refused = true
 		case r.missing():
 		default:
-			return "invalid", "The test couldn't finish: " + r.reason()
+			return "invalid", "The test couldn't finish: " + shorten(r.reason())
 		}
 	}
 	if refused {
@@ -536,8 +538,12 @@ func (r execResult) reason() string {
 	if r.err != nil {
 		s = strings.TrimSpace(s + " " + r.err.Error())
 	}
+	return s
+}
+
+func shorten(s string) string {
 	if len(s) > 300 {
-		s = s[:300]
+		return s[:300] + "…"
 	}
 	return s
 }
