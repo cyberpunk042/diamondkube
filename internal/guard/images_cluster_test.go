@@ -17,9 +17,9 @@ import (
 
 // Needs a registry filled by demo/sign.sh, and the folder with its keys.
 func TestImages(t *testing.T) {
-	registry, keys := os.Getenv("IRONKUBE_TEST_REGISTRY"), os.Getenv("IRONKUBE_TEST_KEYS")
+	registry, keys := os.Getenv("DIAMONDKUBE_TEST_REGISTRY"), os.Getenv("DIAMONDKUBE_TEST_KEYS")
 	if registry == "" {
-		t.Skip("IRONKUBE_TEST_REGISTRY is not set")
+		t.Skip("DIAMONDKUBE_TEST_REGISTRY is not set")
 	}
 	key, err := os.ReadFile(filepath.Join(keys, "you.pub"))
 	if err != nil {
@@ -153,8 +153,8 @@ func TestImages(t *testing.T) {
 
 // Flux publishes images that GitHub Actions signed.
 func TestGitHubSignature(t *testing.T) {
-	if os.Getenv("IRONKUBE_TEST_GITHUB") == "" {
-		t.Skip("IRONKUBE_TEST_GITHUB is not set. It needs Sigstore's servers")
+	if os.Getenv("DIAMONDKUBE_TEST_GITHUB") == "" {
+		t.Skip("DIAMONDKUBE_TEST_GITHUB is not set. It needs Sigstore's servers")
 	}
 	c, ctx := testCluster(t)
 	const image = "ghcr.io/fluxcd/source-controller:v1.7.0"

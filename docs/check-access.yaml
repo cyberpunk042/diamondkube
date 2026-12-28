@@ -1,23 +1,23 @@
-# A read-only account for running "ironkube-wizard check" every night. It can't change anything.
+# A read-only account for running "diamondkube check" every night. It can't change anything.
 # It can read config maps, which hold the addresses apps connect to, but no secrets.
 apiVersion: v1
 kind: Namespace
-metadata: {name: ironkube-check}
+metadata: {name: diamondkube-check}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: ironkube-check, namespace: ironkube-check}
+metadata: {name: diamondkube-check, namespace: diamondkube-check}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: ironkube-check}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ironkube-check}
-subjects: [{kind: ServiceAccount, name: ironkube-check, namespace: ironkube-check}]
+metadata: {name: diamondkube-check}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: diamondkube-check}
+subjects: [{kind: ServiceAccount, name: diamondkube-check, namespace: diamondkube-check}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: ironkube-check}
+metadata: {name: diamondkube-check}
 rules:
   - apiGroups: [""]
     resources: [namespaces, nodes, pods, services, serviceaccounts, configmaps]
@@ -68,11 +68,11 @@ rules:
 # ---
 # apiVersion: rbac.authorization.k8s.io/v1
 # kind: Role
-# metadata: {name: ironkube-check, namespace: kyverno}
+# metadata: {name: diamondkube-check, namespace: kyverno}
 # rules: [{apiGroups: [""], resources: [secrets], verbs: [list]}]
 # ---
 # apiVersion: rbac.authorization.k8s.io/v1
 # kind: RoleBinding
-# metadata: {name: ironkube-check, namespace: kyverno}
-# roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ironkube-check}
-# subjects: [{kind: ServiceAccount, name: ironkube-check, namespace: ironkube-check}]
+# metadata: {name: diamondkube-check, namespace: kyverno}
+# roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: diamondkube-check}
+# subjects: [{kind: ServiceAccount, name: diamondkube-check, namespace: diamondkube-check}]

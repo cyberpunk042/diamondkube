@@ -474,7 +474,7 @@ func (c *Cluster) attackApp(ctx context.Context, w Workload, gs []Guard) []Proof
 	return out
 }
 
-const marker = "ironkube-test"
+const marker = "diamondkube-test"
 
 func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (outcome, detail string) {
 	run := func(cmd ...string) execResult { return c.exec(ctx, pod, cmd...) }

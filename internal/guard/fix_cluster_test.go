@@ -27,7 +27,7 @@ const weakApps = `{"apiVersion": "v1", "kind": "List", "items": [
 // The fixed app must start and work while the rules are on.
 func TestFixes(t *testing.T) {
 	c, ctx := testCluster(t)
-	apps, image := weakApps, os.Getenv("IRONKUBE_TEST_LATEST") // for places that can't reach the public one
+	apps, image := weakApps, os.Getenv("DIAMONDKUBE_TEST_LATEST") // for places that can't reach the public one
 	if image != "" {
 		apps = strings.ReplaceAll(apps, publicLatest, image)
 	} else {

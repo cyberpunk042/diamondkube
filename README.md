@@ -1,8 +1,10 @@
-# IronKube-Wizard
+# DiamondKube
 
-[![CI](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml)
+[![CI](https://github.com/cyberpunk042/diamondkube/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/diamondkube/actions/workflows/ci.yml)
 
-A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
+Protection for Kubernetes from every side, with the tools you already have. DiamondKube is becoming an assistant that finds your gaps and closes them, up to full zero trust. **[Read the plan](docs/plan.md).**
+
+What works today is its first feature, the **wizard**. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
 
 ![The preview step](docs/preview.png)
 
@@ -25,7 +27,7 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 You need Go 1.27, `kubectl` access to a test cluster, and Kyverno 1.20. KubeArmor 1.7 is optional. Step 2 shows the install command for both.
 
 ```bash
-go build -o ironkube-wizard .
+go build -o diamondkube .
 ```
 
 ```bash
@@ -33,7 +35,7 @@ kubectl apply -f demo/shop.yaml
 ```
 
 ```bash
-./ironkube-wizard
+./diamondkube
 ```
 
 Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
@@ -54,7 +56,7 @@ Updates that leave a pod's definition alone are never refused. So a job that alr
 
 ## Fixing the weak apps
 
-In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `ironkube-fixes` and decide what happens with them: list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
+In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `diamondkube-fixes` and decide what happens with them: list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
 
 It bases each patch on what it can find out:
 
@@ -139,25 +141,26 @@ The wizard leaves a namespace alone, and says why, in these cases:
 
 - **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
 - **Prometheus collects metrics from it**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
+- **The cluster has Istio or Linkerd.** A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [The plan](docs/plan.md#the-service-mesh) covers this.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
 
 **There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
 ## Is it still protected?
 
-Clusters change. Someone deletes a policy to fix an urgent problem, or adds an app that nothing covers. In step 7, **Save my setup** writes `ironkube.yaml` to the folder where you started the wizard. Keep it in Git, and run this next to it:
+Clusters change. Someone deletes a policy to fix an urgent problem, or adds an app that nothing covers. In step 7, **Save my setup** writes `diamondkube.yaml` to the folder where you started the wizard. Keep it in Git, and run this next to it:
 
 ```bash
-ironkube-wizard check
+diamondkube check
 ```
 
 ```text
 NOT PROTECTED: these no longer hold
   - All apps: no access to the node's files
-      The policy ironkube-no-host-files was changed: spec.validationActions[0] was "Deny" and is now "Audit".
+      The policy diamondkube-no-host-files was changed: spec.validationActions[0] was "Deny" and is now "Audit".
 
 1 protection you chose is not working on production.
-To put the saved policies back: ironkube-wizard check -restore
+To put the saved policies back: diamondkube check -restore
 ```
 
 | It says | For example | Exit code |
@@ -189,7 +192,7 @@ A scheduled job in the repository that holds the file can then use a kubeconfig 
 ## Safety
 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
-- **It only touches its own policies**, marked `app.kubernetes.io/managed-by=ironkube-wizard`. It never overwrites a policy someone else made.
+- **It only touches its own policies**, marked `app.kubernetes.io/managed-by=diamondkube`. It never overwrites a policy someone else made.
 - **It makes its policies exactly as previewed.** If someone added something to one of them, applying again removes it.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
@@ -233,19 +236,19 @@ go test ./...
 These tests change the cluster they're given, so use a disposable one with Kyverno and the demo shop:
 
 ```bash
-IRONKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
+DIAMONDKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `IRONKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys
 ```
 
-Then set `IRONKUBE_TEST_REGISTRY` to the registry and `IRONKUBE_TEST_KEYS` to that folder. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
+Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS` to that folder. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
 
 ```bash
-go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e
+go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 ```
 
 After changing the interface, rebuild its styles:

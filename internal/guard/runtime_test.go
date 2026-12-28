@@ -76,7 +76,7 @@ func TestGuardModes(t *testing.T) {
 	if got := modes(w, Choices{Runtime: RuntimeWatch}, nil); got != "Watch Watch Watch Watch" {
 		t.Errorf("watch: %s", got)
 	}
-	if got := modes(w, Choices{Runtime: RuntimeBlock}, Seen{"shop/ironkube-no-shell-deployment-web": "/bin/sh"}); got != "Block Block Watch Block" {
+	if got := modes(w, Choices{Runtime: RuntimeBlock}, Seen{"shop/diamondkube-no-shell-deployment-web": "/bin/sh"}); got != "Block Block Watch Block" {
 		t.Errorf("seen using a shell: %s", got)
 	}
 	if got := modes(w, Choices{Runtime: RuntimeBlock, AuditNamespaces: []string{"shop"}}, nil); got != "Watch Watch Watch Watch" {

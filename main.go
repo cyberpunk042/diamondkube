@@ -1,4 +1,4 @@
-// Command ironkube-wizard is a guided setup for Kubernetes security. It runs on your computer.
+// Command diamondkube is a guided setup for Kubernetes security. It runs on your computer.
 package main
 
 import (
@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cyberpunk042/ironkube-wizard/internal/guard"
-	"github.com/cyberpunk042/ironkube-wizard/internal/web"
+	"github.com/cyberpunk042/diamondkube/internal/guard"
+	"github.com/cyberpunk042/diamondkube/internal/web"
 )
 
 const usage = `Usage:
-  ironkube-wizard          open the wizard
-  ironkube-wizard check    see whether the cluster is still protected the way you saved it
+  diamondkube          open the wizard
+  diamondkube check    see whether the cluster is still protected the way you saved it
 
 Add -h to either one for its options.
 `
@@ -32,7 +32,7 @@ func main() {
 		os.Exit(check(args[1:]))
 	}
 	if err := run(args); err != nil {
-		fmt.Fprintln(os.Stderr, "ironkube-wizard:", err)
+		fmt.Fprintln(os.Stderr, "diamondkube:", err)
 		os.Exit(1)
 	}
 }
@@ -42,12 +42,12 @@ type options struct{ kubeconfig, context, file string }
 func (o *options) flags(f *flag.FlagSet) {
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
 	f.StringVar(&o.context, "context", "", "cluster context (default: the current one)")
-	f.StringVar(&o.file, "file", "ironkube.yaml", "the file with your saved setup")
+	f.StringVar(&o.file, "file", "diamondkube.yaml", "the file with your saved setup")
 }
 
 func run(args []string) error {
 	var o options
-	f := flag.NewFlagSet("ironkube-wizard", flag.ExitOnError)
+	f := flag.NewFlagSet("diamondkube", flag.ExitOnError)
 	o.flags(f)
 	port := f.Int("port", 0, "local port (default: any free port)")
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions of the wizard:\n"); f.PrintDefaults() }
@@ -76,13 +76,13 @@ func run(args []string) error {
 // check exits with 0 if you're protected, 1 if you aren't, and 2 if it couldn't find out.
 func check(args []string) int {
 	var o options
-	f := flag.NewFlagSet("ironkube-wizard check", flag.ExitOnError)
+	f := flag.NewFlagSet("diamondkube check", flag.ExitOnError)
 	o.flags(f)
 	prove := f.Bool("prove", false, "also run the test attacks. This starts small temporary pods and runs harmless commands in your apps")
 	restore := f.Bool("restore", false, "put back the saved policies that are missing or changed, then check again")
 	_ = f.Parse(args)
 	fail := func(err error) int {
-		fmt.Fprintln(os.Stderr, "ironkube-wizard check:", err)
+		fmt.Fprintln(os.Stderr, "diamondkube check:", err)
 		return 2
 	}
 	if f.NArg() > 0 {

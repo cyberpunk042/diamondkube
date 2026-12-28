@@ -74,3 +74,38 @@ func TestNetwork(t *testing.T) {
 		}
 	}
 }
+
+// Our rules don't know a mesh's own port, so on a cluster with one they must stay off.
+func TestMeshIsLeftAlone(t *testing.T) {
+	c, ctx := testCluster(t)
+	kubectl(t, `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: authorizationpolicies.security.istio.io}
+spec:
+  group: security.istio.io
+  scope: Namespaced
+  names: {kind: AuthorizationPolicy, plural: authorizationpolicies}
+  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+`, "create", "-f", "-")
+	defer kubectl(t, "", "delete", "crd", "authorizationpolicies.security.istio.io")
+	eventually(t, "the cluster serves Istio's API", func() (bool, string) { return c.serves(meshes[0].gvr), "not yet" })
+
+	o, err := c.Scan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkSeparate}
+	facts, err := c.Facts(ctx, o.Workloads, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := networkFor(o.Workloads, ch, facts.Network)
+	if len(rs) == 0 {
+		t.Fatal("no namespaces")
+	}
+	for _, r := range rs {
+		if r.Separate || !strings.Contains(r.SeparateWhy, "Istio") || !r.Cloud {
+			t.Errorf("%+v", r)
+		}
+	}
+}

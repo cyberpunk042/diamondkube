@@ -25,7 +25,7 @@ func kubectl(t *testing.T, stdin string, args ...string) {
 	if bin == "" {
 		bin = "kubectl"
 	}
-	cmd := exec.Command(bin, append([]string{"--kubeconfig", os.Getenv("IRONKUBE_TEST_KUBECONFIG")}, args...)...)
+	cmd := exec.Command(bin, append([]string{"--kubeconfig", os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG")}, args...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("kubectl %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -38,8 +38,8 @@ func readOnly(t *testing.T, c *Cluster) *Cluster {
 	kubectl(t, "", "apply", "-f", "../../docs/check-access.yaml")
 	t.Cleanup(func() { kubectl(t, "", "delete", "-f", "../../docs/check-access.yaml") })
 	cfg := rest.CopyConfig(c.cfg)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:ironkube-check:ironkube-check",
-		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:ironkube-check", "system:authenticated"}}
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:diamondkube-check:diamondkube-check",
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:diamondkube-check", "system:authenticated"}}
 	return &Cluster{Context: "test", cfg: cfg, kube: kubernetes.NewForConfigOrDie(cfg), dyn: dynamic.NewForConfigOrDie(cfg)}
 }
 
@@ -62,7 +62,7 @@ func saved(t *testing.T, c *Cluster, ctx context.Context, ch Choices) *Record {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "ironkube.yaml")
+	path := filepath.Join(t.TempDir(), "diamondkube.yaml")
 	if err := r.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -109,9 +109,11 @@ func TestReview(t *testing.T) {
 		restore bool // putting back the saved policies solves it
 		undo    func()
 	}{
-		{"a deleted rule", func() { kubectl(t, "", "delete", "validatingpolicies.policies.kyverno.io", "ironkube-no-privileged") }, Broken, "ironkube-no-privileged is missing", true, nil},
-		{"a rule that only reports", merge("validatingpolicies.policies.kyverno.io/ironkube-no-host-files", `{"spec":{"validationActions":["Audit"]}}`), Broken, `was "Deny" and is now "Audit"`, true, nil},
-		{"a rule switched off by an extra condition", merge("validatingpolicies.policies.kyverno.io/ironkube-no-privileged", `{"spec":{"matchConditions":[{"name":"never","expression":"false"}]}}`), Broken, "spec.matchConditions was added", true, nil},
+		{"a deleted rule", func() {
+			kubectl(t, "", "delete", "validatingpolicies.policies.kyverno.io", "diamondkube-no-privileged")
+		}, Broken, "diamondkube-no-privileged is missing", true, nil},
+		{"a rule that only reports", merge("validatingpolicies.policies.kyverno.io/diamondkube-no-host-files", `{"spec":{"validationActions":["Audit"]}}`), Broken, `was "Deny" and is now "Audit"`, true, nil},
+		{"a rule switched off by an extra condition", merge("validatingpolicies.policies.kyverno.io/diamondkube-no-privileged", `{"spec":{"matchConditions":[{"name":"never","expression":"false"}]}}`), Broken, "spec.matchConditions was added", true, nil},
 		{"a deleted network policy", func() {
 			kubectl(t, "", "delete", "networkpolicy", "-n", "payments", separatePolicy)
 		}, Broken, "payments: other namespaces can't connect", true, nil},
@@ -163,7 +165,7 @@ func TestReview(t *testing.T) {
 	// A condition added by someone else really switches the rule off, and applying again fixes it.
 	t.Run("applying again removes what others added", func(t *testing.T) {
 		patch := []byte(`{"spec":{"matchConditions":[{"name":"never","expression":"false"}]}}`)
-		if _, err := c.dyn.Resource(policyGVR).Patch(ctx, "ironkube-no-privileged", types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		if _, err := c.dyn.Resource(policyGVR).Patch(ctx, "diamondkube-no-privileged", types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		apply(t, c, ctx, ch)
@@ -174,7 +176,7 @@ func TestReview(t *testing.T) {
 
 	// Kyverno ignores exceptions unless they are turned on.
 	exception := `{"apiVersion": "policies.kyverno.io/v1", "kind": "PolicyException", "metadata": {"name": "hole", "namespace": "payments"},
-  "spec": {"policyRefs": [{"kind": "ValidatingPolicy", "name": "ironkube-no-host-access"}],
+  "spec": {"policyRefs": [{"kind": "ValidatingPolicy", "name": "diamondkube-no-host-access"}],
            "matchConditions": [{"name": "all", "expression": "true"}]}}`
 	kubectl(t, exception, "apply", "-f", "-")
 	t.Cleanup(func() {

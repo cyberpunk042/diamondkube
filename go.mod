@@ -1,4 +1,4 @@
-module github.com/cyberpunk042/ironkube-wizard
+module github.com/cyberpunk042/diamondkube
 
 go 1.27.5
 

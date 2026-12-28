@@ -67,7 +67,7 @@ func TestNetworkPlan(t *testing.T) {
 		names = append(names, p.GetNamespace()+"/"+p.GetName())
 	}
 	// The limit must come after its exceptions.
-	want := "pay/ironkube-no-cloud-credentials pay/ironkube-same-namespace-only shop/ironkube-no-cloud-credentials shop/ironkube-open-db shop/ironkube-open-web shop/ironkube-same-namespace-only"
+	want := "pay/diamondkube-no-cloud-credentials pay/diamondkube-same-namespace-only shop/diamondkube-no-cloud-credentials shop/diamondkube-open-db shop/diamondkube-open-web shop/diamondkube-same-namespace-only"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("policies: %s", got)
 	}

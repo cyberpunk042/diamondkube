@@ -39,7 +39,7 @@ const (
 const (
 	signedRule   = "signed-images"
 	knownRule    = "known-images"
-	placesNote   = "ironkube-wizard/signed-places"
+	placesNote   = "diamondkube/signed-places"
 	githubIssuer = "https://token.actions.githubusercontent.com"
 	pauseRepo    = "registry.k8s.io/pause"
 )
@@ -234,7 +234,7 @@ func knownImages(c Choices, f ImageFacts) Rule {
 		Attack: "Run an image from an unknown place",
 		CEL: `(object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([]))` +
 			`.all(c, c.image.matches(` + strconv.Quote(pattern) + `))`,
-		violate: func(_, c map[string]any) { c["image"] = "ironkube-test.invalid/stranger/app:1.0" },
+		violate: func(_, c map[string]any) { c["image"] = "diamondkube-test.invalid/stranger/app:1.0" },
 		debug:   true,
 		check: func(pod map[string]any) string {
 			for _, i := range podImages(pod) {

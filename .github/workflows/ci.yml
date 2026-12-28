@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: ironkube}
+        with: {cluster_name: diamondkube}
       - name: Install Kyverno with the command the wizard shows
         run: |
           command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
@@ -64,12 +64,12 @@ jobs:
           address=$(docker inspect registry -f '{{.NetworkSettings.Networks.kind.IPAddress}}'):5000
           for _ in $(seq 30); do curl -fs "http://$address/v2/" && break; sleep 1; done
           demo/sign.sh "$address" "$RUNNER_TEMP/keys"
-          echo "IRONKUBE_TEST_REGISTRY=$address" >> "$GITHUB_ENV"
-          echo "IRONKUBE_TEST_KEYS=$RUNNER_TEMP/keys" >> "$GITHUB_ENV"
+          echo "DIAMONDKUBE_TEST_REGISTRY=$address" >> "$GITHUB_ENV"
+          echo "DIAMONDKUBE_TEST_KEYS=$RUNNER_TEMP/keys" >> "$GITHUB_ENV"
       - name: Test against the cluster
-        run: IRONKUBE_TEST_GITHUB=1 IRONKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
+        run: DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
       - name: Walk through it in a browser
-        run: go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: screens-kyverno, path: shots, if-no-files-found: ignore}
@@ -120,13 +120,13 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: IRONKUBE_TEST_KUBEARMOR=1 IRONKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
       - name: Restart the demo shop, so nothing from the last test is left
         run: |
           kubectl rollout restart deployment/kubearmor-relay -n kubearmor
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Walk through it in a browser
-        run: go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: screens-kubearmor, path: shots, if-no-files-found: ignore}

@@ -757,7 +757,7 @@ func (v *Review) Text(cluster string) string {
 		fmt.Fprintf(&b, "Still protected: %s matches your saved setup (%d policies).\n", clean(cluster), v.Checked)
 	}
 	if v.Restorable() > 0 {
-		fmt.Fprintln(&b, "To put the saved policies back: ironkube-wizard check -restore")
+		fmt.Fprintln(&b, "To put the saved policies back: diamondkube check -restore")
 	}
 	return b.String()
 }

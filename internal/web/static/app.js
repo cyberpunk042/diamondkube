@@ -16,8 +16,8 @@ const state = {
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
-const token = location.hash.slice(1) || sessionStorage.getItem('ironkube-wizard') || '';
-if (token) sessionStorage.setItem('ironkube-wizard', token);
+const token = location.hash.slice(1) || sessionStorage.getItem('diamondkube') || '';
+if (token) sessionStorage.setItem('diamondkube', token);
 history.replaceState(null, '', location.pathname); // keep the token out of the address bar
 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
@@ -31,7 +31,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 function request(path, body, method = 'POST') {
-  return fetch('api/' + path, { method, headers: { 'X-IronKube-Token': token }, body: body && JSON.stringify(body) })
+  return fetch('api/' + path, { method, headers: { 'X-DiamondKube-Token': token }, body: body && JSON.stringify(body) })
     .catch(() => { throw new Error('The wizard stopped answering. Is it still running in your terminal?'); });
 }
 async function call(path, body, method) {
@@ -309,7 +309,7 @@ function keepIt() {
     <p class="text-sm text-slate-400 mt-1">Save your setup and keep the file in Git. Then one command tells you if a rule was removed or weakened, or if a new app isn’t covered.</p></div>
     <button data-do="keep" class="btn-main">${state.savedTo ? 'Save again' : 'Save my setup'}</button></div>
     ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>
-      <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">ironkube-wizard check${name === 'ironkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
+      <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">diamondkube check${name === 'diamondkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
       <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>` : ''}</div>`;
 }
 
@@ -426,8 +426,8 @@ const ACTIONS = {
   proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   proveNetwork: () => run('Trying connections… This can take a minute.', async () => { state.networkProof = await call('prove-network', {}); }),
   yaml: () => { $('yaml-text').textContent = state.plan.yaml; $('yaml').showModal(); },
-  download: () => save('ironkube-policies.yaml', state.plan.yaml),
-  report: () => save('ironkube-report.md', reportText()),
+  download: () => save('diamondkube-policies.yaml', state.plan.yaml),
+  report: () => save('diamondkube-report.md', reportText()),
 };
 
 document.addEventListener('click', e => {

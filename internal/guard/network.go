@@ -19,6 +19,14 @@ import (
 
 var networkGVR = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
 
+var meshes = []struct {
+	name string
+	gvr  schema.GroupVersionResource
+}{
+	{"Istio", schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "authorizationpolicies"}},
+	{"Linkerd", schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}},
+}
+
 // Network protection levels. Separate includes Cloud.
 const (
 	NetworkOff      = "Off"
@@ -253,6 +261,13 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 	// On Cilium, a range of addresses never includes the nodes, so ours would cut apps off from Kubernetes.
 	if c.serves(schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}) {
 		n.cloud[""] = "This cluster uses Cilium, which needs a different kind of rule for this."
+	}
+
+	// A mesh can carry connections over a port of its own, which our openings wouldn't include.
+	for _, m := range meshes {
+		if c.serves(m.gvr) {
+			n.shared[""] = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
+		}
 	}
 
 	ings, err := c.kube.NetworkingV1().Ingresses("").List(ctx, all)

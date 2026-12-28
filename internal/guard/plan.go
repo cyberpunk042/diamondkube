@@ -26,8 +26,8 @@ const (
 
 const (
 	managedByLabel = "app.kubernetes.io/managed-by"
-	managedBy      = "ironkube-wizard"
-	policyPrefix   = "ironkube-"
+	managedBy      = "diamondkube"
+	policyPrefix   = "diamondkube-"
 )
 
 // gvrs lists every kind of policy the wizard writes.

@@ -18,8 +18,8 @@ const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o n
 
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
-  const file = path.join(shots, 'ironkube.yaml'), program = path.join(root, 'ironkube-wizard');
-  fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'ironkube-fixes'), { recursive: true, force: true });
+  const file = path.join(shots, 'diamondkube.yaml'), program = path.join(root, 'diamondkube');
+  fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'diamondkube-fixes'), { recursive: true, force: true });
   const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => app.kill());
   const url = await new Promise((done, fail) => {
@@ -88,14 +88,14 @@ async function main() {
   // One network limit and one cloud rule for each namespace, plus two exceptions
   ok('there are 10 network policies', kc('get networkpolicies -A -o name').split('\n').length === 10, kc('get networkpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
-  ok('kubectl can’t start a privileged pod', /ironkube-no-privileged/.test(bad), bad);
+  ok('kubectl can’t start a privileged pod', /diamondkube-no-privileged/.test(bad), bad);
   kc('delete pod legacy-worker-0 -n batch'); await p.waitForTimeout(3000);
   const replicas = kc('get statefulset legacy-worker -n batch -o jsonpath={.status.replicas}');
   ok('a blocked app fails to restart, as the preview warned', replicas === '' || replicas === '0', replicas);
 
   await next(); await p.click('[data-do=prove]'); await idle();
   ok('all 7 unsafe pods are blocked', (await p.locator('.chip:text-is("Blocked")').count()) === 7, await text());
-  ok('no test pod was left behind', !kc('get pods -A').includes('ironkube-test'));
+  ok('no test pod was left behind', !kc('get pods -A').includes('diamondkube-test'));
   if (armor) {
     await p.click('[data-do=proveRuntime]'); await idle();
     const open = () => p.evaluate(() => state.runtimeProof.filter(x => !['blocked', 'absent', 'not-tested'].includes(x.outcome)));
@@ -111,7 +111,7 @@ async function main() {
   console.log('      cloud credentials address: ' + found('payments', 'cloud'));
   const wget = kc('exec -n frontend deployment/storefront -- nc -z -w 3 checkout-api.payments 8080');
   ok('the storefront still reaches checkout', !wget.startsWith('FAILED'), wget);
-  ok('no test pod or namespace is left', !/ironkube-test-\S+ +Active/.test(kc('get namespaces')) && !kc('get pods -A --field-selector=metadata.namespace!=kube-system -o name').includes('ironkube-test'), kc('get namespaces,pods -A'));
+  ok('no test pod or namespace is left', !/diamondkube-test-\S+ +Active/.test(kc('get namespaces')) && !kc('get pods -A --field-selector=metadata.namespace!=kube-system -o name').includes('diamondkube-test'), kc('get namespaces,pods -A'));
   await shot('6-prove');
   await next(); ok('the report counts real results', /[1-9]\d* of [1-9]/.test(await text()), await text());
   await p.click('[data-do=keep]'); await idle();
@@ -120,11 +120,11 @@ async function main() {
   const check = (...args) => { const r = spawnSync(program, ['check', '-file', file, ...args], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
   let c = check();
   ok('the check agrees that it’s still protected', c.code === 0 && /Still protected/.test(c.out) && !/may need something you block/.test(c.out), c.out);
-  kc('delete networkpolicy -n payments ironkube-same-namespace-only');
+  kc('delete networkpolicy -n payments diamondkube-same-namespace-only');
   c = check();
-  ok('the check notices a deleted policy', c.code === 1 && /payments: other namespaces can't connect\n +The policy ironkube-same-namespace-only is missing/.test(c.out), c.out);
+  ok('the check notices a deleted policy', c.code === 1 && /payments: other namespaces can't connect\n +The policy diamondkube-same-namespace-only is missing/.test(c.out), c.out);
   c = check('-restore');
-  ok('and puts it back', c.code === 0 && /Put back ironkube-same-namespace-only/.test(c.out) && !kc('get networkpolicy -n payments ironkube-same-namespace-only').startsWith('FAILED'), c.out);
+  ok('and puts it back', c.code === 0 && /Put back diamondkube-same-namespace-only/.test(c.out) && !kc('get networkpolicy -n payments diamondkube-same-namespace-only').startsWith('FAILED'), c.out);
   c = spawnSync(program, ['check', '-file', file + '.gone'], { encoding: 'utf8' });
   ok('without a file, it says it couldn’t check', c.status === 2, c.stderr);
 
@@ -141,7 +141,7 @@ async function main() {
   for (let i = 0; i < 90 && back !== '1'; i++) { back = kc('get statefulset legacy-worker -n batch -o jsonpath={.status.readyReplicas}'); await p.waitForTimeout(2000); }
   ok('the blocked app comes back after Undo', back === '1', back);
 
-  if (process.env.IRONKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
+  if (process.env.DIAMONDKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
 
   await fixes(p, { text, idle, next, shot });
 
@@ -195,7 +195,7 @@ async function fixes(p, { text, idle, next, shot }) {
 }
 
 async function signing(p, { text, idle, next, shot }) {
-  const registry = process.env.IRONKUBE_TEST_REGISTRY, keys = process.env.IRONKUBE_TEST_KEYS;
+  const registry = process.env.DIAMONDKUBE_TEST_REGISTRY, keys = process.env.DIAMONDKUBE_TEST_KEYS;
   console.log('Image signatures');
   kc('create namespace orders');
   for (const n of ['signed', 'unsigned', 'moved']) kc(`create deployment orders-${n} --image=${registry}/shop/${n}:1.0 -n orders --replicas=0`);
@@ -225,7 +225,7 @@ async function signing(p, { text, idle, next, shot }) {
   ok('an unsigned image and an unknown place are blocked', /known-images blocked/.test(proof) && /signed-images blocked/.test(proof), proof);
   await shot('8-signing-prove');
   const bad = kc('create deployment bad --image=evil.example.com/app:1 -n orders');
-  ok('kubectl can’t use an image from elsewhere', /ironkube-known-images/.test(bad), bad);
+  ok('kubectl can’t use an image from elsewhere', /diamondkube-known-images/.test(bad), bad);
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
   ok('Undo removes the image rules too', noPolicies(), kc('get validatingpolicies,imagevalidatingpolicies'));
   kc('delete namespace orders --wait=false');

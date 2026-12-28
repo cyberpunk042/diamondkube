@@ -809,7 +809,7 @@ func patchFile(w Workload, x Fix, pod map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	head := "# Written by IronKube-Wizard. Only what must change.\n"
+	head := "# Written by DiamondKube. Only what must change.\n"
 	if len(x.Left) > 0 {
 		head += "# Still to solve by hand: " + strings.Join(x.Left, ", ") + "\n"
 	}

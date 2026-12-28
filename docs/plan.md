@@ -1,0 +1,329 @@
+# The DiamondKube plan
+
+DiamondKube is an assistant that helps you protect a Kubernetes cluster from every side. You choose how far to go: a baseline, an intermediary level, or full zero trust. It finds what you already have, works with it, adds what's missing, and proves that it works.
+
+The wizard that exists today becomes one of its features.
+
+**Status:** only the parts marked "today" exist. Everything else on this page is a plan.
+
+- [What was asked](#what-was-asked)
+- [The diamond](#the-diamond)
+- [Detect and adjust](#detect-and-adjust)
+- [The network](#the-network)
+- [The service mesh](#the-service-mesh)
+- [The standard Kubernetes policies](#the-standard-kubernetes-policies)
+- [Known vulnerabilities](#known-vulnerabilities)
+- [Watching and notifications](#watching-and-notifications)
+- [The assistant](#the-assistant)
+- [Exporting to an infrastructure repository](#exporting-to-an-infrastructure-repository)
+- [How it's built](#how-its-built)
+- [The five leaps](#the-five-leaps)
+- [Decisions to confirm](#decisions-to-confirm)
+- [Sources](#sources)
+
+## What was asked
+
+The request, word for word, and where this plan answers it.
+
+| In your words | Answer |
+|---|---|
+| "the default is to have a default-deny-all on every namespaces" | [The network](#the-network), leap 2 |
+| "with calico I think we can have a global rule ?" | Yes. [The network](#the-network) |
+| "we have to detect and adjust" | [Detect and adjust](#detect-and-adjust), leap 1 |
+| "there is also istio to cover when present or equivalent which require its own safety rules" | [The service mesh](#the-service-mesh), leap 2 |
+| "we can also detect the prometheus and grafana and have our own features" | [Watching and notifications](#watching-and-notifications), leap 3 |
+| "possibly with slack integration for runtime loop monitoring protection notifications" | [Watching and notifications](#watching-and-notifications), leap 3 |
+| "email via resend can be an alternative also" | [Watching and notifications](#watching-and-notifications), leap 3 |
+| "we also detect if the default kubernetes policies set is installed or not which is a recommended to sacure on kubernetes recommendations if not already done" | [The standard Kubernetes policies](#the-standard-kubernetes-policies), leap 1 |
+| "the app is now going to act like an assistant and its going to be named diamondkube and wizard will be only one of its feature" | Renamed. [The assistant](#the-assistant), leaps 1 and 5 |
+| "an assistant with deterministic help and guidance and also LLM integration" | [The assistant](#the-assistant), leaps 1 and 5 |
+| "track CVEs for the running PODs if there isn't already an app that does that or we integrate it like the other and we use it via config and all" | [Known vulnerabilities](#known-vulnerabilities), leap 4 |
+| "Think about diamond in this context and how we want to cover all angles of the protection and attain the ultimate zero-trust if we want. or only the baseline or intermediary." | [The diamond](#the-diamond), all leaps |
+| "we allow to export it all to be able to save it to an infra repository" | [Exporting](#exporting-to-an-infrastructure-repository), leap 1 |
+
+## The diamond
+
+A diamond has many **facets**, and it's only as good as its worst one. Security works the same way: strong rules for images don't help if a hacked app can send your data anywhere.
+
+So DiamondKube shows eight facets, and one level for each. **The level of your cluster is the level of its weakest facet.** There's no score out of 100, because a high average hides the one hole that matters.
+
+| Facet | Baseline | Intermediary | Zero trust |
+|---|---|---|---|
+| **1. Starting apps** (Kyverno, or Kubernetes itself) | The standard Baseline set | The standard Restricted set | Also read-only files, and every exception has a reason and an end date |
+| **2. Images** (Kyverno) | Fixed versions | Only from places you know | Only signed by you |
+| **3. Vulnerabilities** (Trivy Operator or Kubescape) | You know what's in your running pods | Alerts on those being exploited now | Images with one of those can't start |
+| **4. Running apps** (KubeArmor) | Watch | Block stolen credentials and dropped tools | Also block shells and package managers |
+| **5. Network** (your network plugin) | Every app namespace, today's and tomorrow's, denies everything by default, in and out. You open what each namespace needs | Opened for each app and port, and only to the internet addresses it needs | System namespaces too, one at a time |
+| **6. Service identity** (Istio, Linkerd) | Services can encrypt | They must encrypt | Every call is denied unless that service is allowed |
+| **7. Permissions and secrets** (Kubernetes) | No app is cluster admin | Apps get no Kubernetes token unless they use it | Each app has only the permissions it uses. Secrets are encrypted at rest |
+| **8. Watching** (Prometheus, Grafana, Slack, Resend) | A saved setup and a check you run | A check that runs by itself, and alerts | Also an alert when the watching stops |
+
+Facet 7 isn't in the request. It's here because without it, "all angles" isn't true: an app with cluster-admin rights can switch off every other facet.
+
+Each facet is in one of four states, and the screen never mixes them up:
+
+- **Proved:** DiamondKube tried the attack, and it was refused.
+- **Set up:** the rules exist, but nothing has tested them.
+- **Missing**
+- **Unknown:** it couldn't look, and says why. Unknown never counts as safe.
+
+A facet that doesn't fit your cluster can be skipped, with a reason that you write. For example, a small cluster may not need a service mesh. The skip stays visible, and "zero trust" is only shown when no facet is skipped.
+
+## Detect and adjust
+
+Every facet follows the same steps:
+
+1. **Find** what's installed, which version, and whether it works.
+2. **Use it** if it's there. Never install a second tool for the same job.
+3. **Offer one** if nothing is there. It shows the exact commands. You run them, or they go into the export.
+4. **Preview** what would change for your apps.
+5. **Apply**, with undo.
+6. **Prove** it with a real attempt.
+
+| Job | Found by | If it's missing |
+|---|---|---|
+| Network rules | Calico, Cilium or others by their API and running pods, then a real test connection | Say that the network ignores rules, and that this needs a change to the cluster |
+| Service mesh | Istio (sidecar or ambient) and Linkerd | Skip the facet, or explain what a mesh adds |
+| Standard policies | Kyverno's own standard policies, and Kubernetes' namespace labels | Offer to turn them on |
+| Vulnerabilities | Reports from Trivy Operator or Kubescape | Offer Trivy Operator |
+| Metrics and alerts | Prometheus Operator, plain Prometheus, Alertmanager and Grafana | Send alerts without them |
+
+## The network
+
+### Three gaps today
+
+Planning this showed what the wizard doesn't do yet:
+
+1. It limits **incoming** traffic between namespaces. Outgoing traffic is open, except to the cloud's credentials address.
+2. It covers the namespaces that have apps **on the day you run it**. A namespace created tomorrow has no protection.
+3. It doesn't look for a service mesh. In Istio's ambient mode, traffic arrives on port 15008, and the wizard's rules wouldn't let it in from other namespaces. **Until leap 2, the wizard doesn't separate namespaces on a cluster with a mesh.** It says so in the preview.
+
+### One goal, a different way for each cluster
+
+| Your cluster has | How "deny by default" is done | Trying it without breaking anything |
+|---|---|---|
+| **Calico** | One `GlobalNetworkPolicy` for every app namespace, including future ones | `StagedGlobalNetworkPolicy` shows what would be blocked, without blocking |
+| **Cilium** | One `CiliumClusterwideNetworkPolicy` | Read the real connections from Hubble, if it's on. Cilium's audit mode isn't used: it stops enforcing *all* policies while it's on |
+| **The new cluster-wide standard** (`ClusterNetworkPolicy`, in Calico 3.32 and Cilium 1.20) | One policy in its `Baseline` tier, made for this: each namespace can still open what it needs | Through Calico or Cilium, as above |
+| **Any other plugin that obeys network rules** | One policy per namespace. Kyverno adds it to each new namespace | What DiamondKube can learn itself, below |
+| **A plugin that ignores network rules** | Nothing would work. DiamondKube says so and sets up nothing | – |
+
+So yes, Calico has a global rule. Two warnings from its own documentation shape this design:
+
+- **Don't apply it to everything at once.** Calico gives a policy that selects every pod as an example of what *not* to do, because it can break the cluster. Its recommended version leaves out the system namespaces.
+- **Allow first, test second, deny last.**
+
+"Every namespaces" is still the goal. App namespaces come first. System namespaces are the last step of zero trust, one at a time, each with its own preview and undo. Until then the diamond shows them as open, and doesn't hide them.
+
+The new cluster-wide standard is in beta (`v1beta1`). DiamondKube will use it only when you choose it, and use Calico's or Cilium's own policies by default.
+
+### What stays open
+
+A plain "deny all" breaks every app at once, because even looking up a name is a connection. So DiamondKube works out what each app needs:
+
+- **Always:** name lookups, to the cluster's own DNS only.
+- **Inside the cluster:** the connections the apps' settings mention (today), plus the real ones seen by Calico, Cilium or the mesh.
+- **On the internet:** nothing, until you say yes. At Baseline, you say yes for a namespace. From Intermediary on, for each app and address. DiamondKube lists what it saw each app contact.
+
+Internet addresses depend on the cluster:
+
+| Your cluster has | An app can be limited to |
+|---|---|
+| Cilium | Names, such as `api.stripe.com` |
+| Istio with an egress gateway, plus network rules | Names. Without both, an app can go around the mesh |
+| Open source Calico, or any other plugin | Address ranges only. Its documentation for open source has no rule for names |
+
+Where only ranges are possible, DiamondKube says so. It never turns a name into today's addresses, because those change and the app would break later.
+
+**Two paths that a deny rule doesn't close:** name lookups can carry data out slowly, and an allowed address, such as a shared storage service, can receive stolen data. The screen says both.
+
+## The service mesh
+
+A network rule asks "which address is calling?". A mesh asks "which service is calling, and can it prove it?". Zero trust needs both.
+
+**When Istio is found:**
+
+1. Require encryption (`PeerAuthentication` set to `STRICT`), after checking that no app outside the mesh still calls in.
+2. Deny every call by default (an `AuthorizationPolicy` that allows nothing), then allow each pair of services that really talk, by their identity.
+3. In ambient mode, add the second default-deny that waypoints need (Istio 1.25 and later).
+4. Make the network rules fit the mesh. In ambient mode that means port 15008, and the addresses `169.254.7.127` and `fd16:9254:7127:1337:ffff:ffff:ffff:ffff` for health checks.
+5. Never rely on `REGISTRY_ONLY` to keep apps off the internet. Istio's documentation says it's "not a strong security boundary".
+
+Istio can try a policy without enforcing it, but that feature is still marked Alpha. DiamondKube can use it as extra evidence, never as the only proof.
+
+**When Linkerd is found:** the same goals with its own policies. It has an `audit` setting, which allows traffic but logs what would have been refused.
+
+## The standard Kubernetes policies
+
+Kubernetes publishes one recommended set, the **Pod Security Standards**, at two levels: Baseline and Restricted. This plan takes "the default kubernetes policies set" to mean this one.
+
+**Today the wizard has seven rules, and they don't cover that whole set.** For example, it doesn't check extra Linux capabilities, ports on the node, or seccomp. Leap 1 closes this gap.
+
+DiamondKube checks whether the set is already on, in either form:
+
+| Form | How it's found | When it's offered |
+|---|---|---|
+| Kyverno's `kyverno-policies` chart | Its policies, marked `kyverno.io/pod-security-version` | Kyverno is installed |
+| Kubernetes' own check | The `pod-security.kubernetes.io/…` label on each namespace | Kyverno isn't installed. Nothing extra to install |
+
+**Being installed isn't the same as protecting you.** By default, the Kyverno chart uses the Baseline level and only reports. So DiamondKube shows three different answers: missing, only reporting, and blocking.
+
+It then goes through the rest of Kubernetes' official security checklist, and marks each point as met, not met, or "can't be seen from here". For example, a cluster can't tell you whether your root certificate is kept offline.
+
+## Known vulnerabilities
+
+1. **Look first.** If Trivy Operator or Kubescape already runs, DiamondKube reads its reports and installs nothing.
+2. **Offer one otherwise.** The first choice is Trivy Operator: it's open source (Apache 2.0), still released often, and writes its results into the cluster, where DiamondKube, Prometheus and Kyverno can all use them.
+3. **Say what to do, not just how many.** A list of 900 vulnerabilities helps nobody. DiamondKube puts them in order:
+   - It's being exploited now, according to the US government's public list (KEV).
+   - A fixed version exists.
+   - The app can be reached from outside, and what the other facets would stop.
+4. **Then act.** Suggest the newer image as a patch, like today's fixes. At the zero trust level, refuse new pods whose image has a vulnerability that's being exploited.
+
+**The scanner needs protection too.** In March 2026, attackers published infected versions of Trivy itself (CVE-2026-33634). Copies pinned to an exact digest weren't affected. So DiamondKube installs every tool by digest, checks its signature where there is one, and limits the scanner's network access like that of any other app.
+
+## Watching and notifications
+
+Today you have to run `diamondkube check` yourself. Leap 3 adds a **watcher**: a small program in the cluster that can read but not change anything.
+
+| It notices | For example |
+|---|---|
+| Protection was removed or weakened | Someone deleted the default-deny rule |
+| An attack was blocked | KubeArmor stopped a shell in `checkout-api` |
+| Something new isn't covered | A new namespace, or an image nobody signed |
+| A new vulnerability in a running pod | From leap 4 on |
+| A guard stopped working | Kyverno isn't answering |
+
+**With Prometheus and Grafana,** the watcher offers metrics, alert rules and a dashboard. It first reads which alert rules your Prometheus accepts, because many only accept those with a certain label and silently ignore the rest. If Alertmanager already sends your alerts somewhere, DiamondKube uses that route.
+
+**Without them,** the watcher sends messages itself:
+
+| | Slack | Email with Resend |
+|---|---|---|
+| Needs | A webhook address for one channel | An API key and a domain you've verified |
+| Limit to respect | About one message per second per channel | 10 requests per second per team |
+
+**Messages people keep reading:**
+
+- One message per problem, not per event. A thousand blocked shells is one message with a count.
+- Urgent ones right away. The rest in one daily summary.
+- Each says what happened, whether it was stopped, and the one next step.
+- No secrets and no full command lines, because those can contain passwords.
+- **If the watcher itself stops, you hear about it.** Prometheus notices that. Without Prometheus, the daily summary is the sign of life: if it doesn't arrive, something is wrong.
+
+The webhook address and the API key live in a Kubernetes Secret, and never in the export.
+
+## The assistant
+
+### The part that always works
+
+The home screen answers three questions: **How am I protected? What's the biggest gap? What do I do next?** The answers come from fixed rules and the facts in your cluster. The same cluster always gives the same answer, with no internet and no AI.
+
+Every piece of advice shows its reason, the evidence, what could break, and a button to the right tool: the wizard, the fixes, the check, or the export.
+
+### The part with an LLM
+
+Optional, and off until you set it up. It explains, answers questions, and looks through the facts for you: "Why was my deployment refused?", "What could an attacker reach from the storefront?"
+
+It works with a provider you choose: Claude, any service with an OpenAI-style API, or a model on your own machine, so that nothing leaves your network.
+
+**Its limits are built into the program, not written into its instructions:**
+
+1. **It can't change anything.** It has no tool that writes. It can only point at an action that DiamondKube already knows, and you go through the same preview as always.
+2. **It never writes the YAML that gets applied.** DiamondKube's own code does. An AI tool for Kubernetes, K8sGPT, had a serious flaw in 2026 because it turned YAML from its model straight into a Deployment.
+3. **It never sees secrets.** It gets DiamondKube's findings, not raw access to the cluster. Before the first question, you see exactly what would be sent. You can hide the names of apps and namespaces.
+4. **Text from the cluster can lie.** An attacker can write "ignore your instructions" into a log or a label. Because of the first three limits, the worst result is a wrong answer. Facts on screen always come from DiamondKube, and the model's text is marked as such.
+
+## Exporting to an infrastructure repository
+
+One button, or `diamondkube export <folder>`, writes everything to files:
+
+```text
+infra/
+├── diamondkube.yaml        what you chose, and why. The check reads this
+├── tools/                  Kyverno, KubeArmor, Trivy Operator…: exact versions and settings
+├── policies/               one folder per facet
+├── fixes/                  patches for your apps
+├── monitoring/             alert rules and the dashboard
+└── kustomization.yaml      puts it all in the right order
+```
+
+- **It works with plain `kubectl`, Argo CD or Flux.** Extra files for the last two are added if DiamondKube finds them.
+- **The same choices always give the same files,** so Git shows only real changes.
+- **No secrets.** They're named, with instructions for creating them.
+- **It never overwrites your edits.** It shows the differences first.
+- **It's tested by using it:** export, apply to an empty cluster, and `diamondkube check` must find no difference.
+
+DiamondKube doesn't need your Git password. It writes the folder, and you commit it.
+
+## How it's built
+
+```mermaid
+flowchart TB
+  you([You]) --> app
+  subgraph computer[Your computer]
+    app[DiamondKube] --> home[Assistant and diamond]
+    home --> wizard[Wizard]
+    home --> fixes[Fixes]
+    home --> check[Check]
+    home --> export[Export]
+    llm[LLM, optional] -. only reads findings .-> home
+  end
+  subgraph cluster[Your cluster]
+    tools[Kyverno, KubeArmor, network plugin, mesh, scanner]
+    watcher[Watcher, optional, only reads]
+    prom[Prometheus and Grafana]
+  end
+  wizard -- applies after your yes --> tools
+  export --> git[(Infrastructure repository)]
+  git -- Argo CD, Flux or kubectl --> tools
+  watcher -- reads --> tools
+  watcher --> prom
+  watcher --> msg[Slack or Resend]
+```
+
+- **One program, two ways to run it.** The watcher is the same Go code as the app, in a signed image. So the screen and the alerts can't disagree.
+- **Each facet is one Go interface:** find, judge, plan, apply, prove. A new tool means one new adapter, and no change to the screens.
+- **What exists stays.** The wizard, the fixes and the check move into this structure step by step, and their tests keep passing.
+- **Rules that don't change:** look before changing, ask before applying, undo, prove, and say what wasn't tested.
+
+## The five leaps
+
+Each leap is useful by itself, is tested on real clusters, and shows up in [the example shop](https://github.com/cyberpunk042/diamondkube-example).
+
+| Leap | What you can do afterwards | Finished when |
+|---|---|---|
+| **1. The diamond** | Open DiamondKube and see every facet, the biggest gap and the next step. Turn on the full standard policies. Export everything | It finds each tool correctly on clusters with and without it. The exported files rebuild the same protection on an empty cluster |
+| **2. Nothing connects by default** | Deny by default on every app namespace, incoming and outgoing, today's and tomorrow's. Istio gets its own rules | Tested on Calico, Cilium, a plain cluster, and Istio in both modes: the shop still works, and stolen data can't leave |
+| **3. It watches** | Get a Slack message or an email when protection drops or an attack is blocked. See it in Grafana | A deleted rule and a blocked shell each give exactly one message. Stopping the watcher is noticed |
+| **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
+| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet |
+
+**Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes last, because it can only explain facts that the other leaps collect.
+
+## Decisions to confirm
+
+The plan assumes these. Each can still change.
+
+1. **System namespaces are denied last,** not on day one, because Calico warns that it can break the cluster.
+2. **"The default kubernetes policies set" means the Pod Security Standards.**
+3. **The watcher is optional.** Without it, DiamondKube puts no program of its own in your cluster.
+4. **Trivy Operator is the scanner it offers** when there's none.
+5. **The three levels replace Development, Staging and Production** as the main question. Those names mix up where a cluster is used with how strict it should be.
+
+## Sources
+
+Read in December 2026, from the projects' own documentation unless noted.
+
+- Calico: [default deny](https://github.com/tigera/docs/blob/main/calico/network-policy/get-started/kubernetes-default-deny.mdx), [staged policies](https://github.com/tigera/docs/blob/main/calico/network-policy/staged-network-policies.mdx), [global policies](https://github.com/tigera/docs/blob/main/calico/reference/resources/globalnetworkpolicy.mdx)
+- Cilium: [audit mode](https://github.com/cilium/cilium/blob/main/Documentation/security/policy-creation.rst), [rules for names](https://github.com/cilium/cilium/blob/main/Documentation/security/policy/layer3.rst)
+- ClusterNetworkPolicy: [releases](https://github.com/kubernetes-sigs/network-policy-api/releases), [who supports it](https://github.com/kubernetes-sigs/network-policy-api/blob/main/site-src/implementations.md)
+- Istio: [security best practices](https://istio.io/latest/docs/ops/best-practices/security/), [ambient mode and network policies](https://istio.io/latest/docs/ambient/usage/networkpolicy/), [dry run](https://istio.io/latest/docs/tasks/security/authorization/authz-dry-run/)
+- Linkerd: [authorization policy](https://github.com/linkerd/website/blob/main/linkerd.io/content/2-edge/reference/authorization-policy.md)
+- Kubernetes: [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/), [security checklist](https://kubernetes.io/docs/concepts/security/security-checklist/)
+- Kyverno: [standard policies chart](https://github.com/kyverno/kyverno/tree/main/charts/kyverno-policies)
+- Trivy: [Trivy Operator](https://github.com/aquasecurity/trivy-operator), [the March 2026 attack](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)
+- Known exploited vulnerabilities: [KEV data](https://github.com/cisagov/kev-data)
+- Prometheus Operator: [alerting](https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/developer/alerting.md)
+- K8sGPT: [the 2026 flaw](https://github.com/advisories/GHSA-rp7v-4384-hfrp)
+- Limits of [Slack](https://docs.slack.dev/apis/web-api/rate-limits) and [Resend](https://resend.com/docs/api-reference/rate-limit): from search results only. Their sites couldn't be opened, so leap 3 checks them again first.

@@ -109,7 +109,7 @@ func TestImagePlan(t *testing.T) {
 	if got := p.Results[1].Findings[0]; got.Rule != signedRule || !got.Blocked || !strings.Contains(got.Detail, "ghcr.io/acme/b:1 has no signature") {
 		t.Errorf("%+v", got)
 	}
-	for _, want := range []string{"kind: ImageValidatingPolicy", "name: ironkube-known-images", "mutateDigest: true", "BEGIN PUBLIC KEY", "- pull", "pods/ephemeralcontainers"} {
+	for _, want := range []string{"kind: ImageValidatingPolicy", "name: diamondkube-known-images", "mutateDigest: true", "BEGIN PUBLIC KEY", "- pull", "pods/ephemeralcontainers"} {
 		if !strings.Contains(p.YAML, want) {
 			t.Errorf("the YAML has no %q", want)
 		}

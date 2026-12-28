@@ -30,8 +30,8 @@ func eventually(t *testing.T, what string, f func() (bool, string)) {
 }
 
 func TestRuntime(t *testing.T) {
-	if os.Getenv("IRONKUBE_TEST_KUBEARMOR") == "" {
-		t.Skip("IRONKUBE_TEST_KUBEARMOR is not set")
+	if os.Getenv("DIAMONDKUBE_TEST_KUBEARMOR") == "" {
+		t.Skip("DIAMONDKUBE_TEST_KUBEARMOR is not set")
 	}
 	c, ctx := testCluster(t)
 	outcomes := func() map[string]string {
@@ -136,8 +136,8 @@ func TestRuntime(t *testing.T) {
 
 // The check must stay quiet when nothing changed, and notice what did.
 func TestRuntimeReview(t *testing.T) {
-	if os.Getenv("IRONKUBE_TEST_KUBEARMOR") == "" {
-		t.Skip("IRONKUBE_TEST_KUBEARMOR is not set")
+	if os.Getenv("DIAMONDKUBE_TEST_KUBEARMOR") == "" {
+		t.Skip("DIAMONDKUBE_TEST_KUBEARMOR is not set")
 	}
 	c, ctx := testCluster(t)
 	look := readOnly(t, c)

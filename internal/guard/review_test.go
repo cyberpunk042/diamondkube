@@ -56,7 +56,7 @@ func testRecord(t *testing.T, ws []Workload, c Choices) (*Record, *Plan) {
 func TestRecordFile(t *testing.T) {
 	w := Workload{Namespace: "shop", Kind: "Deployment", Name: "web", Selector: map[string]string{"app": "web"}, Pod: map[string]any{"spec": compliantPod()}}
 	r, _ := testRecord(t, []Workload{w}, Choices{Profile: Production, Strictness: Enforce, Runtime: RuntimeBlock, Network: NetworkSeparate, Images: ImagesKnown})
-	path := filepath.Join(t.TempDir(), "ironkube.yaml")
+	path := filepath.Join(t.TempDir(), "diamondkube.yaml")
 	if err := r.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestRecordFile(t *testing.T) {
 	for name, text := range map[string]string{
 		"something else": "a: b\n", "empty": "", "a newer file": strings.Replace(string(good), "version: 1", "version: 2", 1),
 		"another kind of object": strings.Replace(string(good), "kind: NetworkPolicy", "kind: ClusterRole", 1),
-		"someone else's policy":  strings.Replace(string(good), "managed-by: ironkube-wizard", "managed-by: helm", 1),
+		"someone else's policy":  strings.Replace(string(good), "managed-by: diamondkube", "managed-by: helm", 1),
 	} {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)

@@ -16,8 +16,8 @@ import (
 
 const recordVersion = 1
 
-const recordHeader = `# Written by IronKube-Wizard. Keep this file in Git.
-# To see whether your cluster is still protected this way: ironkube-wizard check
+const recordHeader = `# Written by DiamondKube. Keep this file in Git.
+# To see whether your cluster is still protected this way: diamondkube check
 # To change something, run the wizard again and save. Don't edit this by hand.
 `
 
@@ -147,7 +147,7 @@ func (r *Record) Save(path string) error {
 		return err
 	}
 	// Write it whole or not at all.
-	t, err := os.CreateTemp(filepath.Dir(path), ".ironkube-*")
+	t, err := os.CreateTemp(filepath.Dir(path), ".diamondkube-*")
 	if err != nil {
 		return err
 	}

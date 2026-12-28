@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	testPrefix = "ironkube-test-"
+	testPrefix = "diamondkube-test-"
 	// The digest matters: the image rules make an exception for exactly this image.
 	proberImage     = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 	maxTestedSpaces = 10

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cyberpunk042/ironkube-wizard/internal/guard"
+	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
 
 //go:embed static
@@ -76,7 +76,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 }
 
 func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-IronKube-Token")), []byte(s.token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-DiamondKube-Token")), []byte(s.token)) == 1 {
 		return true
 	}
 	fail(w, http.StatusUnauthorized, errors.New("open the full link shown in the terminal"))
@@ -162,7 +162,7 @@ func (s *Server) saveFixes(*http.Request) (any, error) {
 		return nil, errors.New("another change or test is still running")
 	}
 	defer s.mu.Unlock()
-	dir := filepath.Join(filepath.Dir(s.file), "ironkube-fixes")
+	dir := filepath.Join(filepath.Dir(s.file), "diamondkube-fixes")
 	files, err := guard.SaveFixes(dir, s.fixes)
 	if err != nil {
 		return nil, err
