@@ -159,13 +159,15 @@ A connection from outside a namespace stays open if the wizard finds evidence fo
 |---|---|
 | The service is a `LoadBalancer` or `NodePort`, or a web route (`Ingress` or Gateway API) uses it | Everyone |
 | Kubernetes calls it, for example as an admission webhook | Everyone |
+| Prometheus or another collector runs in the cluster, and the namespace is set up or marked for it | The collector's namespace only |
+| cert-manager proves to a certificate service that a site is yours | Everyone, but only to the small pod that answers that check |
 | You keep signed images in a registry inside the cluster | Kyverno only |
 | An app or a config map in another namespace mentions its address, such as `checkout-api.payments` | That namespace only |
 
 The wizard leaves a namespace alone, and says why, in these cases:
 
 - **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
-- **Prometheus collects metrics from it**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
+- **Something collects metrics from it that we can't find or tell apart**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
 - **The cluster has Istio or Linkerd.** A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [The plan](docs/plan.md#the-service-mesh) covers this.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
 
@@ -187,10 +189,25 @@ All app namespaces close in one step. Before anything changes, the preview lists
 
 These stay open, and the preview or the home screen says so:
 
-- **The cluster's own namespaces,** such as `kube-system`, and those of well-known tools, such as `cert-manager` and `ingress-nginx`. Rules there could break the whole cluster.
-- **Outgoing connections of apps with permissions in the whole cluster,** and of namespaces that already have network policies.
+- **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. Rules there could break the whole cluster.
+- **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
 - **Everything, on clusters with Istio, Linkerd or Cilium.** They need their own kind of rule, which is still to come.
+
+#### Tools such as cert-manager and Vault
+
+These get limits too, because they hold the most valuable secrets. But they fail quietly: a certificate that can't be renewed only shows weeks later. So DiamondKube reads their own settings, and opens what they need:
+
+| Tool | What stays open, besides its own namespace, name lookups and Kubernetes |
+|---|---|
+| cert-manager | Vault, if an issuer uses it. Websites and name servers outside, only if an issuer uses a service such as Let's Encrypt |
+| HashiCorp Vault, OpenBao | In: only the apps that use it, also those that get their secrets through an annotation. Out: your cloud, only if Vault opens itself with a key there |
+| Vault Secrets Operator, External Secrets | The secret store that you set up, inside or outside the cluster |
+| ingress-nginx, Traefik | Every app, because visitors arrive through it |
+| Argo CD, Flux, ExternalDNS, Trivy Operator, Velero | Everything outside the cluster |
+| Sealed Secrets | Nothing more |
+
+They're recognised by their image, wherever you installed them. CI closes the real cert-manager and the real Vault. Afterwards, a new pod must still get its secret, and a new certificate must still be signed by Vault. The rules for the other tools come from their documentation and settings, and only have tests without the real tool.
 
 **There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
@@ -288,6 +305,8 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's or Istio's own route types. "Separate namespaces" and "Deny by default" would cut those off.
 - Apps can always connect to each other inside a namespace. Outgoing connections are only limited with "Deny by default".
 - "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind.
+- Vault keeps its own settings inside itself. If it creates passwords for a database, or checks logins elsewhere, the wizard can't see that. The preview reminds you. In that case, leave Vault's namespace on "Only report".
+- A new tool that Kubernetes itself calls, such as one with an admission webhook, can't work in a new, closed namespace until you run the wizard again. The usual namespaces of the tools above don't close by themselves for that reason.
 - The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.
 - An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
 - On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
@@ -314,7 +333,7 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 DIAMONDKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed, and `DIAMONDKUBE_TEST_TOOLS=1` after running `demo/tools.sh`, which installs cert-manager and Vault. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys

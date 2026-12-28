@@ -88,6 +88,32 @@ jobs:
           kubectl get validatingpolicies,imagevalidatingpolicies -o yaml || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
+  # The real cert-manager and Vault: closed, and still doing their work
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, cert-manager and Vault
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          demo/tools.sh
+      - name: Close them, and use them
+        run: DIAMONDKUBE_TEST_TOOLS=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestToolsKeepWorking ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get networkpolicies -A -o yaml || true
+          kubectl describe certificates,certificaterequests,issuers -n wallet || true
+          kubectl logs -n wallet -l app=wallet --all-containers --tail=50 || true
+          kubectl logs -n cert-manager deployment/cert-manager --tail=50 || true
+
   # Kyverno and KubeArmor. This uses k3s, which KubeArmor itself is tested on.
   kubearmor:
     runs-on: ubuntu-24.04

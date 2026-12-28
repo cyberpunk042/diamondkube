@@ -69,6 +69,8 @@ type Workload struct {
 	Operator string `json:"-"`
 	// Tool is what installed it, if that would undo or lose a direct change.
 	Tool string `json:"-"`
+	// Annotations are those of its pods.
+	Annotations map[string]string `json:"-"`
 }
 
 // installer recognises tools that keep an app the way their own files say.
@@ -97,7 +99,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	for _, n := range nss.Items {
 		leaving[n.Name] = n.DeletionTimestamp != nil
 	}
-	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels map[string]string, sel *metav1.LabelSelector) error {
+	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels, notes map[string]string, sel *metav1.LabelSelector) error {
 		// A workload owned by another one is already covered by its owner.
 		owner, operator := metav1.GetControllerOf(&m), ""
 		if owner != nil {
@@ -118,7 +120,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
 			podLabels = sel.MatchLabels
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m)})
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m), Annotations: notes})
 		return nil
 	}
 	o := metav1.ListOptions{}
@@ -153,29 +155,29 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	}
 	var errs []error
 	for _, x := range deps.Items {
-		errs = append(errs, add(x.ObjectMeta, "Deployment", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
+		errs = append(errs, add(x.ObjectMeta, "Deployment", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, x.Spec.Selector))
 	}
 	for _, x := range sets.Items {
-		errs = append(errs, add(x.ObjectMeta, "StatefulSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
+		errs = append(errs, add(x.ObjectMeta, "StatefulSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, x.Spec.Selector))
 	}
 	for _, x := range dss.Items {
-		errs = append(errs, add(x.ObjectMeta, "DaemonSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
+		errs = append(errs, add(x.ObjectMeta, "DaemonSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, x.Spec.Selector))
 	}
 	for _, x := range rss.Items {
-		errs = append(errs, add(x.ObjectMeta, "ReplicaSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
+		errs = append(errs, add(x.ObjectMeta, "ReplicaSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, x.Spec.Selector))
 	}
 	for _, x := range crons.Items {
 		t := x.Spec.JobTemplate.Spec.Template
-		errs = append(errs, add(x.ObjectMeta, "CronJob", t.Spec, t.Labels, nil))
+		errs = append(errs, add(x.ObjectMeta, "CronJob", t.Spec, t.Labels, t.Annotations, nil))
 	}
 	for _, x := range jobs.Items {
 		if x.Status.CompletionTime == nil {
-			errs = append(errs, add(x.ObjectMeta, "Job", x.Spec.Template.Spec, x.Spec.Template.Labels, nil))
+			errs = append(errs, add(x.ObjectMeta, "Job", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, nil))
 		}
 	}
 	for _, x := range pods.Items {
 		if x.Status.Phase != corev1.PodSucceeded && x.Status.Phase != corev1.PodFailed {
-			errs = append(errs, add(x.ObjectMeta, "Pod", x.Spec, x.Labels, nil))
+			errs = append(errs, add(x.ObjectMeta, "Pod", x.Spec, x.Labels, x.Annotations, nil))
 		}
 	}
 	for _, e := range errs {

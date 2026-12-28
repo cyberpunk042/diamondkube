@@ -523,9 +523,12 @@ func judgeRunning(ctx context.Context, v *view, f *Facet) error {
 
 var generatingGVR = schema.GroupVersionResource{Group: "policies.kyverno.io", Version: "v1", Resource: "generatingpolicies"}
 
+// letsEverythingOut recognises our opening to the outside. It's the one that leaves out the cloud's credentials.
 func letsEverythingOut(p networkingv1.NetworkPolicy) bool {
 	return slices.ContainsFunc(p.Spec.Egress, func(r networkingv1.NetworkPolicyEgressRule) bool {
-		return len(r.Ports) == 0 && slices.ContainsFunc(r.To, func(x networkingv1.NetworkPolicyPeer) bool { return x.IPBlock != nil && x.IPBlock.CIDR == "0.0.0.0/0" })
+		return slices.ContainsFunc(r.To, func(x networkingv1.NetworkPolicyPeer) bool {
+			return x.IPBlock != nil && x.IPBlock.CIDR == "0.0.0.0/0" && len(x.IPBlock.Except) > 0
+		})
 	})
 }
 
@@ -601,10 +604,10 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		f.say(Gap, "No network rule applies to %s, because it uses its node's network. Turn that off in the app's settings.", few3(free))
 	}
 	if len(opened) > 0 {
-		f.say(Info, "You allowed connections to everything outside the cluster from: %s.", few3(opened))
+		f.say(Info, "These may connect outside the cluster, because you or a tool's settings said so: %s.", few3(opened))
 	}
 	if len(tools) > 0 {
-		f.say(Info, "The cluster's own tools have no network limits: %s.", few3(tools))
+		f.say(Info, "The cluster's own parts have no network limits: %s.", few3(tools))
 	}
 
 	plugins, own := []string{}, 0

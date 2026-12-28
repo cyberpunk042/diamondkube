@@ -31,6 +31,7 @@ The request, word for word, and where this plan answers it.
 | "All at once" | All app namespaces close in one step. [The network](#the-network) |
 | "we do not add a rule to the systems namespace I think only the apps ones no ?" | Right, only the app ones. [System namespaces](#system-namespaces) |
 | "if you tell me that a full zero-trust would also deny system namespace and require the many exceptions such as DNS then we can consider it where appropriated" | A separate step that you choose, at zero trust only. [System namespaces](#system-namespaces) |
+| "definitely we want to cover tools like cert-manager and hashicorp-vault and etc" | They're closed like apps, with what each one needs left open. [Tools](#tools) |
 | "with calico I think we can have a global rule ?" | Yes. [The network](#the-network) |
 | "we have to detect and adjust" | [Detect and adjust](#detect-and-adjust), leap 1 |
 | "there is also istio to cover when present or equivalent which require its own safety rules" | [The service mesh](#the-service-mesh), leap 2 |
@@ -117,6 +118,14 @@ So yes, Calico has a global rule. Two warnings from its own documentation shape 
 
 - **Don't apply it to everything at once.** Calico gives a policy that selects every pod as an example of what *not* to do, because it can break the cluster. Its recommended version leaves out the system namespaces.
 - **Allow first, test second, deny last.** This is also how the wizard turns its rules on.
+
+### Tools
+
+cert-manager signs your certificates, and Vault holds every password. An open door there is worse than one at an ordinary app, so tools are closed in the same step as the apps.
+
+Each known tool has its own entry in DiamondKube, because its needs are often in its own kinds of settings, or nowhere. [The list is in the README](../README.md#tools-such-as-cert-manager-and-vault). A tool that isn't on it, and that has permissions in the whole cluster, keeps its way out until it gets an entry.
+
+Still to come: tests with the real version of the other tools, and their other facets, such as Vault's image and permissions.
 
 ### System namespaces
 

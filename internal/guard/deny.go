@@ -40,11 +40,13 @@ type Exit struct {
 	Why string `json:"why"`
 }
 
-// Namespaces of the cluster's own parts, and of tools that work for the whole cluster.
+// Namespaces of the cluster's own parts: its network, its disks, and what guards it.
 var (
-	clusterSpaces = append(slices.Clone(systemNamespaces), "argocd", "cert-manager", "external-dns", "external-secrets", "flux-system",
-		"gatekeeper-system", "ingress-nginx", "istio-system", "keda", "longhorn-system", "metallb-system", "nirmata", "rook-ceph",
-		"tigera-operator", "traefik", "trivy-system")
+	clusterSpaces = append(slices.Clone(systemNamespaces), "gatekeeper-system", "istio-system", "longhorn-system", "metallb-system", "nirmata", "rook-ceph", "tigera-operator")
+	// The usual homes of tools. They get limits, but only once we can see what they need. Closing
+	// one the moment it's created would break the installation.
+	toolSpaces = []string{"argocd", "cert-manager", "external-dns", "external-secrets", "flux-system", "hashicorp-vault", "ingress-nginx", "keda",
+		"monitoring", "sealed-secrets", "traefik", "trivy-system", "vault", "vault-secrets-operator-system", "velero"}
 	clusterPrefixes = []string{"calico-", "cilium", "gke-", "gmp-", "kube-", "linkerd", "openshift-"}
 )
 
@@ -149,8 +151,12 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 	}
 	some, everywhere := map[string]bool{}, map[string]bool{}
 	for _, b := range crbs.Items {
+		where := everywhere
+		if b.RoleRef.Name == "system:auth-delegator" { // it may only ask who someone is
+			where = some
+		}
 		for _, s := range b.Subjects {
-			everywhere[account(s, "")] = true
+			where[account(s, "")] = true
 		}
 	}
 	for _, b := range rbs.Items {
@@ -164,7 +170,9 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 			name = "default"
 		}
 		me, group := w.Namespace+"/"+name, w.Namespace+"/*"
-		if everywhere[me] || everywhere[group] {
+		if t := toolOf(w); t != nil && (everywhere[me] || everywhere[group]) {
+			n.talks[w.Namespace] = t.name + " works through Kubernetes."
+		} else if everywhere[me] || everywhere[group] {
 			n.wide[w.Namespace] = w.Name + " has permissions in the whole cluster, so it may connect to anything in it."
 		} else if some[me] || some[group] {
 			n.talks[w.Namespace] = w.Name + " has permission to use Kubernetes."
@@ -274,13 +282,23 @@ func (n *Network) exits(ns string, open bool) ([]Exit, *unstructured.Unstructure
 			}
 		}
 	}
+	t := n.tools[ns]
+	if t.everyApp != "" {
+		out = append(out, Exit{"Every app in the cluster", t.everyApp})
+		rules = append(rules, map[string]any{"to": []any{map[string]any{"namespaceSelector": map[string]any{}}}})
+	}
 	if why := n.cloud[ns]; why != "" {
 		out = append(out, Exit{"The cloud's credentials", why})
 		rules = append(rules, map[string]any{"to": []any{block(cloudAddress + "/32"), block("169.254.169.252/32")}})
 	}
 	if open {
 		out = append(out, Exit{"Everything outside the cluster", "You allowed it. Only the cloud's credentials stay out of reach."})
-		rules = append(rules, map[string]any{"to": []any{block("0.0.0.0/0", cloudAddress+"/32"), block("::/0", cloudAddress6+"/128")}})
+		rules = append(rules, outside(nil))
+	} else {
+		for _, x := range t.needs {
+			out = append(out, Exit{x.to, x.why})
+			rules = append(rules, outside(x.ports))
+		}
 	}
 	return out, networkPolicy(ns, outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules})
 }
@@ -289,6 +307,15 @@ func (n *Network) exits(ns string, open bool) ([]Exit, *unstructured.Unstructure
 func pause(ns string) *unstructured.Unstructured {
 	return networkPolicy(ns, pausePolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"},
 		"ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
+}
+
+// outside allows everything but the cloud's credentials.
+func outside(ports []any) map[string]any {
+	r := map[string]any{"to": []any{block("0.0.0.0/0", cloudAddress+"/32"), block("::/0", cloudAddress6+"/128")}}
+	if ports != nil {
+		r["ports"] = ports
+	}
+	return r
 }
 
 func denyAll(ns string, in bool) *unstructured.Unstructured {
@@ -309,11 +336,15 @@ func sameNamespace(ns string) *unstructured.Unstructured {
 // forNewNamespaces has Kyverno give each namespace created from now on the same start.
 func (n *Network) forNewNamespaces() (*unstructured.Unstructured, error) {
 	var rules []string
-	for _, o := range []*unstructured.Unstructured{
+	start := []*unstructured.Unstructured{
 		sameNamespace(""),
 		networkPolicy("", outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": n.basics(true)}),
 		denyAll("", true),
-	} {
+	}
+	if n.solver {
+		start = append(start, allowSolver(""))
+	}
+	for _, o := range start {
 		name, spec := o.GetName(), o.Object["spec"]
 		b, err := json.Marshal(spec)
 		if err != nil {
@@ -322,7 +353,7 @@ func (n *Network) forNewNamespaces() (*unstructured.Unstructured, error) {
 		// JSON is also how CEL writes maps and lists. Values of different types need dyn.
 		rules = append(rules, fmt.Sprintf(`{"apiVersion": dyn("networking.k8s.io/v1"), "kind": dyn("NetworkPolicy"), "metadata": dyn({"name": %q, "namespace": string(object.metadata.name)}), "spec": dyn(json.unmarshal(%s))}`, name, celString(string(b))))
 	}
-	names, err := json.Marshal(clusterSpaces)
+	names, err := json.Marshal(slices.Concat(clusterSpaces, toolSpaces))
 	if err != nil {
 		return nil, err
 	}

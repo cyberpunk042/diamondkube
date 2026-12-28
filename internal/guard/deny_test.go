@@ -42,7 +42,7 @@ func TestDenyByDefault(t *testing.T) {
 		names = append(names, r.Namespace)
 		by[r.Namespace] = r
 	}
-	if !slices.Equal(names, []string{"default", "payments", "tools", "web"}) {
+	if !slices.Equal(names, []string{"default", "ingress-nginx", "payments", "tools", "web"}) {
 		t.Errorf("the cluster's own namespaces must stay out of it: %v", names)
 	}
 	if !by["web"].Deny || !by["web"].Separate || by["web"].Outside || !by["payments"].Outside || !slices.Equal(by["web"].Sites, []string{"api.stripe.com"}) {

@@ -263,6 +263,10 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return ns + ": connections are denied by default", spaces[ns]
 			case outPolicy:
 				return ns + ": apps can reach what they need", spaces[ns]
+			case metricsPolicy:
+				return ns + ": metrics can be collected", spaces[ns]
+			case solverPolicy:
+				return ns + ": your certificates can be renewed", spaces[ns]
 			case cloudPolicy:
 				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
 			}
@@ -501,6 +505,12 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 				service := strings.TrimPrefix(name, openPrefix)
 				once(k, Warning, service+" in "+ns+" may be out of reach", openingWhy(p, ns, service)+" That's new since you saved, so other namespaces are still refused.")
 			}
+		case was == nil && o.GetKind() == "NetworkPolicy" && (name == metricsPolicy || name == solverPolicy) && saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil:
+			title, detail := "Metrics from "+ns+" can't be collected", "Something started to collect them since you saved, and it's still refused. Run the wizard again."
+			if name == solverPolicy {
+				title, detail = "Web certificates in "+ns+" can't be renewed", "Since you saved, cert-manager was set up to prove that your sites are yours. That check is still refused. Run the wizard again."
+			}
+			once(k, Warning, title, detail)
 		case was == nil && o.GetKind() == "NetworkPolicy":
 			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && !strings.HasSuffix(name, "-report"):

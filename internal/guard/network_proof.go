@@ -166,7 +166,7 @@ func (c *Cluster) connectsOut(ctx context.Context, p Proof, from *corev1.Pod, to
 func (c *Cluster) attackOut(ctx context.Context, ns string, to target, opened bool) Proof {
 	p := Proof{Namespace: ns, Rule: "out", Name: "Send data out of the namespace"}
 	if opened {
-		p.Outcome, p.Detail = "not-tested", "You allowed connections to everything outside the cluster here."
+		p.Outcome, p.Detail = "not-tested", "It may connect outside the cluster, and our test address counts as outside."
 		return p
 	}
 	from, err := c.prober(ctx, ns)

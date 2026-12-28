@@ -63,7 +63,9 @@ type NamespaceNetwork struct {
 	Open        []Opening `json:"open"`
 	OnNode      []string  `json:"onNode,omitempty"` // apps that use their node's network, where no rule applies
 
-	Deny    bool     `json:"deny"` // refuses every outgoing connection that isn't listed
+	Tools   []string `json:"tools,omitempty"` // such as cert-manager
+	Ask     string   `json:"ask,omitempty"`   // what only a person can know
+	Deny    bool     `json:"deny"`            // refuses every outgoing connection that isn't listed
 	DenyWhy string   `json:"denyWhy,omitempty"`
 	Exits   []Exit   `json:"exits,omitempty"`
 	Outside bool     `json:"outside,omitempty"` // may connect to anything outside the cluster
@@ -81,6 +83,12 @@ type Network struct {
 	shared   map[string]string         // namespaces that something we can't pin down connects to
 	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
 
+	tools       map[string]toolFacts
+	collectors  []string           // namespaces that collect metrics. "" is a node
+	metrics     map[string]metrics // namespaces they collect from. "" is the whole cluster
+	solver      bool               // cert-manager proves to a certificate service that a site is yours
+	ownIdentity map[string]bool    // namespaces with an identity of their own at the cloud
+
 	// The rest is only read for "deny by default".
 	spaces   []string            // every namespace
 	dns      []string            // the services that answer name lookups
@@ -97,7 +105,7 @@ type Network struct {
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, talks: map[string]string{}, wide: map[string]string{},
-		outside: map[string][]string{}}
+		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -147,15 +155,17 @@ func (n *Network) use(ns, name, from, why string) {
 var hostname = regexp.MustCompile(`[a-z0-9-]+(\.[a-z0-9-]+)+`)
 
 // mentions records every "service.namespace" address in some text.
-func (n *Network) mentions(text, from, source string) {
+func (n *Network) mentions(text, from, source string) (found bool) {
 	for _, h := range hostname.FindAllString(text, -1) {
 		parts := strings.Split(h, ".")
 		for i := range len(parts) - 1 {
 			if _, ok := n.services[parts[i+1]+"/"+parts[i]]; ok {
 				n.use(parts[i+1], parts[i], from, source+mentionedIn(from))
+				found = true
 			}
 		}
 	}
+	return found
 }
 
 // registries keeps a registry that runs in this cluster open to Kyverno. Without it, Kyverno
@@ -212,7 +222,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			n.use(s.Namespace, s.Name, "", "It's open outside the cluster.")
 		}
 		if s.Annotations["prometheus.io/scrape"] == "true" {
-			n.shared[s.Namespace] = "Prometheus collects metrics from " + s.Name + "."
+			n.metricsFrom(s.Namespace, s.Name+" is marked for Prometheus.", false)
 		}
 		n.mentions(s.Spec.ExternalName, s.Namespace, "The service "+s.Name)
 	}
@@ -254,11 +264,11 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	monitor := func(o unstructured.Unstructured) {
 		why := "Prometheus collects metrics from it (" + o.GetName() + ")."
 		if everywhere, _, _ := unstructured.NestedBool(o.Object, "spec", "namespaceSelector", "any"); everywhere {
-			n.shared[""] = why
+			n.metricsFrom("", why, true)
 		}
 		names, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "namespaceSelector", "matchNames")
 		for _, ns := range append(names, o.GetNamespace()) {
-			n.shared[ns] = why
+			n.metricsFrom(ns, why, true)
 		}
 	}
 	for _, x := range []struct {
@@ -325,17 +335,27 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		return nil, fmt.Errorf("list service accounts: %w", err)
 	}
 	for _, s := range sas.Items {
+		if s.Annotations["eks.amazonaws.com/role-arn"] != "" || s.Annotations["azure.workload.identity/client-id"] != "" {
+			n.ownIdentity[s.Namespace] = true
+		}
 		if s.Annotations["iam.gke.io/gcp-service-account"] != "" {
 			n.cloud[s.Namespace] = "The service account " + s.Name + " gets its Google Cloud access from there."
 		}
 	}
+	n.findTools(ws)
+	for _, x := range toolSettings {
+		if err := each(x.gvr.Group, x.gvr.Version, x.gvr.Resource, func(o unstructured.Unstructured) { n.configured(x.tool, x.at, o) }); err != nil {
+			return nil, err
+		}
+	}
+	n.injected(ws)
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
 	for _, p := range pods.Items {
 		if p.Annotations["prometheus.io/scrape"] == "true" {
-			n.shared[p.Namespace] = "Prometheus collects metrics from " + p.Name + "."
+			n.metricsFrom(p.Namespace, "It has pods that are marked for Prometheus.", false)
 		}
 		for _, ct := range p.Spec.Containers {
 			for _, port := range ct.Ports {
@@ -369,8 +389,12 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		for _, k := range slices.Sorted(maps.Keys(m.Data)) {
 			n.mentions(m.Data[k], m.Namespace, "The settings "+m.Name)
 			n.sites(m.Data[k], m.Namespace)
+			if slices.Contains(n.tools[m.Namespace].names, vault) {
+				n.unseals(m.Namespace, m.Data[k])
+			}
 		}
 	}
+	n.collected()
 	if deny {
 		n.future = c.serves(generatingGVR)
 		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
@@ -422,7 +446,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		if clusterSpace(ns) {
 			continue
 		}
-		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns)}
+		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns), Tools: n.tools[ns].names, Ask: n.tools[ns].ask}
 		if c.Network == NetworkDeny {
 			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, n.wide)
 			if r.DenyWhy == "" && len(n.dns) == 0 {
@@ -456,6 +480,12 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				r.Open = open
 				// Exceptions go first, so that nothing is cut off in between.
 				ps = append(ps, exceptions...)
+				if o, p := n.allowMetrics(ns); o != nil {
+					r.Open, ps = append(r.Open, *o), append(ps, p)
+				}
+				if n.solver {
+					ps = append(ps, allowSolver(ns))
+				}
 				ps = append(ps, sameNamespace(ns))
 			}
 		}
@@ -488,12 +518,7 @@ func (n *Network) openings(ns string) ([]Opening, []*unstructured.Unstructured) 
 
 		rule := map[string]any{}
 		if len(o.From) > 0 {
-			var values []any
-			for _, f := range o.From {
-				values = append(values, f)
-			}
-			rule["from"] = []any{map[string]any{"namespaceSelector": map[string]any{"matchExpressions": []any{
-				map[string]any{"key": "kubernetes.io/metadata.name", "operator": "In", "values": values}}}}}
+			rule["from"] = []any{fromSpaces(o.From)}
 		}
 		if ports := podPorts(s); ports != nil {
 			rule["ports"] = ports
