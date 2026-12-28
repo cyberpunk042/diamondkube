@@ -34,7 +34,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, stagedGVR, calicoGVR, calicoStagedGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -147,7 +147,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	var pauses []*unstructured.Unstructured
 	var apps map[string]bool
 	var restarts map[string]int32
-	if p.Choices.Network == NetworkDeny {
+	if p.Choices.Network == NetworkDeny && !p.Choices.Trial {
 		if apps, restarts, err = c.running(ctx); err != nil {
 			return nil, nil, err
 		}
@@ -206,6 +206,12 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]+n["GeneratingPolicy"]), 100})
 	if g := n["KubeArmorPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
+	}
+	if g := n["GlobalNetworkPolicy"]; g > 0 {
+		emit(Event{"ok", "Calico refuses everything else in every app namespace, today's and tomorrow's.", 100})
+	}
+	if g := n["StagedKubernetesNetworkPolicy"] + n["StagedGlobalNetworkPolicy"]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("Calico is trying out %d network policies. They refuse nothing.", g), 100})
 	}
 	if g := n["NetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})

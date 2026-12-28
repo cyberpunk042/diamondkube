@@ -1,0 +1,121 @@
+package guard
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// Calico adds two things to Kubernetes' own network rules.
+//
+// A rule for the whole cluster. Calico reads it after all others, so what they allow stays
+// allowed. It closes what they don't mention: a namespace whose rules someone deletes, or a new
+// one while Kyverno is down. It never names the cluster's own namespaces.
+//
+// And rules that are only tried out. Calico reports what they would refuse, and refuses nothing.
+
+const (
+	refuseIn  = policyPrefix + "refuse-in"
+	refuseOut = policyPrefix + "refuse-out"
+
+	// The page that shows the connections, and what a trial would have refused.
+	whiskerCommand = "kubectl port-forward -n calico-system service/whisker 8081:8081"
+)
+
+var (
+	calicoGVR       = schema.GroupVersionResource{Group: "projectcalico.org", Version: "v3", Resource: "globalnetworkpolicies"}
+	calicoStagedGVR = schema.GroupVersionResource{Group: "projectcalico.org", Version: "v3", Resource: "stagedglobalnetworkpolicies"}
+	stagedGVR       = schema.GroupVersionResource{Group: "projectcalico.org", Version: "v3", Resource: "stagedkubernetesnetworkpolicies"}
+	// How Calico keeps its rules inside older installations. Its makers ask others not to write there.
+	calicoStoreGVR = schema.GroupVersionResource{Group: "crd.projectcalico.org", Version: "v1", Resource: "globalnetworkpolicies"}
+)
+
+// calicoReads returns where to read a kind of Calico's rules, if this cluster has them.
+func (c *Cluster) calicoReads(resource string) (schema.GroupVersionResource, bool) {
+	for _, gvr := range []schema.GroupVersionResource{calicoGVR, calicoStoreGVR} {
+		if gvr.Resource = resource; c.serves(gvr) {
+			return gvr, true
+		}
+	}
+	return schema.GroupVersionResource{}, false
+}
+
+// calicoOwn reports whether a rule is one that Calico makes for itself, or a copy of an ordinary one.
+func calicoOwn(o unstructured.Unstructured) bool {
+	if !strings.HasSuffix(o.GroupVersionKind().Group, "projectcalico.org") {
+		return false
+	}
+	tier := str(o.Object, "spec", "tier")
+	return tier == "calico-system" || tier == "allow-tigera" ||
+		slices.ContainsFunc([]string{"knp.", "kanp.", "kbanp.", "kcnp."}, func(p string) bool { return strings.HasPrefix(o.GetName(), p) })
+}
+
+// refuseRest makes the rules for the whole cluster. They follow what each namespace gets, so a
+// namespace that has to stay open stays open.
+func refuseRest(spaces []NamespaceNetwork) []*unstructured.Unstructured {
+	rule := func(name, kind, direction string, closed func(NamespaceNetwork) bool) *unstructured.Unstructured {
+		// The usual homes of tools can appear later, and must work while they're being installed.
+		open := append(slices.Clone(clusterSpaces), "openshift")
+		open = append(open, toolSpaces...)
+		for _, n := range spaces {
+			if closed(n) {
+				open = slices.DeleteFunc(open, func(s string) bool { return s == n.Namespace })
+			} else {
+				open = append(open, n.Namespace)
+			}
+		}
+		slices.Sort(open)
+		const ns = "kubernetes.io/metadata.name"
+		selector := ns + ` not in {"` + strings.Join(slices.Compact(open), `", "`) + `"}`
+		for _, p := range clusterPrefixes {
+			selector += ` && !(` + ns + ` starts with "` + p + `")`
+		}
+		selector += ` && !(` + ns + ` starts with "` + testPrefix + `" && ` + managedByLabel + ` == "` + managedBy + `")`
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": calicoGVR.GroupVersion().String(), "kind": "GlobalNetworkPolicy",
+			"metadata": map[string]any{"name": name, "labels": map[string]any{managedByLabel: managedBy},
+				"annotations": map[string]any{"policies.kyverno.io/title": kind}},
+			// Without an order, Calico reads it last. The first selector leaves out the nodes themselves.
+			"spec": map[string]any{"tier": "default", "selector": "projectcalico.org/orchestrator == 'k8s'",
+				"namespaceSelector": selector, "types": []any{direction}},
+		}}
+	}
+	return []*unstructured.Unstructured{
+		rule(refuseIn, "Incoming connections are refused in every app namespace", "Ingress", func(n NamespaceNetwork) bool { return n.Separate }),
+		rule(refuseOut, "Outgoing connections are refused in every app namespace", "Egress", func(n NamespaceNetwork) bool { return n.Deny }),
+	}
+}
+
+// tryOut turns network rules into ones that Calico only reports on.
+func tryOut(ps []*unstructured.Unstructured) []*unstructured.Unstructured {
+	out := []*unstructured.Unstructured{}
+	for _, o := range ps {
+		o = o.DeepCopy()
+		switch o.GetKind() {
+		case "NetworkPolicy":
+			o.SetAPIVersion(stagedGVR.GroupVersion().String())
+			o.SetKind("StagedKubernetesNetworkPolicy")
+		case "GlobalNetworkPolicy":
+			o.SetKind("StagedGlobalNetworkPolicy")
+		default:
+			out = append(out, o)
+			continue
+		}
+		_ = unstructured.SetNestedField(o.Object, "Set", "spec", "stagedAction")
+		out = append(out, o)
+	}
+	return out
+}
+
+func (n *Network) mayTryOut() error {
+	switch {
+	case !n.calicoTrial:
+		return errors.New("trying network rules out needs Calico 3.30 or later, with its projectcalico.org/v3 API")
+	case n.active:
+		return errors.New("your network rules are already on, and a trial would take them off. Remove them in step 1 first, or turn the trial off")
+	}
+	return nil
+}

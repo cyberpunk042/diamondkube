@@ -741,21 +741,41 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 
 	plugins, own := []string{}, 0
+	global, trial := false, false
+	if _, err := v.c.each(ctx, calicoStagedGVR, func(o unstructured.Unstructured) { trial = trial || ours(&o) }); err != nil {
+		return err
+	}
+	calico, ok := v.c.calicoReads(calicoGVR.Resource)
+	if !ok {
+		calico = calicoGVR
+	}
 	for _, x := range []struct {
 		name string
 		gvr  schema.GroupVersionResource
 	}{
-		{"Calico", schema.GroupVersionResource{Group: "crd.projectcalico.org", Version: "v1", Resource: "globalnetworkpolicies"}},
+		{"Calico", calico},
 		{"Cilium", schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumclusterwidenetworkpolicies"}},
 	} {
-		has, err := v.c.each(ctx, x.gvr, func(unstructured.Unstructured) { own++ })
+		has, err := v.c.each(ctx, x.gvr, func(o unstructured.Unstructured) {
+			if ours(&o) {
+				global = true
+			} else if !calicoOwn(o) {
+				own++
+			}
+		})
 		if err != nil {
 			return err
 		}
 		if has {
-			plugins = append(plugins, x.name)
+			if plugins = append(plugins, x.name); global {
+				f.say(Good, "%s also refuses everything that no rule allows, for the whole cluster at once.", x.name)
+				continue
+			}
 			f.say(Info, "This cluster uses %s, which can deny by default for the whole cluster at once.", x.name)
 		}
+	}
+	if trial {
+		f.say(Info, "Calico is trying network limits out. They refuse nothing yet, so they don't count here.")
 	}
 	future := false
 	if _, err := v.c.each(ctx, generatingGVR, func(o unstructured.Unstructured) {

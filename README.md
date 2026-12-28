@@ -213,6 +213,17 @@ These stay open, and the preview or the home screen says so:
 - **Apps that use their node's network.** No network policy applies to those.
 - **Everything, on clusters with Istio, Linkerd or Cilium.** They need their own kind of rule, which is still to come.
 
+#### With Calico
+
+DiamondKube finds out whether your network is Calico, and then uses two things that Kubernetes doesn't have:
+
+- **One rule for the whole cluster.** Calico reads it after all other rules, so what they allow stays allowed. It keeps an app namespace closed even if someone deletes that namespace's own rules, or if Kyverno is down when a new one is made. The cluster's own namespaces are never in it.
+- **A trial.** In the preview, choose "Only try them out". Nothing is refused, and Calico's own page (Whisker) shows which connections would have been. Turn the limits on when you're happy.
+
+Both need Calico's `projectcalico.org/v3` API, which new installations have. The trial needs Calico 3.30 or later. In older installations, [its API server](https://docs.tigera.io/calico/latest/operations/install-apiserver) has to be on. Without it, you still get the ordinary rules. DiamondKube never writes to Calico's internal storage, because its makers ask others not to.
+
+CI does this on a cluster with the real Calico: the trial refuses nothing and Calico reports what it would have refused. Then the limits go on, the test deletes every rule in one namespace, and the namespace must stay closed.
+
 #### Tools such as cert-manager and Vault
 
 These get limits too, because they hold the most valuable secrets. But they fail quietly: a certificate that can't be renewed only shows weeks later. So DiamondKube reads their own settings, and opens what they need:
@@ -228,7 +239,7 @@ These get limits too, because they hold the most valuable secrets. But they fail
 
 They're recognised by their image, wherever you installed them. CI closes the real cert-manager and the real Vault. Afterwards, a new pod must still get its secret, and a new certificate must still be signed by Vault. The rules for the other tools come from their documentation and settings, and only have tests without the real tool.
 
-**There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
+**Without Calico, there's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
 ## Is it still protected?
 
@@ -340,6 +351,7 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.
 - The check compares settings. It doesn't watch the cluster, so it can't tell who changed something, or notice a change that was undone before it ran.
 - The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
+- If other people's Calico rules cover the whole cluster, DiamondKube adds no network limits, because it can't judge how the two would work together.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
 
 ## Development

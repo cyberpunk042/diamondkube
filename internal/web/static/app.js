@@ -180,12 +180,22 @@ function networking(w) {
 }
 
 // Deny by default: what stays open for each namespace, and whether it may leave the cluster.
+// With Calico, network rules can be tried out before they refuse anything.
+function trial() {
+  const p = state.plan, on = state.choices.trial;
+  if (state.choices.network === 'Off' || !(p.canTry || on)) return '';
+  return `<div class="panel p-5 mb-5"><div class="flex flex-wrap items-start justify-between gap-3"><div class="max-w-xl"><h3 class="font-semibold">${on ? 'The network limits will only be tried out' : 'Try the network limits out first?'}</h3>
+    <p class="text-sm text-slate-400 mt-1">${on ? 'They refuse nothing. Let your apps work for a while, also through a night if they have jobs then. Calico notes what the limits would have refused, and its own page shows it:' : 'This cluster has Calico, which can show what the limits would refuse, without refusing anything.'}</p>
+    ${on ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(p.whisker)}</pre><p class="text-sm text-slate-400 mt-2">Then open <span class="font-mono">localhost:8081</span> and look at the pending policies of each connection. When you’re happy, remove the trial with Undo or in step 1, and turn the limits on.</p>` : ''}</div>
+    <button data-do="trial" class="btn-soft">${on ? 'Turn them on for real instead' : 'Only try them out'}</button></div></div>`;
+}
+
 function connections() {
   const p = state.plan;
   if (state.choices.network !== 'Deny') return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
   return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
-    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')}</p>
+    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? 'Calico also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.' : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
         <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${n.sites?.length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
       ${n.onNode ? `<p class="text-sm text-amber-200 mt-3">These use their node’s network, so no rule can limit them: ${esc(n.onNode.join(', '))}.</p>` : ''}
@@ -277,10 +287,10 @@ function preview() {
   const fix = w && fixFor(w);
   const listed = w && state.choices.auditNamespaces.includes(w.namespace);
   const side = p.blocked ? chip('red', `${count(p.blocked, 'app')} would be blocked`) : chip('green', 'Nothing would be blocked');
-  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar()
+  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar() + trial()
     + (p.blocked ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
-    + (state.choices.network === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
+    + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
@@ -334,6 +344,7 @@ function proveRuntime() {
 
 function proveNetwork() {
   const top = '<div class="mt-10 pt-8 border-t border-slate-800">';
+  if (state.choices.trial) return top + heading('What about connections between apps?', 'Not tested. The limits are only being tried out, so they refuse nothing. Step 4 shows how to see what they would refuse.') + '</div>';
   if (state.choices.network === 'Off') return top + heading('What about connections between apps?', 'Not tested. Network protection is off. You can change that in step 3.') + '</div>';
   return top + heading('Would it stop connections that don’t belong?', 'This starts one small pod in each protected namespace and one outside them. They try to connect to your apps, but send nothing. All of them are deleted afterwards.',
     `<button data-do="proveNetwork" class="btn-main">${state.networkProof ? 'Run again' : 'Test the network'}</button>`)
@@ -513,6 +524,7 @@ const ACTIONS = {
   },
   refuse: d => { const x = state.plan.exceptions[d.i]; state.choices.refused = [...new Set([...(state.choices.refused || []), `${x.namespace}/${x.tool}`])]; replan(); },
   unrefuse: d => { state.choices.refused = state.choices.refused.filter(r => r !== d.ns); replan(); },
+  trial: () => { state.choices.trial = !state.choices.trial; replan(); },
   outside: d => {
     const a = state.choices.outside || [];
     state.space = d.ns; // stays open while the preview changes
@@ -558,6 +570,7 @@ document.addEventListener('change', e => {
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
   else if (name === 'signer') state.signer = value;
   else c[name] = value;
+  if (name === 'network' && value === 'Off') c.trial = false;
   state.plan = null; state.error = '';
   state.reached = 3; // the old preview no longer applies
   if (text) return void ($('steps').innerHTML = steps()); // redrawing all would swallow a click on Next

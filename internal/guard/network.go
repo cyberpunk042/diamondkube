@@ -87,6 +87,10 @@ type Network struct {
 	collectors  []string           // namespaces that collect metrics. "" is a node
 	metrics     map[string]metrics // namespaces they collect from. "" is the whole cluster
 	solver      bool               // cert-manager proves to a certificate service that a site is yours
+	calico      bool               // it takes rules for the whole cluster
+	calicoTrial bool               // and rules that are only tried out
+	calicoOld   bool               // Calico is there, but without the API for that
+	active      bool               // our own network rules are on
 	ownIdentity map[string]bool    // namespaces with an identity of their own at the cloud
 
 	// The rest is only read for "deny by default".
@@ -236,7 +240,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 
 	// Network policies add up, so ours could loosen stricter ones. Leave those namespaces alone.
 	own := func(o unstructured.Unstructured) {
-		if !ours(&o) {
+		if ours(&o) {
+			n.active = true
+		} else if !calicoOwn(o) {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
@@ -285,8 +291,6 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		{networkGVR.Group, networkGVR.Version, networkGVR.Resource, own},
 		{"cilium.io", "v2", "ciliumnetworkpolicies", own},
 		{"cilium.io", "v2", "ciliumclusterwidenetworkpolicies", own},
-		{"crd.projectcalico.org", "v1", "networkpolicies", own},
-		{"crd.projectcalico.org", "v1", "globalnetworkpolicies", own},
 		{"admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", hooks},
 		{"admissionregistration.k8s.io", "v1", "mutatingwebhookconfigurations", hooks},
 		{"apiregistration.k8s.io", "v1", "apiservices", func(o unstructured.Unstructured) {
@@ -304,6 +308,16 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			return nil, err
 		}
 	}
+	for _, resource := range []string{"networkpolicies", "globalnetworkpolicies"} {
+		if gvr, ok := c.calicoReads(resource); ok {
+			if err := each(gvr.Group, gvr.Version, gvr.Resource, own); err != nil {
+				return nil, err
+			}
+			n.calicoOld = true
+		}
+	}
+	n.calico, n.calicoTrial = c.serves(calicoGVR), c.serves(calicoStagedGVR) && c.serves(stagedGVR)
+	n.calicoOld = n.calicoOld && !n.calico
 	// On Cilium, a range of addresses never includes the nodes, so ours would cut apps off from Kubernetes.
 	if c.serves(schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}) {
 		n.cloud[""] = "This cluster uses Cilium, which needs a different kind of rule for this."

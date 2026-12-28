@@ -33,7 +33,8 @@ const (
 
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
-	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR}
+	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
+	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -45,6 +46,7 @@ type Choices struct {
 	Runtime         string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
 	Network         string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
 	Outside         []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
+	Trial           bool     `json:"trial,omitempty"`   // Calico only reports what the network rules would refuse
 	AuditNamespaces []string `json:"auditNamespaces"`   // only report, never block, here
 	Images          string   `json:"images"`            // Off, Signed or Known. Empty means Off.
 	SignedPlaces    []string `json:"signedPlaces"`      // whose images must be signed, such as ghcr.io/acme/
@@ -114,6 +116,11 @@ type Plan struct {
 	// Future means that namespaces created later deny connections by default too.
 	Future    bool   `json:"future"`
 	FutureWhy string `json:"futureWhy,omitempty"`
+	// Global means that Calico also holds one rule for the whole cluster.
+	Global    bool   `json:"global,omitempty"`
+	GlobalWhy string `json:"globalWhy,omitempty"`
+	Whisker   string `json:"whisker,omitempty"` // shows what a trial would refuse
+	CanTry    bool   `json:"canTry,omitempty"`
 	Blocked   int    `json:"blocked"`
 	Reported  int    `json:"reported"`
 	Clean     int    `json:"clean"`
@@ -149,6 +156,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if slices.Sort(c.Outside); c.Network != NetworkDeny {
 		c.Outside = nil
 	}
+	c.Trial = c.Trial && c.Network != NetworkOff
 	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, places: f.Images.Places, audit: map[string][]string{}}
 
 	broken := make([][]string, len(ws))
@@ -252,6 +260,21 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 				return nil, err
 			}
 			p.Future, p.FutureWhy, p.policies = true, "", append(p.policies, o)
+		}
+		if f.Network.calico {
+			p.Global, p.policies = true, append(p.policies, refuseRest(network)...)
+		} else if f.Network.calicoOld {
+			p.GlobalWhy = "Calico could also hold one rule for the whole cluster, but its projectcalico.org/v3 API is off here."
+		}
+	}
+	if f.Network != nil && c.Network != NetworkOff {
+		err := f.Network.mayTryOut()
+		if p.CanTry = err == nil; c.Trial {
+			if err != nil {
+				return nil, err
+			}
+			p.policies = tryOut(slices.DeleteFunc(p.policies, func(o *unstructured.Unstructured) bool { return o.GetKind() == "GeneratingPolicy" }))
+			p.Whisker = whiskerCommand
 		}
 	}
 

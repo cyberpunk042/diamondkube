@@ -170,7 +170,7 @@ func usual(image string) bool {
 	host, path, ok := strings.Cut(image, "/")
 	if !ok || !strings.ContainsAny(host, ".:") {
 		path = image
-	} else if !slices.Contains([]string{"docker.io", "quay.io", "ghcr.io", "gcr.io", "registry.k8s.io", "registry.istio.io", "cr.l5d.io", "nvcr.io", "public.ecr.aws"}, host) {
+	} else if !slices.Contains([]string{"docker.io", "quay.io", "ghcr.io", "gcr.io", "registry.k8s.io", "registry.istio.io", "cr.fluentbit.io", "cr.l5d.io", "nvcr.io", "public.ecr.aws"}, host) {
 		return false
 	}
 	owner, _, _ := strings.Cut(path, "/")

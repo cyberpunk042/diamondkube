@@ -190,3 +190,37 @@ jobs:
           kubectl get deployment -n kubearmor kubearmor-relay -o yaml | grep -A1 STDOUT || true
           kubectl logs -n kubearmor deployment/kubearmor-relay --tail=30 || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
+
+  # A cluster whose network is Calico: a trial, one rule for the whole cluster, and the same walk
+  calico:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, config: demo/calico-kind.yaml, wait: 0s}
+      - run: demo/calico.sh
+      - name: Install Kyverno, and start the demo shop
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Try the limits out, turn them on, and attack them
+        run: DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestCalicoOnTheCluster ./internal/guard/
+      - name: Walk through it in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-calico, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get tigerastatus || true
+          kubectl get globalnetworkpolicies.projectcalico.org,stagedglobalnetworkpolicies.projectcalico.org,networkpolicies.projectcalico.org -A -o yaml || true
+          kubectl logs -n calico-system deployment/whisker --all-containers --tail=30 || true

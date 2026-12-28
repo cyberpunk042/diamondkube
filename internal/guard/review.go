@@ -110,6 +110,9 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 	for _, x := range p.Expired {
 		v.add(Broken, "An exception in "+x.Namespace+" should have ended", "It was meant to last until "+x.Until+": \""+x.Why+"\" It's still in force. Run the wizard again to end it, or to give it a new date.")
 	}
+	if r.Answers.Trial {
+		v.add(Tip, "Your network limits are only being tried out", "They refuse nothing yet. To see what they would refuse: "+whiskerCommand+", then open http://localhost:8081.")
+	}
 	reviewApps(v, p, ws, saved, live, broken)
 	if f.Network != nil {
 		for _, ns := range spacesWith(saved, separatePolicy, cloudPolicy, denyPolicy) {
@@ -281,8 +284,10 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			return ns + ": " + strings.TrimPrefix(name, openPrefix) + " can be reached from outside", spaces[ns]
 		}
 		title := o.GetAnnotations()["policies.kyverno.io/title"]
-		if o.GetKind() == "GeneratingPolicy" {
+		if k := o.GetKind(); k == "GeneratingPolicy" || k == "GlobalNetworkPolicy" {
 			return title, true
+		} else if strings.HasPrefix(k, "Staged") {
+			return "A network rule that's only tried out", true
 		}
 		if title == "" {
 			title = name
@@ -496,7 +501,9 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		app := w.Name + " in " + ns
 		opening := strings.HasPrefix(name, openPrefix) && o.GetKind() == "NetworkPolicy"
 		switch {
-		case broken[k]:
+		case broken[k] || strings.HasPrefix(o.GetKind(), "Staged"):
+		case was != nil && o.GetKind() == "GlobalNetworkPolicy" && !same(o.Object["spec"], was.Object["spec"]):
+			once("calico", Warning, "Calico's rule for the whole cluster doesn't fit any more", "Your namespaces, or what they need, changed since you saved. Run the wizard again.")
 		case name == outPolicy && o.GetKind() == "NetworkPolicy" && (was != nil || live[k] != nil):
 			now := was
 			if now == nil {

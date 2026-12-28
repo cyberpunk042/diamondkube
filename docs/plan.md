@@ -33,7 +33,7 @@ The request, word for word, and where this plan answers it.
 | "if you tell me that a full zero-trust would also deny system namespace and require the many exceptions such as DNS then we can consider it where appropriated" | A separate step that you choose, at zero trust only. [System namespaces](#system-namespaces) |
 | "definitely we want to cover tools like cert-manager and hashicorp-vault and etc" | They're closed like apps, with what each one needs left open. [Tools](#tools) |
 | "there are also tools like longhorn I think that need special permission / exceptions" | Yes. Each gets the smallest exception that works, never its whole namespace. [Tools](#tools) |
-| "with calico I think we can have a global rule ?" | Yes. [The network](#the-network) |
+| "with calico I think we can have a global rule ?" | Yes, and it's built, with a trial first. [The network](#the-network) |
 | "we have to detect and adjust" | [Detect and adjust](#detect-and-adjust), leap 1 |
 | "there is also istio to cover when present or equivalent which require its own safety rules" | [The service mesh](#the-service-mesh), leap 2 |
 | "we can also detect the prometheus and grafana and have our own features" | [Watching and notifications](#watching-and-notifications), leap 3 |
@@ -100,9 +100,11 @@ Every facet follows the same steps:
 
 With **Deny by default**, the wizard closes every app namespace in one step, in and out, and opens what the apps need. Kyverno does the same for namespaces created later. It uses ordinary network rules, so it works with every plugin that obeys them.
 
+**On Calico, two things are added.** One rule for the whole cluster keeps every app namespace closed, even without its own rules. And the limits can be tried out first, while Calico shows what they would refuse.
+
 Two gaps are left:
 
-1. **Calico, Cilium and the cluster-wide standard aren't used yet.** On Calico, ordinary rules work, but there's no global rule and no way to see first what would be blocked. On Cilium, the wizard leaves things open, because ordinary rules there can cut apps off from Kubernetes.
+1. **Cilium and the cluster-wide standard aren't used yet.** On Cilium, the wizard leaves things open, because ordinary rules there can cut apps off from Kubernetes.
 2. **A service mesh needs its own rules.** In Istio's ambient mode, traffic arrives on port 15008, and the wizard's rules wouldn't let it in from other namespaces. **Until leap 2, the wizard doesn't separate namespaces on a cluster with a mesh.** It says so in the preview.
 
 ### One goal, a different way for each cluster

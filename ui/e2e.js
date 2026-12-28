@@ -161,6 +161,7 @@ async function main() {
 
   await fixes(p, { text, idle, next, shot });
   await denying(p, { text, idle, next, shot });
+  await trying(p, { text, idle, next, shot });
   await excepting(p, { text, idle, next, shot });
 
   const again = await browser.newPage();
@@ -249,6 +250,29 @@ async function fixes(p, { text, idle, next, shot }) {
   await p.click('[data-do=retest]'); await idle();
   ok('only the app that needs a person is still weak', await p.evaluate(() => state.plan.results.filter(r => r.findings.length).map(r => r.name).join()) === 'analytics-job', await text());
   kc(`replace -f ${path.join(root, 'demo/shop.yaml')}`); // back to weak, for the next run
+}
+
+// Calico can try network rules out. Without it, the wizard doesn't offer that.
+async function trying(p, { text, idle, next, shot }) {
+  console.log('Trying the network limits out');
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]'); await p.check('input[name=network][value=Deny]');
+  await next();
+  const calico = !kc('get globalnetworkpolicies.projectcalico.org').startsWith('FAILED');
+  console.log('      Calico: ' + calico);
+  ok('it offers a trial only with Calico', await p.isVisible('[data-do=trial]') === calico, await text());
+  if (!calico) return;
+  ok('Calico holds one rule for the whole cluster', await p.evaluate(() => state.plan.global) && /one rule for the whole cluster/.test(await text()), await text());
+  await p.click('[data-do=trial]'); await idle();
+  ok('it says how to see what would be refused', /port-forward -n calico-system service\/whisker/.test(await text()) && !/apply to apps that are already running/.test(await text()), await text());
+  await shot('11-trial');
+  await next(); await p.click('[data-do=apply]'); await idle();
+  ok('the trial is on, and refuses nothing', /They refuse nothing/.test(await text()) && !kc('get networkpolicies -A').includes('diamondkube-') && kc('get stagedglobalnetworkpolicies.projectcalico.org').includes('diamondkube-refuse-out'), await text());
+  await next();
+  ok('step 6 doesn’t claim to test it', /only being tried out/.test(await text()) && !await p.isVisible('[data-do=proveNetwork]'), await text());
+  await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
+  ok('Undo ends the trial', !kc('get stagedglobalnetworkpolicies.projectcalico.org').includes('diamondkube'));
+  await p.evaluate(() => { state.choices.trial = false; });
 }
 
 // A tool that needs its node, and an app that a person makes an exception for.

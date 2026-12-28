@@ -18,6 +18,9 @@ chart falco falco https://falcosecurity.github.io/charts falco
 chart node-exporter prometheus-node-exporter https://prometheus-community.github.io/helm-charts monitoring
 chart fluent-bit fluent-bit https://fluent.github.io/helm-charts logging
 chart velero velero https://vmware-tanzu.github.io/helm-charts velero --set deployNodeAgent=true --set configuration.backupStorageLocation[0].provider=aws --set configuration.backupStorageLocation[0].bucket=x --set initContainers=null
-chart istio-cni cni https://istio-release.storage.googleapis.com/charts istio-system
-chart ztunnel ztunnel https://istio-release.storage.googleapis.com/charts istio-system
 chart cilium cilium https://helm.cilium.io cilium
+# Istio's own release holds its charts.
+istio=1.32.2
+curl -fsSL --retry 5 --retry-delay 3 "https://github.com/istio/istio/releases/download/$istio/istio-$istio-linux-amd64.tar.gz" | tar xz
+helm template istio-cni "istio-$istio/manifests/charts/istio-cni" -n istio-system > istio-cni.yaml
+helm template ztunnel "istio-$istio/manifests/charts/ztunnel" -n istio-system > ztunnel.yaml
