@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -23,15 +24,17 @@ type Server struct {
 	cluster *guard.Cluster
 	token   string
 	host    string
+	file    string // where the setup is saved
 
 	mu     sync.Mutex // one change at a time
 	before guard.Snapshot
-	undo   bool // before holds a snapshot that can be restored
+	undo   bool          // before holds a snapshot that can be restored
+	record *guard.Record // what is on now, if this program turned it on
 }
 
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
-func New(c *guard.Cluster, token, host string) http.Handler {
-	s := &Server{cluster: c, token: token, host: host}
+func New(c *guard.Cluster, token, host, file string) http.Handler {
+	s := &Server{cluster: c, token: token, host: host, file: file}
 	files, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err) // the files are built in, so this can't happen
@@ -40,6 +43,8 @@ func New(c *guard.Cluster, token, host string) http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
+	mux.HandleFunc("GET /api/saved", s.api(s.saved))
+	mux.HandleFunc("POST /api/save", s.api(s.save))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/apply", s.apply)
 	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
@@ -134,6 +139,42 @@ func (s *Server) plan(r *http.Request) (any, error) {
 	return guard.BuildPlan(ws, c, facts)
 }
 
+// saved returns the answers from an earlier save for this cluster, to start from.
+func (s *Server) saved(r *http.Request) (any, error) {
+	out := map[string]any{"path": s.file, "answers": nil}
+	old, err := guard.LoadRecord(s.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err == nil {
+		var same bool
+		if same, err = s.cluster.Is(r.Context(), old); err != nil {
+			return nil, err
+		}
+		if same {
+			out["answers"] = old.Answers
+			return out, nil
+		}
+		err = guard.ErrOtherCluster
+	}
+	out["problem"] = err.Error()
+	return out, nil
+}
+
+func (s *Server) save(*http.Request) (any, error) {
+	if !s.mu.TryLock() {
+		return nil, errors.New("another change is still running")
+	}
+	defer s.mu.Unlock()
+	if s.record == nil {
+		return nil, errors.New("turn your rules on in step 5 first")
+	}
+	if err := s.record.Save(s.file); err != nil {
+		return nil, err
+	}
+	return map[string]string{"path": s.file}, nil
+}
+
 // apply streams one JSON object per line. It carries on if the browser goes away,
 // so a closed tab can't leave the cluster half changed.
 func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
@@ -159,12 +200,12 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	out, flush := json.NewEncoder(w), http.NewResponseController(w)
 	emit := func(e guard.Event) { _ = out.Encode(e); _ = flush.Flush() }
-	before, err := s.cluster.Apply(ctx, in.Choices, in.Digest, emit)
+	before, record, err := s.cluster.Apply(ctx, in.Choices, in.Digest, emit)
 	if err != nil {
 		_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
 		return
 	}
-	s.before, s.undo = before, true
+	s.before, s.undo, s.record = before, true, record
 	_ = out.Encode(map[string]any{"done": true})
 }
 
@@ -195,6 +236,6 @@ func (s *Server) restore(r *http.Request, to func() (guard.Snapshot, error)) (an
 	if err := s.cluster.Restore(ctx, snap); err != nil {
 		return nil, err
 	}
-	s.before, s.undo = nil, false
+	s.before, s.undo, s.record = nil, false, nil
 	return map[string]bool{"ok": true}, nil
 }

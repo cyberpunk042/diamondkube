@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml)
 
-A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected.
+A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
 
 ![The preview step](docs/preview.png)
 
@@ -18,7 +18,7 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 | 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
 | 6. Prove it | Asks the cluster to accept up to nine kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
-| 7. Finish | Reports the measured results, and what wasn't tested |
+| 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file |
 
 ## Try it
 
@@ -122,10 +122,54 @@ The wizard leaves a namespace alone, and says why, in these cases:
 
 **There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
+## Is it still protected?
+
+Clusters change. Someone deletes a policy to fix an urgent problem, or adds an app that nothing covers. In step 7, **Save my setup** writes `ironkube.yaml` to the folder where you started the wizard. Keep it in Git, and run this next to it:
+
+```bash
+ironkube-wizard check
+```
+
+```text
+NOT PROTECTED: these no longer hold
+  - All apps: no access to the node's files
+      The policy ironkube-no-host-files was changed: spec.validationActions[0] was "Deny" and is now "Audit".
+
+1 protection you chose is not working on production.
+To put the saved policies back: ironkube-wizard check -restore
+```
+
+| It says | For example | Exit code |
+|---|---|:-:|
+| Not protected | A saved policy is missing or was changed. Kyverno or KubeArmor stopped. Someone added a network policy that lets others in again, or a Kyverno exception to your rules | 1 |
+| Couldn't check | It couldn't read something it needs | 2 |
+| Take note | A new app or namespace isn't covered. An app would be refused at its next restart | 0 |
+| Tips | The apps in a namespace now follow a rule that was only reported there, so you can block it | 0 |
+
+| Option | What it does |
+|---|---|
+| none | Only reads. Safe to run at any time |
+| `-prove` | Also runs all the test attacks from step 6, with the same temporary pods |
+| `-restore` | Puts back the saved policies that are missing or changed, then checks again. It changes nothing else |
+| `-file`, `-context`, `-kubeconfig` | Choose another file or cluster. A file only works for the cluster it was saved from |
+
+When you open the wizard next to the file, it starts from your saved answers.
+
+**What the file holds:** your answers and the exact policies, but no secrets. It does show your apps' names and how they are protected, so think twice before making it public. Whoever can change the file can hide a missing guard, so review changes to it like code.
+
+**To run it every night,** give it [an account that can only read](docs/check-access.yaml):
+
+```bash
+kubectl apply -f docs/check-access.yaml
+```
+
+A scheduled job in the repository that holds the file can then use a kubeconfig for that account. It fails when protection is missing. `-prove` and `-restore` need more rights than that account has.
+
 ## Safety
 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
 - **It only touches its own policies**, marked `app.kubernetes.io/managed-by=ironkube-wizard`. It never overwrites a policy someone else made.
+- **It makes its policies exactly as previewed.** If someone added something to one of them, applying again removes it.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
 - **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
@@ -152,6 +196,8 @@ The wizard leaves a namespace alone, and says why, in these cases:
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.
+- The check compares settings. It doesn't watch the cluster, so it can't tell who changed something, or notice a change that was undone before it ran.
+- The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
 
 ## Development

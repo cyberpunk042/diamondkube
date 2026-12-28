@@ -364,7 +364,7 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	var out []CheckItem
 	var missing []string
 	for _, p := range [][3]string{
-		{"create", policyGVR.Group, policyGVR.Resource}, {"patch", policyGVR.Group, policyGVR.Resource},
+		{"create", policyGVR.Group, policyGVR.Resource}, {"update", policyGVR.Group, policyGVR.Resource},
 		{"delete", policyGVR.Group, policyGVR.Resource}, {"create", "", "pods"},
 	} {
 		ok, err := c.can(ctx, p[0], p[1], p[2])
@@ -382,7 +382,7 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	}
 
 	net := CheckItem{Title: "Network rules (optional)", Status: "pass", Detail: "You can create them. Not every cluster follows them, so step 6 tests that with real connections."}
-	for _, verb := range []string{"create", "patch", "delete"} {
+	for _, verb := range []string{"create", "update", "delete"} {
 		ok, err := c.can(ctx, verb, networkGVR.Group, networkGVR.Resource)
 		if err != nil {
 			return nil, fmt.Errorf("check permissions: %w", err)
@@ -412,7 +412,7 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	if !c.serves(imagePolicyGVR) {
 		sign.Status, sign.Detail = "unknown", "Kyverno can't check signatures here yet, so leave image checks off."
 	} else {
-		for _, verb := range []string{"create", "patch", "delete"} {
+		for _, verb := range []string{"create", "update", "delete"} {
 			ok, err := c.can(ctx, verb, imagePolicyGVR.Group, imagePolicyGVR.Resource)
 			if err != nil {
 				return nil, fmt.Errorf("check permissions: %w", err)
@@ -474,7 +474,7 @@ func (c *Cluster) checkKubeArmor(ctx context.Context) ([]CheckItem, error) {
 	default:
 		out = item("pass", "Version "+t.Version+" is running, and can block on every node.", "")
 	}
-	for _, p := range [][3]string{{"create", guardGVR.Group, guardGVR.Resource}, {"patch", guardGVR.Group, guardGVR.Resource}, {"delete", guardGVR.Group, guardGVR.Resource}} {
+	for _, p := range [][3]string{{"create", guardGVR.Group, guardGVR.Resource}, {"update", guardGVR.Group, guardGVR.Resource}, {"delete", guardGVR.Group, guardGVR.Resource}} {
 		ok, err := c.can(ctx, p[0], p[1], p[2])
 		if err != nil {
 			return nil, err

@@ -2,7 +2,7 @@
 // It changes the cluster kubectl points at: use a disposable one with Kyverno and demo/shop.yaml.
 // If KubeArmor is running too, it also tests the protection for running apps.
 const { chromium } = require('playwright-core');
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -18,7 +18,9 @@ const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o n
 
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
-  const app = spawn(path.join(root, 'ironkube-wizard'), { stdio: ['ignore', 'pipe', 'inherit'] });
+  const file = path.join(shots, 'ironkube.yaml'), program = path.join(root, 'ironkube-wizard');
+  fs.rmSync(file, { force: true });
+  const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => app.kill());
   const url = await new Promise((done, fail) => {
     let out = '';
@@ -112,7 +114,19 @@ async function main() {
   ok('no test pod or namespace is left', !/ironkube-test-\S+ +Active/.test(kc('get namespaces')) && !kc('get pods -A --field-selector=metadata.namespace!=kube-system -o name').includes('ironkube-test'), kc('get namespaces,pods -A'));
   await shot('6-prove');
   await next(); ok('the report counts real results', /[1-9]\d* of [1-9]/.test(await text()), await text());
+  await p.click('[data-do=keep]'); await idle();
+  ok('the setup is saved', (await text()).includes('Saved to ' + file) && fs.existsSync(file), await text());
   await shot('7-finish');
+  const check = (...args) => { const r = spawnSync(program, ['check', '-file', file, ...args], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+  let c = check();
+  ok('the check agrees that it’s still protected', c.code === 0 && /Still protected/.test(c.out) && !/may need something you block/.test(c.out), c.out);
+  kc('delete networkpolicy -n payments ironkube-same-namespace-only');
+  c = check();
+  ok('the check notices a deleted policy', c.code === 1 && /payments: other namespaces can't connect\n +The policy ironkube-same-namespace-only is missing/.test(c.out), c.out);
+  c = check('-restore');
+  ok('and puts it back', c.code === 0 && /Put back ironkube-same-namespace-only/.test(c.out) && !kc('get networkpolicy -n payments ironkube-same-namespace-only').startsWith('FAILED'), c.out);
+  c = spawnSync(program, ['check', '-file', file + '.gone'], { encoding: 'utf8' });
+  ok('without a file, it says it couldn’t check', c.status === 2, c.stderr);
 
   await p.click('#yaml-button');
   const yaml = path.join(shots, 'policies.yaml');
@@ -128,6 +142,11 @@ async function main() {
   ok('the blocked app comes back after Undo', back === '1', back);
 
   if (process.env.IRONKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
+
+  const again = await browser.newPage();
+  await again.goto(url); await again.waitForFunction(() => state.overview && !state.busy);
+  ok('coming back starts from the saved answers', /starts with your answers from/.test(await again.innerText('#content')) && await again.evaluate(() => state.choices.strictness === 'Enforce' && state.choices.network === 'Separate'), await again.innerText('#content'));
+  await again.close();
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await phone.goto(url); await phone.waitForFunction(() => state.overview && !state.busy);

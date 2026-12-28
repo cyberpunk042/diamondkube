@@ -128,6 +128,54 @@ func TestRuntime(t *testing.T) {
 	}
 }
 
+// The check must stay quiet when nothing changed, and notice what did.
+func TestRuntimeReview(t *testing.T) {
+	if os.Getenv("IRONKUBE_TEST_KUBEARMOR") == "" {
+		t.Skip("IRONKUBE_TEST_KUBEARMOR is not set")
+	}
+	c, ctx := testCluster(t)
+	look := readOnly(t, c)
+	r := saved(t, c, ctx, Choices{Profile: Production, Strictness: AuditOnly, Runtime: RuntimeBlock})
+	review := func() string {
+		t.Helper()
+		v, err := look.Review(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Notices) == 0 {
+			return ""
+		}
+		return v.Text("test")
+	}
+	time.Sleep(5 * time.Second) // KubeArmor may still write to its policies
+	if got := review(); got != "" {
+		t.Fatalf("nothing changed, but it says:\n%s", got)
+	}
+
+	name := guardName(Guards[0], Workload{Kind: "Deployment", Name: "storefront"})
+	kubectl(t, "", "delete", "kubearmorpolicies", "-n", "frontend", name)
+	if got := review(); !strings.Contains(got, name+" is missing") || !strings.Contains(got, "storefront in frontend") {
+		t.Errorf("a deleted limit: %s", got)
+	}
+	v, err := c.Review(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PutBack(ctx, v, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := review(); got != "" {
+		t.Errorf("after putting it back: %s", got)
+	}
+
+	kubectl(t, "", "create", "namespace", "refunds")
+	t.Cleanup(func() { kubectl(t, "", "delete", "namespace", "refunds") })
+	kubectl(t, refunds, "apply", "-f", "-")
+	if got := review(); !strings.Contains(got, "refunds in refunds isn't limited while it runs") || strings.Contains(got, "NOT PROTECTED") {
+		t.Errorf("a new app: %s", got)
+	}
+}
+
 func mapString(m map[string]string) string {
 	var b strings.Builder
 	for k, v := range m {

@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 )
 
 // ErrChanged means the cluster no longer matches the preview.
@@ -62,39 +63,40 @@ func key(o *unstructured.Unstructured) string {
 }
 
 // Apply applies exactly the previewed plan. If any step fails, it puts everything back.
-func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (Snapshot, error) {
+// It returns what was there before, and a record of what is on now.
+func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (Snapshot, *Record, error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	facts, err := c.Facts(ctx, ws, choices)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p, err := BuildPlan(ws, choices, facts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if p.Digest != digest {
-		return nil, ErrChanged
+		return nil, nil, ErrChanged
 	}
 	k, err := c.kyverno(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !k.Ready || !c.policyAPI() {
-		return nil, errors.New("Kyverno isn't ready. See step 2")
+		return nil, nil, errors.New("Kyverno isn't ready. See step 2")
 	}
 	if len(p.Choices.SignedPlaces) > 0 && !c.serves(imagePolicyGVR) {
-		return nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
+		return nil, nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
 	}
 	if p.Choices.Runtime != RuntimeOff {
 		a, err := c.kubearmor(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !a.Ready || !c.guardAPI() {
-			return nil, errors.New("KubeArmor isn't ready. See step 2, or turn off runtime protection in step 3")
+			return nil, nil, errors.New("KubeArmor isn't ready. See step 2, or turn off runtime protection in step 3")
 		}
 	}
 	emit(Event{"ok", "The cluster still matches your preview.", 10})
@@ -102,23 +104,23 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	for _, o := range p.policies {
 		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
 		if err == nil && cur.GetLabels()[managedByLabel] != managedBy {
-			return nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
+			return nil, nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	before, err := c.managed(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	fail := func(cause error) (Snapshot, error) {
+	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
 		emit(Event{"info", "Putting everything back…", 0})
 		if err := c.Restore(ctx, before); err != nil {
-			return before, fmt.Errorf("%w. Undo also failed: %v", cause, err)
+			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
-		return nil, fmt.Errorf("%w. Everything was put back", cause)
+		return nil, nil, fmt.Errorf("%w. Everything was put back", cause)
 	}
 
 	keep := map[string]bool{}
@@ -142,6 +144,10 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.waitReady(ctx, p.policies); err != nil {
 		return fail(err)
 	}
+	saved, err := c.record(ctx, p)
+	if err != nil {
+		return fail(err)
+	}
 	n := map[string]int{}
 	for _, o := range p.policies {
 		n[o.GetKind()]++
@@ -153,12 +159,33 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if g := n["NetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
 	}
-	return before, nil
+	return before, saved, nil
 }
 
+// put makes a policy exactly this. Anything others added to it goes, because an added
+// condition can switch a policy off without touching our own fields.
 func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
-	_, err := c.client(o).Apply(ctx, o.GetName(), o, metav1.ApplyOptions{FieldManager: managedBy, Force: true})
-	return err
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			_, err = c.client(o).Create(ctx, o, metav1.CreateOptions{FieldManager: managedBy})
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if cur.GetLabels()[managedByLabel] != managedBy {
+			return errors.New("a policy with this name exists without the wizard's mark, so we left it alone. Delete it first")
+		}
+		next := o.DeepCopy()
+		next.SetResourceVersion(cur.GetResourceVersion())
+		next.SetFinalizers(cur.GetFinalizers())
+		if s, ok := cur.Object["status"]; ok {
+			next.Object["status"] = s
+		}
+		_, err = c.client(o).Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
+		return err
+	})
 }
 
 func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured) error {

@@ -49,7 +49,7 @@ func apply(t *testing.T, c *Cluster, ctx context.Context, ch Choices) (*Plan, []
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := c.Apply(ctx, ch, p.Digest, func(e Event) { t.Log(e.Message) })
+	before, _, err := c.Apply(ctx, ch, p.Digest, func(e Event) { t.Log(e.Message) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestUndoAndSafety(t *testing.T) {
 	if got := names(); got != first {
 		t.Errorf("after undo: %s\nwant: %s", got, first)
 	}
-	if _, err := c.Apply(ctx, Choices{Profile: Dev, Strictness: Enforce}, "stale", func(Event) {}); err != ErrChanged {
+	if _, _, err := c.Apply(ctx, Choices{Profile: Dev, Strictness: Enforce}, "stale", func(Event) {}); err != ErrChanged {
 		t.Errorf("stale preview was accepted: %v", err)
 	}
 
@@ -157,7 +157,7 @@ func TestUndoAndSafety(t *testing.T) {
 	defer func() { _ = c.dyn.Resource(policyGVR).Delete(ctx, theirs.GetName(), metav1.DeleteOptions{}) }()
 	ws, _ := c.Workloads(ctx)
 	p, _ := BuildPlan(ws, Choices{Profile: Dev, Strictness: Enforce}, Facts{})
-	if _, err := c.Apply(ctx, p.Choices, p.Digest, func(Event) {}); err == nil || names() != "" {
+	if _, _, err := c.Apply(ctx, p.Choices, p.Digest, func(Event) {}); err == nil || names() != "" {
 		t.Errorf("overwrote someone else's policy: err=%v, ours=%q", err, names())
 	}
 }

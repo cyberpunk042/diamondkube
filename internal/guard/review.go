@@ -1,0 +1,737 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/netip"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// How much a finding matters.
+const (
+	Broken  = "broken"  // protection you chose is missing or doesn't work
+	Unsure  = "unsure"  // something couldn't be checked
+	Warning = "warning" // something new isn't covered, or is about to go wrong
+	Tip     = "tip"     // you could be stricter
+)
+
+// Notice is one thing a review found.
+type Notice struct {
+	Level, Title, Detail string
+	// policy is the saved policy that would solve it, if putting it back is enough
+	policy *unstructured.Unstructured
+}
+
+// Review compares a cluster with what was saved.
+type Review struct {
+	Notices []Notice
+	Checked int // policies compared
+}
+
+func (v *Review) add(level, title, detail string) {
+	v.Notices = append(v.Notices, Notice{Level: level, Title: title, Detail: detail})
+}
+
+// Count returns how many findings have a level.
+func (v *Review) Count(level string) int {
+	n := 0
+	for _, x := range v.Notices {
+		if x.Level == level {
+			n++
+		}
+	}
+	return n
+}
+
+// ErrOtherCluster means the file describes a different cluster.
+var ErrOtherCluster = errors.New("this file was saved for another cluster. Pick the right one with -context, or run the wizard here first")
+
+// Review looks for protection that has gone missing since the file was saved. It only reads.
+func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
+	if ok, err := c.Is(ctx, r); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, ErrOtherCluster
+	}
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v := &Review{}
+	saved := map[string]*unstructured.Unstructured{}
+	for _, o := range r.policies() {
+		saved[key(o)] = o
+	}
+	broken := map[string]bool{} // policies that already have a finding
+
+	if err := c.reviewTools(ctx, v, saved); err != nil {
+		return nil, err
+	}
+	live, err := c.reviewPolicies(ctx, v, r, ws, saved, broken)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.reviewNetwork(ctx, v, saved); err != nil {
+		return nil, err
+	}
+	if err := c.reviewExceptions(ctx, v, r, saved); err != nil {
+		return nil, err
+	}
+
+	// The rest compares with what the wizard would do today, for the same answers.
+	f, err := c.Facts(ctx, ws, r.Answers)
+	if err != nil {
+		v.add(Unsure, "We couldn't look at your current apps", err.Error())
+		return v, nil
+	}
+	f.Images.Places = r.Places // places that appeared since then aren't known ones
+	p, err := BuildPlan(ws, r.Answers, f)
+	if err != nil {
+		return nil, err
+	}
+	reviewApps(v, p, ws, saved, live, broken)
+	if f.Network != nil {
+		for _, ns := range spacesWith(saved, separatePolicy, cloudPolicy) {
+			for _, k := range []string{"", ns} {
+				if why := f.Network.foreign[k]; why != "" && !f.Network.standard[k] {
+					v.add(Warning, ns+" has other network rules now", why+" Check that they are at least as strict.")
+					break
+				}
+			}
+		}
+	}
+	return v, nil
+}
+
+func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*unstructured.Unstructured) error {
+	uses := func(kinds ...string) bool {
+		for _, o := range saved {
+			if slices.Contains(kinds, o.GetKind()) {
+				return true
+			}
+		}
+		return false
+	}
+	if uses("ValidatingPolicy", "ImageValidatingPolicy") {
+		k, err := c.kyverno(ctx)
+		if err != nil {
+			return err
+		}
+		switch {
+		case !k.Installed:
+			v.add(Broken, "Kyverno is gone", "Nothing checks apps as they start.")
+		case !k.Ready:
+			v.add(Broken, "Kyverno isn't running", "Apps start unchecked, or can't start at all, depending on your answers.")
+		}
+	}
+	if uses("KubeArmorPolicy") {
+		a, err := c.kubearmor(ctx)
+		if err != nil {
+			return err
+		}
+		switch {
+		case !a.Installed:
+			v.add(Broken, "KubeArmor is gone", "Nothing limits what running apps do.")
+		case !a.Ready:
+			v.add(Broken, "KubeArmor isn't running on every node", "Apps on the other nodes aren't limited while they run.")
+		default:
+			modes, err := c.enforcers(ctx)
+			if err != nil {
+				return err
+			}
+			if modes[""] > 0 {
+				v.add(Broken, fmt.Sprintf("KubeArmor can't block on %d of your nodes", modes[""]), "It only watches there.")
+			}
+		}
+	}
+	return nil
+}
+
+// reviewPolicies compares every saved policy with the cluster. It returns the wizard's live policies.
+func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws []Workload, saved map[string]*unstructured.Unstructured, broken map[string]bool) (map[string]*unstructured.Unstructured, error) {
+	list, err := c.managed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := map[string]*unstructured.Unstructured{}
+	for _, o := range list {
+		live[key(o)] = o
+	}
+	about := describer(ws)
+	loaded := map[string]string{}
+	gone := 0
+	for _, o := range r.policies() { // in the order they were applied
+		title, exists := about(o)
+		now := live[key(o)]
+		report := func(detail string) *Notice {
+			broken[key(o)] = true
+			v.Notices = append(v.Notices, Notice{Broken, title, detail, o})
+			return &v.Notices[len(v.Notices)-1]
+		}
+		v.Checked++
+		if now == nil {
+			if !exists {
+				gone++
+				continue
+			}
+			why := "is missing."
+			taken := false // someone may have replaced it, or removed our mark from it
+			if !c.serves(gvrs[o.GetKind()]) {
+				why = "is missing. This cluster no longer has that kind of policy."
+			} else if _, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{}); err == nil {
+				taken = true
+				why = "no longer has the label " + managedByLabel + "=" + managedBy + ", so someone changed it. Delete it, then put the saved one back."
+			} else if !apierrors.IsNotFound(err) {
+				return nil, err
+			}
+			if n := report("The policy " + o.GetName() + " " + why); taken {
+				n.policy = nil // it isn't ours to replace
+			}
+			continue
+		}
+		changes := diff("spec", o.Object["spec"], now.Object["spec"])
+		if want := o.GetAnnotations()[placesNote]; want != now.GetAnnotations()[placesNote] {
+			changes = append(changes, "the note of which images are yours changed")
+		}
+		if len(changes) > 0 {
+			report("The policy " + o.GetName() + " was changed: " + few(changes))
+			continue
+		}
+		if k := o.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
+			loaded[o.GetName()], _, _ = unstructured.NestedString(o.Object, "spec", "failurePolicy")
+		}
+	}
+	if len(loaded) > 0 && v.Count(Broken) == 0 {
+		slow, err := c.notLoaded(ctx, loaded)
+		if err != nil {
+			return nil, err
+		}
+		if slow != "" {
+			v.add(Broken, "Kyverno isn't using "+slow, "The policy is there, but the cluster doesn't send apps to Kyverno for it.")
+		}
+	}
+	if gone > 0 {
+		v.add(Tip, "Some apps in the file no longer exist", "Run the wizard again and save, to tidy up.")
+	}
+	extra := 0
+	for k := range live {
+		if saved[k] == nil {
+			extra++
+		}
+	}
+	if extra > 0 {
+		v.add(Warning, "The cluster has policies that aren't in the file", fmt.Sprintf("The wizard may have run without saving, or someone added them. There are %d, marked as the wizard's. Run it again and save.", extra))
+	}
+	return live, nil
+}
+
+// describer says what a policy does, and whether the app or namespace it is for still exists.
+func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) {
+	guards, spaces := map[string]string{}, map[string]bool{}
+	for _, w := range ws {
+		spaces[w.Namespace] = true
+		for _, g := range Guards {
+			guards[w.Namespace+"/"+guardName(g, w)] = w.Name + " in " + w.Namespace + ": " + lower(g.Title)
+		}
+	}
+	return func(o *unstructured.Unstructured) (string, bool) {
+		ns, name := o.GetNamespace(), o.GetName()
+		switch o.GetKind() {
+		case "KubeArmorPolicy":
+			if t := guards[ns+"/"+name]; t != "" {
+				return t, true
+			}
+			return ns + ": " + name, false
+		case "NetworkPolicy":
+			switch name {
+			case separatePolicy:
+				return ns + ": other namespaces can't connect", spaces[ns]
+			case cloudPolicy:
+				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
+			}
+			return ns + ": " + strings.TrimPrefix(name, openPrefix) + " can be reached from outside", spaces[ns]
+		}
+		title := o.GetAnnotations()["policies.kyverno.io/title"]
+		if title == "" {
+			title = name
+		}
+		if strings.HasSuffix(name, "-debug") {
+			title += " (for kubectl debug)"
+		} else if strings.HasSuffix(name, "-report") {
+			title += " (only reported)"
+		}
+		return "All apps: " + lower(title), true
+	}
+}
+
+func lower(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}
+
+// reviewNetwork looks for rules that undo ours. Kubernetes adds network rules together, so one
+// loose rule is enough.
+func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string]*unstructured.Unstructured) error {
+	spaces := spacesWith(saved, separatePolicy, cloudPolicy)
+	if len(spaces) == 0 {
+		return nil
+	}
+	l, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list network policies: %w", err)
+	}
+	for _, p := range l.Items {
+		k := "NetworkPolicy/" + p.Namespace + "/"
+		if saved[k+p.Name] != nil {
+			continue
+		}
+		in, cloud := loosens(p)
+		if in && saved[k+separatePolicy] != nil {
+			v.add(Broken, p.Namespace+": other namespaces can't connect", "The network policy "+p.Name+" lets them in again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
+		}
+		if cloud && saved[k+cloudPolicy] != nil {
+			v.add(Broken, p.Namespace+": nobody asks for the cloud's credentials", "The network policy "+p.Name+" allows it again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
+		}
+	}
+	return nil
+}
+
+func spacesWith(saved map[string]*unstructured.Unstructured, names ...string) []string {
+	out := map[string]bool{}
+	for _, o := range saved {
+		if o.GetKind() == "NetworkPolicy" && slices.Contains(names, o.GetName()) {
+			out[o.GetNamespace()] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(out))
+}
+
+// loosens reports whether a network policy lets other namespaces in, and whether it lets pods
+// reach the cloud's credentials.
+func loosens(p networkingv1.NetworkPolicy) (in, cloud bool) {
+	own := func(s *metav1.LabelSelector) bool {
+		return len(s.MatchExpressions) == 0 && s.MatchLabels["kubernetes.io/metadata.name"] == p.Namespace
+	}
+	for _, r := range p.Spec.Ingress {
+		in = in || len(r.From) == 0 || slices.ContainsFunc(r.From, func(x networkingv1.NetworkPolicyPeer) bool {
+			return x.IPBlock != nil || (x.NamespaceSelector != nil && !own(x.NamespaceSelector))
+		})
+	}
+	for _, r := range p.Spec.Egress {
+		web := len(r.Ports) == 0 || slices.ContainsFunc(r.Ports, func(x networkingv1.NetworkPolicyPort) bool {
+			if x.Protocol != nil && *x.Protocol != "TCP" {
+				return false
+			}
+			return x.Port == nil || x.Port.IntVal == 80 || (x.EndPort != nil && x.Port.IntVal <= 80 && *x.EndPort >= 80)
+		})
+		cloud = cloud || (web && (len(r.To) == 0 || slices.ContainsFunc(r.To, func(x networkingv1.NetworkPolicyPeer) bool {
+			return x.IPBlock != nil && (reaches(*x.IPBlock, cloudAddress) || reaches(*x.IPBlock, cloudAddress6))
+		})))
+	}
+	// Rules for a direction only count if the policy covers it.
+	covers := func(t networkingv1.PolicyType, byDefault bool) bool {
+		return slices.Contains(p.Spec.PolicyTypes, t) || (len(p.Spec.PolicyTypes) == 0 && byDefault)
+	}
+	return in && covers(networkingv1.PolicyTypeIngress, true), cloud && covers(networkingv1.PolicyTypeEgress, len(p.Spec.Egress) > 0)
+}
+
+func reaches(b networkingv1.IPBlock, address string) bool {
+	has := func(cidr string) bool {
+		n, err := netip.ParsePrefix(cidr)
+		return err == nil && n.Contains(netip.MustParseAddr(address))
+	}
+	return has(b.CIDR) && !slices.ContainsFunc(b.Except, has)
+}
+
+var exceptionGVR = schema.GroupVersionResource{Group: "policies.kyverno.io", Version: "v1", Resource: "policyexceptions"}
+
+// exceptions lists Kyverno's exceptions to the wizard's policies, if Kyverno uses exceptions.
+func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured, error) {
+	if !c.serves(exceptionGVR) {
+		return nil, nil
+	}
+	deps, err := c.kube.AppsV1().Deployments("").List(ctx, metav1.ListOptions{LabelSelector: kyvernoLabels})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range deps.Items {
+		for _, x := range d.Spec.Template.Spec.Containers {
+			if slices.Contains(x.Args, "--enablePolicyException=false") {
+				return nil, nil
+			}
+		}
+	}
+	l, err := c.dyn.Resource(exceptionGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list Kyverno's exceptions: %w", err)
+	}
+	var out []*unstructured.Unstructured
+	for i, o := range l.Items {
+		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "policyRefs")
+		// Without either of these, an exception exempts nothing.
+		conditions, _, _ := unstructured.NestedSlice(o.Object, "spec", "matchConditions")
+		images, _, _ := unstructured.NestedSlice(o.Object, "spec", "images")
+		if len(conditions)+len(images) == 0 {
+			continue
+		}
+		end, _, _ := unstructured.NestedString(o.Object, "spec", "expiresAt")
+		if at, err := time.Parse(time.RFC3339, end); err == nil && at.Before(time.Now()) {
+			continue
+		}
+		if slices.ContainsFunc(refs, func(x any) bool {
+			m, _ := x.(map[string]any)
+			n, _ := m["name"].(string)
+			return strings.HasPrefix(n, policyPrefix)
+		}) {
+			out = append(out, &l.Items[i])
+		}
+	}
+	return out, nil
+}
+
+func exceptionRecord(o *unstructured.Unstructured) map[string]any {
+	return map[string]any{"namespace": o.GetNamespace(), "name": o.GetName(), "spec": o.Object["spec"]}
+}
+
+func (c *Cluster) reviewExceptions(ctx context.Context, v *Review, r *Record, saved map[string]*unstructured.Unstructured) error {
+	l, err := c.exceptions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range l {
+		if slices.ContainsFunc(r.Exceptions, func(x map[string]any) bool { return same(x, exceptionRecord(o)) }) {
+			continue
+		}
+		var names []string
+		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "policyRefs")
+		for _, x := range refs {
+			m, _ := x.(map[string]any)
+			n, _ := m["name"].(string)
+			if saved["ValidatingPolicy//"+n] != nil || saved["ImageValidatingPolicy//"+n] != nil {
+				names = append(names, n)
+			}
+		}
+		if len(names) > 0 {
+			v.add(Broken, "Some pods may not have to follow your rules any more", "The exception "+o.GetName()+" in "+o.GetNamespace()+
+				" is new or changed since you saved. It covers "+strings.Join(names, ", ")+". If that's intended, run the wizard again and save.")
+		}
+	}
+	return nil
+}
+
+// reviewApps finds apps that aren't covered yet, or that are about to have trouble.
+func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstructured.Unstructured, broken map[string]bool) {
+	byGuard := map[string]Workload{}
+	for _, w := range ws {
+		for _, g := range Guards {
+			byGuard[w.Namespace+"/"+guardName(g, w)] = w
+		}
+	}
+	about := describer(ws)
+	told := map[string]bool{}
+	once := func(id, level, title, detail string) {
+		if !told[id] {
+			told[id] = true
+			v.add(level, title, detail)
+		}
+	}
+	for _, o := range p.policies {
+		k, ns, name := key(o), o.GetNamespace(), o.GetName()
+		was := saved[k]
+		w := byGuard[ns+"/"+name]
+		app := w.Name + " in " + ns
+		opening := strings.HasPrefix(name, openPrefix) && o.GetKind() == "NetworkPolicy"
+		switch {
+		case broken[k]:
+		case was == nil && live[k] != nil: // counted as extra
+		case was == nil && o.GetKind() == "KubeArmorPolicy":
+			once("app "+app, Warning, app+" isn't limited while it runs", "It's new since you saved. Run the wizard again to cover it.")
+		case was == nil && opening:
+			if saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil {
+				service := strings.TrimPrefix(name, openPrefix)
+				once(k, Warning, service+" in "+ns+" may be out of reach", openingWhy(p, ns, service)+" That's new since you saved, so other namespaces are still refused.")
+			}
+		case was == nil && o.GetKind() == "NetworkPolicy":
+			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")
+		case was == nil && !strings.HasSuffix(name, "-report"):
+			title, _ := about(o)
+			once(k, Warning, "This version of the wizard has another rule", title+". Run it again to turn that on.")
+		case was != nil && o.GetKind() == "KubeArmorPolicy":
+			want, _, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", "selector")
+			have, _, _ := unstructured.NestedFieldNoCopy(was.Object, "spec", "selector")
+			if !same(want, have) {
+				once("app "+app, Broken, app+" isn't limited while it runs", "Its labels changed, so KubeArmor no longer recognises it. Run the wizard again.")
+			}
+		case was != nil && opening && !same(o.Object["spec"], was.Object["spec"]):
+			service := strings.TrimPrefix(name, openPrefix)
+			once(k, Warning, service+" in "+ns+" is used differently now", "Its ports, or who connects to it, changed since you saved. Run the wizard again, so that everyone who needs it can connect.")
+		}
+	}
+
+	for i, res := range p.Results {
+		var why []string
+		for _, f := range res.Findings {
+			o := saved["ValidatingPolicy//"+policyPrefix+f.Rule]
+			if o == nil {
+				o = saved["ImageValidatingPolicy//"+policyPrefix+f.Rule]
+			}
+			if o == nil || !blocks(o) || slices.Contains(excluded(o), res.Namespace) {
+				continue
+			}
+			if f.Detail != "" {
+				why = append(why, strings.TrimSuffix(f.Detail, "."))
+				continue
+			}
+			at := slices.IndexFunc(p.Rules, func(r Rule) bool { return r.ID == f.Rule })
+			why = append(why, "it breaks the rule \""+p.Rules[at].Title+"\"")
+		}
+		if len(why) > 0 {
+			v.add(Warning, res.Name+" in "+res.Namespace+" can't restart", "It would be refused: "+strings.Join(why, "; ")+".")
+		}
+		for _, g := range res.Runtime {
+			at := slices.IndexFunc(Guards, func(x Guard) bool { return x.ID == g.Guard })
+			o := saved["KubeArmorPolicy/"+res.Namespace+"/"+guardName(Guards[at], ws[i])]
+			if o == nil || g.Mode != RuntimeWatch || p.Choices.Runtime != RuntimeBlock {
+				continue
+			}
+			if a, _, _ := unstructured.NestedString(o.Object, "spec", "action"); a == "Block" {
+				v.add(Warning, res.Name+" in "+res.Namespace+" may need something you block", g.Why+" The limit \""+Guards[at].Title+"\" would stop that.")
+			}
+		}
+	}
+
+	if p.Choices.Strictness != Progressive {
+		return
+	}
+	ready := map[string][]string{}
+	for _, r := range p.Rules {
+		for _, kind := range []string{"ValidatingPolicy", "ImageValidatingPolicy"} {
+			o := saved[kind+"//"+policyPrefix+r.ID+"-report"]
+			if o == nil {
+				continue
+			}
+			for _, ns := range excluded(o) { // for a report, the list says where it applies
+				uses, breaks := false, false
+				for _, res := range p.Results {
+					if res.Namespace == ns {
+						uses = true
+						breaks = breaks || slices.ContainsFunc(res.Findings, func(f Finding) bool { return f.Rule == r.ID })
+					}
+				}
+				if uses && !breaks && !slices.Contains(p.Choices.AuditNamespaces, ns) {
+					ready[ns] = append(ready[ns], "\""+r.Title+"\"")
+				}
+			}
+		}
+	}
+	for _, ns := range slices.Sorted(maps.Keys(ready)) {
+		v.add(Tip, "You can be stricter in "+ns, "Its apps now follow "+strings.Join(ready[ns], ", ")+". Run the wizard again to block what breaks that.")
+	}
+}
+
+func openingWhy(p *Plan, ns, service string) string {
+	for _, n := range p.Network {
+		for _, o := range n.Open {
+			if n.Namespace == ns && o.Service == service {
+				return o.Why
+			}
+		}
+	}
+	return ""
+}
+
+func blocks(o *unstructured.Unstructured) bool {
+	a, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "validationActions")
+	return slices.Contains(a, "Deny")
+}
+
+// plain turns any value into what JSON would give, so that numbers compare equal.
+func plain(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	var out any
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func same(a, b any) bool { return reflect.DeepEqual(plain(a), plain(b)) }
+
+// diff lists what changed between two values, in words.
+func diff(path string, want, have any) []string {
+	want, have = plain(want), plain(have)
+	if reflect.DeepEqual(want, have) {
+		return nil
+	}
+	show := func(v any) string {
+		b, _ := json.Marshal(v)
+		if s := []rune(string(b)); len(s) > 100 {
+			return string(s[:100]) + "…"
+		}
+		return string(b)
+	}
+	if a, ok := want.(map[string]any); ok {
+		if b, ok := have.(map[string]any); ok {
+			keys := map[string]bool{}
+			for k := range a {
+				keys[k] = true
+			}
+			for k := range b {
+				keys[k] = true
+			}
+			var out []string
+			for _, k := range slices.Sorted(maps.Keys(keys)) {
+				x, had := a[k]
+				y, has := b[k]
+				switch {
+				case !had:
+					out = append(out, path+"."+k+" was added: "+show(y))
+				case !has:
+					out = append(out, path+"."+k+" was removed: "+show(x))
+				default:
+					out = append(out, diff(path+"."+k, x, y)...)
+				}
+			}
+			return out
+		}
+	}
+	a, ok1 := want.([]any)
+	b, ok2 := have.([]any)
+	if ok1 && ok2 && len(a) == len(b) {
+		var out []string
+		for i := range a {
+			out = append(out, diff(fmt.Sprintf("%s[%d]", path, i), a[i], b[i])...)
+		}
+		return out
+	}
+	return []string{path + " was " + show(want) + " and is now " + show(have)}
+}
+
+func few(s []string) string {
+	if len(s) > 3 {
+		return strings.Join(s[:3], "; ") + fmt.Sprintf("; and %d more.", len(s)-3)
+	}
+	return strings.Join(s, "; ") + "."
+}
+
+// PutBack restores the saved policies that a review found missing or changed, and nothing else.
+func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) error {
+	var done []*unstructured.Unstructured
+	for _, x := range v.Notices {
+		if x.policy == nil {
+			continue
+		}
+		if err := c.put(ctx, x.policy); err != nil {
+			return fmt.Errorf("put back %s: %w", x.policy.GetName(), err)
+		}
+		say("Put back " + x.policy.GetName())
+		done = append(done, x.policy)
+	}
+	return c.waitReady(ctx, done)
+}
+
+// ReviewProofs runs every test attack and adds the ones that got through.
+func (c *Cluster) ReviewProofs(ctx context.Context, v *Review, say func(string)) (stopped, tested int, err error) {
+	for _, x := range []struct {
+		what string
+		f    func(context.Context) ([]Proof, error)
+	}{{"Asking the cluster to start unsafe pods…", c.Prove}, {"Attacking the running apps…", c.ProveRuntime}, {"Trying connections…", c.ProveNetwork}} {
+		say(x.what)
+		ps, err := x.f(ctx)
+		if err != nil {
+			return stopped, tested, err
+		}
+		for _, p := range ps {
+			title := p.Name
+			if p.App != "" {
+				title += " (" + p.App + " in " + p.Namespace + ")"
+			} else if p.Namespace != "" {
+				title += " (" + p.Namespace + ")"
+			}
+			switch p.Outcome {
+			case "blocked", "blocked-by-other":
+				stopped++
+				tested++
+			case "allowed":
+				tested++
+				level := Broken
+				if p.Rule == "no-shell" {
+					level = Warning // often not possible, and then it never was
+				}
+				v.add(level, "This attack wasn't stopped: "+title, p.Detail)
+			case "invalid":
+				v.add(Unsure, "This attack couldn't be tested: "+title, p.Detail)
+			}
+		}
+	}
+	return stopped, tested, nil
+}
+
+// Restorable returns how many findings can be solved by putting a saved policy back.
+func (v *Review) Restorable() int {
+	n := 0
+	for _, x := range v.Notices {
+		if x.policy != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// Text writes the review for a terminal, worst first.
+func (v *Review) Text(cluster string) string {
+	var b strings.Builder
+	// Names and values come from the cluster, so keep control characters out of the terminal.
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, s)
+	}
+	for _, x := range []struct{ level, title string }{
+		{Broken, "NOT PROTECTED: these no longer hold"}, {Unsure, "COULDN'T CHECK"}, {Warning, "TAKE NOTE"}, {Tip, "TIPS"},
+	} {
+		if v.Count(x.level) == 0 {
+			continue
+		}
+		fmt.Fprintln(&b, x.title)
+		for _, n := range v.Notices {
+			if n.Level == x.level {
+				fmt.Fprintf(&b, "  - %s\n      %s\n", clean(n.Title), clean(n.Detail))
+			}
+		}
+		fmt.Fprintln(&b)
+	}
+	switch n := v.Count(Broken); {
+	case n == 1:
+		fmt.Fprintf(&b, "1 protection you chose is not working on %s.\n", clean(cluster))
+	case n > 1:
+		fmt.Fprintf(&b, "%d protections you chose are not working on %s.\n", n, clean(cluster))
+	case v.Count(Unsure) > 0:
+		fmt.Fprintf(&b, "Not everything could be checked on %s.\n", clean(cluster))
+	default:
+		fmt.Fprintf(&b, "Still protected: %s matches your saved setup (%d policies).\n", clean(cluster), v.Checked)
+	}
+	if v.Restorable() > 0 {
+		fmt.Fprintln(&b, "To put the saved policies back: ironkube-wizard check -restore")
+	}
+	return b.String()
+}

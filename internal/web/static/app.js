@@ -10,6 +10,7 @@ const state = {
   step: 1, reached: 1, busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
+  file: null, savedTo: '', // the file with your setup
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
@@ -69,6 +70,8 @@ function connect() {
   return heading(`We found ${count(o.workloads, 'app')} in ${count(o.namespaces.length, 'namespace')}`, 'This only read your cluster. Nothing was changed.', chip('green', 'Connected'))
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">${tile('Kubernetes', o.version, count(o.nodes, 'node'))}
       ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool('KubeArmor', o.kubearmor)}</div>
+    ${state.file?.answers ? `<p class="mb-6 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-100 break-words">Step 3 starts with your answers from <span class="font-mono">${esc(state.file.path)}</span>.</p>` : ''}
+    ${state.file?.problem ? `<p class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">Your saved answers weren’t used: ${esc(state.file.problem)}</p>` : ''}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">Namespaces</h3>
       ${o.namespaces.map(n => `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div><span class="font-mono text-cyan-300">${esc(n.name)}</span> <span class="text-xs text-slate-400 ml-2">${count(n.workloads, 'app')}</span></div>
@@ -106,7 +109,7 @@ function choose() {
     + group('runtime', 'Protect apps while they run?', [
       ['Off', 'Off', 'Only checks apps when they start.'],
       ['Watch', 'Watch first', 'KubeArmor records risky actions, such as opening a shell. Blocks nothing.'],
-      ['Block', 'Block', 'KubeArmor blocks them, except where we see signs that the app needs them.']], !armor)
+      ['Block', 'Block', 'KubeArmor blocks them, except where we see signs that the app needs them.']], !armor && state.choices.runtime === 'Off')
     + (armor ? '' : '<p class="text-sm text-slate-400 -mt-4 mb-7">This needs KubeArmor, which isn’t running here. Step 2 shows how to install it.</p>')
     + group('network', 'Who may apps talk to?', [
       ['Off', 'Off', 'Adds no limits.'],
@@ -123,11 +126,13 @@ function choose() {
 function signing() {
   const c = state.choices, strict = c.images === 'Known';
   if (c.images === 'Off') return '';
+  // A saved place stays in the list, even if no app uses it any more.
+  const places = [...state.overview.places, ...c.signedPlaces.filter(n => !state.overview.places.some(p => p.name === n)).map(name => ({ name, apps: 0 }))];
   const field = 'mt-2 w-full p-3 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-200 placeholder:text-slate-500';
   const pick = (value, title) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="signer" value="${value}" ${state.signer === value ? 'checked' : ''} class="accent-cyan-400 w-4 h-4">${title}</label>`;
   return `<div class="panel p-5 -mt-3 mb-7"><fieldset><legend class="font-semibold text-sm">Which of these are yours, and signed?</legend>
     <p class="text-xs text-slate-400 mt-1">These are the places your apps’ images come from. ${strict ? 'You can leave them all unticked. Any other place is refused.' : 'Images from places you don’t tick aren’t checked.'}</p>
-    <div class="mt-3 divide-y divide-slate-800">${state.overview.places.map(p => `<label class="flex items-center justify-between gap-3 py-2.5 cursor-pointer"><span class="flex items-center gap-3 min-w-0">
+    <div class="mt-3 divide-y divide-slate-800">${places.map(p => `<label class="flex items-center justify-between gap-3 py-2.5 cursor-pointer"><span class="flex items-center gap-3 min-w-0">
       <input type="checkbox" name="signedPlaces" value="${esc(p.name)}" ${c.signedPlaces.includes(p.name) ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 shrink-0"><span class="font-mono text-sm text-cyan-300 break-all">${esc(p.name)}</span></span>
       <span class="text-xs text-slate-400 shrink-0">${count(p.apps, 'app')}</span></label>`).join('') || '<p class="py-2 text-sm text-slate-400">No app uses an image yet.</p>'}</div></fieldset>
     ${c.signedPlaces.length ? `<fieldset class="mt-5"><legend class="font-semibold text-sm">Who signs them?</legend><div class="flex flex-wrap gap-x-6 gap-y-2 mt-3">${pick('key', 'I have a cosign key')}${pick('github', 'GitHub Actions')}</div>
@@ -263,10 +268,21 @@ function finish() {
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
       ${tile('Apps to fix', todo.length, p.blocked ? `${p.blocked} would be blocked` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}`)}</div>
+    ${keepIt()}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
       ${todo.map(r => `<div class="px-4 py-3"><div class="font-mono text-sm text-cyan-300">${esc(r.namespace)}/${esc(r.name)}</div>
         <ul class="mt-1 text-sm text-slate-400 list-disc pl-5">${r.findings.map(f => `<li>${esc(rule(f.rule).fix)}</li>`).join('')}</ul></div>`).join('') || '<p class="px-4 py-3 text-sm text-slate-400">Nothing. Every app meets the rules you chose.</p>'}</div>
     <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
+}
+
+function keepIt() {
+  const name = state.savedTo.split(/[\\/]/).pop();
+  return `<div class="panel p-5 mb-6"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Will this still be true in a month?</h3>
+    <p class="text-sm text-slate-400 mt-1">Save your setup and keep the file in Git. Then one command tells you if a rule was removed or weakened, or if a new app isn’t covered.</p></div>
+    <button data-do="keep" class="btn-main">${state.savedTo ? 'Save again' : 'Save my setup'}</button></div>
+    ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>
+      <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">ironkube-wizard check${name === 'ironkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
+      <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>` : ''}</div>`;
 }
 
 const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
@@ -291,10 +307,18 @@ function save(name, text) {
 
 const VIEWS = [connect, check, choose, preview, apply, prove, finish];
 const LOAD = {
-  1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); }],
+  1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
   4: ['Testing every app against the rules…', loadPlan],
 };
+
+// Starts from the answers of an earlier save, if there is one for this cluster.
+async function useSaved() {
+  state.file = await call('saved', null, 'GET');
+  if (!state.file.answers) return;
+  Object.assign(state.choices, state.file.answers);
+  state.signer = state.choices.signGitHub ? 'github' : 'key';
+}
 
 async function loadPlan() {
   state.plan = await call('plan', answers());
@@ -337,7 +361,7 @@ async function applyPlan() {
   }
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
-  state.applied = state.plan.digest; state.canUndo = true; state.proof = state.runtimeProof = state.networkProof = null;
+  state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.proof = state.runtimeProof = state.networkProof = null;
 }
 
 const ACTIONS = {
@@ -356,13 +380,16 @@ const ACTIONS = {
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
     await call('undo', {});
-    Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }] });
+    const log = [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }];
+    if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
+    Object.assign(state, { applied: null, canUndo: false, savedTo: '', proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster?') && run('Removing…', async () => {
     await call('remove', {});
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),
+  keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; }),
   prove: () => run('Running test attacks…', async () => { state.proof = await call('prove', {}); }),
   proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   proveNetwork: () => run('Trying connections… This can take a minute.', async () => { state.networkProof = await call('prove-network', {}); }),

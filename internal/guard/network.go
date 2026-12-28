@@ -61,12 +61,13 @@ type Network struct {
 	services map[string]corev1.Service // by namespace/name
 	uses     map[string][]use          // by namespace/name of the service
 	foreign  map[string]string         // namespaces with network rules of their own. "" is the whole cluster
+	standard map[string]bool           // the ones in foreign that are ordinary Kubernetes rules
 	shared   map[string]string         // namespaces that something we can't pin down connects to
 	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
 }
 
 func newNetwork() *Network {
-	return &Network{map[string]corev1.Service{}, map[string][]use{}, map[string]string{}, map[string]string{}, map[string]string{}}
+	return &Network{map[string]corev1.Service{}, map[string][]use{}, map[string]string{}, map[string]bool{}, map[string]string{}, map[string]string{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -183,6 +184,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 	own := func(o unstructured.Unstructured) {
 		if o.GetLabels()[managedByLabel] != managedBy {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
+			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
 	}
 	const route = "A web route sends visitors to it."

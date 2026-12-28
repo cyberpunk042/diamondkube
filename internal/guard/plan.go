@@ -100,6 +100,7 @@ type Plan struct {
 	Digest string `json:"digest"`
 
 	policies []*unstructured.Unstructured
+	places   []string // known places for images
 	// audit[rule] lists namespaces where the rule only reports
 	audit map[string][]string
 }
@@ -123,7 +124,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		return nil, err
 	}
 	sort.Strings(c.AuditNamespaces)
-	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, audit: map[string][]string{}}
+	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, places: f.Images.Places, audit: map[string][]string{}}
 
 	broken := make([][]string, len(ws))
 	details := map[string]string{}
