@@ -114,3 +114,7 @@ After changing the interface, rebuild its styles:
 ```bash
 npm --prefix ui ci && npm --prefix ui run build
 ```
+
+## License
+
+[Apache 2.0](LICENSE). The bundled fonts keep their own license, the SIL Open Font License: [Inter](internal/web/static/inter-LICENSE.txt) and [JetBrains Mono](internal/web/static/jetbrains-mono-LICENSE.txt).
