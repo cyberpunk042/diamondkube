@@ -34,7 +34,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, stagedGVR, calicoGVR, calicoStagedGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -144,22 +144,26 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	// A rule works the moment it arrives. So while they arrive one by one, a temporary rule allows
 	// everything. Taking it away turns all namespaces on together.
 	before = slices.DeleteFunc(before, func(o *unstructured.Unstructured) bool { return o.GetName() == pausePolicy })
-	var pauses []*unstructured.Unstructured
+	pauses := map[string]*unstructured.Unstructured{}
 	var apps map[string]bool
 	var restarts map[string]int32
-	if p.Choices.Network == NetworkDeny && !p.Choices.Trial {
+	watch := (p.Choices.Network == NetworkDeny && !p.Choices.Trial) || p.Choices.Mesh != MeshOff
+	if watch {
 		if apps, restarts, err = c.running(ctx); err != nil {
 			return nil, nil, err
 		}
-		for _, n := range p.Network {
-			if n.Deny {
-				o := pause(n.Namespace)
-				if err := c.put(ctx, o); err != nil {
-					return fail(fmt.Errorf("prepare %s: %w", n.Namespace, err))
-				}
-				pauses = append(pauses, o)
-			}
+	}
+	for i, o := range slices.Concat(before, p.policies) { // also the ones that go away
+		x := pauseFor(o)
+		if x == nil || pauses[key(x)] != nil {
+			continue
 		}
+		if err := c.put(ctx, x); err != nil && i < len(before) && apierrors.IsForbidden(err) {
+			continue // the namespace is going away
+		} else if err != nil {
+			return fail(fmt.Errorf("prepare %s: %w", x.GetNamespace(), err))
+		}
+		pauses[key(x)] = x
 	}
 
 	keep := map[string]bool{}
@@ -193,7 +197,18 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 				return fail(fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err))
 			}
 		}
-		emit(Event{"info", fmt.Sprintf("%d namespaces now deny connections by default. Watching your apps for %d seconds…", len(pauses), int(watchFor.Seconds())), 85})
+	}
+	if watch {
+		spaces := map[string]bool{}
+		for _, n := range p.Network {
+			if n.Deny && !p.Choices.Trial {
+				spaces[n.Namespace] = true
+			}
+		}
+		if closed := len(spaces); closed > 0 {
+			emit(Event{"info", plural(closed, "namespace now denies", "namespaces now deny") + " connections by default.", 84})
+		}
+		emit(Event{"info", fmt.Sprintf("Watching your apps for %d seconds…", int(watchFor.Seconds())), 85})
 		if err := c.stillWorks(ctx, apps, restarts); err != nil {
 			return fail(err)
 		}
@@ -212,6 +227,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if g := n["StagedKubernetesNetworkPolicy"] + n["StagedGlobalNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Calico is trying out %d network policies. They refuse nothing.", g), 100})
+	}
+	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("Istio received %d rules. Step 6 tests them.", g), 100})
 	}
 	if g := n["NetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
@@ -324,6 +342,19 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 	return "", nil
 }
 
+// pauseFor returns the temporary rule that keeps a namespace open while a rule that closes it comes or goes.
+func pauseFor(o *unstructured.Unstructured) *unstructured.Unstructured {
+	switch o.GetName() {
+	case denyPolicy:
+		if o.GetKind() == "NetworkPolicy" {
+			return pause(o.GetNamespace())
+		}
+	case noCalls:
+		return pauseCalls(o.GetNamespace())
+	}
+	return nil
+}
+
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	now, err := c.managed(ctx)
@@ -332,10 +363,10 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	}
 	// Rules go one by one, and half of them would cut apps off. So allow everything until it's done.
 	pauses := map[string]*unstructured.Unstructured{}
-	for _, o := range now {
-		if o.GetName() == denyPolicy && pauses[o.GetNamespace()] == nil {
-			pauses[o.GetNamespace()] = pause(o.GetNamespace())
-			if err := c.put(ctx, pauses[o.GetNamespace()]); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
+	for _, o := range slices.Concat(now, before) {
+		if x := pauseFor(o); x != nil && pauses[key(x)] == nil {
+			pauses[key(x)] = x
+			if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
 				return fmt.Errorf("prepare %s: %w", o.GetNamespace(), err)
 			}
 		}
@@ -355,7 +386,7 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		}
 	}
 	for _, o := range slices.Backward(now) {
-		if !keep[key(o)] && o.GetName() != pausePolicy || o.GetName() == pausePolicy && pauses[o.GetNamespace()] == nil {
+		if !keep[key(o)] && pauses[key(o)] == nil {
 			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("remove %s: %w", o.GetName(), err)
 			}

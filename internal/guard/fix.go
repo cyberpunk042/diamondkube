@@ -356,6 +356,15 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 	b := &patchBuilder{spec: spec, pod: map[string]any{}, containers: map[string]map[string]any{}}
 	all := slices.Concat(spec.InitContainers, spec.Containers)
 	for _, f := range broken {
+		if len(w.Added) > 0 {
+			i := slices.IndexFunc(rules, func(r Rule) bool { return r.ID == f.Rule })
+			if ok, err := rules[i].follows(w.Pod); err != nil {
+				return x, err
+			} else if ok {
+				add(f.Rule, FixYours, sidecarBreaks)
+				continue
+			}
+		}
 		switch f.Rule {
 		case "no-privileged":
 			add(f.Rule, FixYours, "It asks for full control of the node, and its settings don't say why. Find out what it needs. Often it's nothing, or one capability.")
@@ -408,7 +417,7 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 		i := slices.IndexFunc(rules, func(r Rule) bool { return r.ID == f.Rule })
 		ok := false
 		if rules[i].check == nil { // the others depend on more than the settings
-			if ok, err = rules[i].Passes(after); err != nil {
+			if ok, err = rules[i].Passes(withAdded(after, w.Added)); err != nil {
 				return x, err
 			}
 		}

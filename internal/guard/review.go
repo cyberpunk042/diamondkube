@@ -148,6 +148,29 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 			v.add(Broken, "Kyverno isn't running", "Apps start unchecked, or can't start at all, depending on your answers.")
 		}
 	}
+	if uses("PeerAuthentication", "AuthorizationPolicy") {
+		m, err := c.istioNow(ctx)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			v.add(Broken, "Istio is gone", "Nothing encrypts the calls between your apps, or checks who makes them.")
+		} else {
+			for _, x := range []struct{ label, title, detail string }{
+				{"app=istiod", "Istio's control plane isn't running", "The rules that are on stay on, but new pods and changes don't get any."},
+				{"app=ztunnel", "Istio isn't running on every node", "Apps on the other nodes can't call anything, or aren't protected."},
+			} {
+				if t, err := c.tool(ctx, x.label); err != nil {
+					return err
+				} else if t.Installed && !t.Ready {
+					v.add(Broken, x.title, x.detail)
+				}
+			}
+			if err := c.reviewMesh(ctx, v, saved, m); err != nil {
+				return err
+			}
+		}
+	}
 	if uses("KubeArmorPolicy") {
 		a, err := c.kubearmor(ctx)
 		if err != nil {
@@ -266,6 +289,23 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return t, true
 			}
 			return ns + ": " + name, false
+		case "PeerAuthentication":
+			if name == strictPolicy {
+				return ns + ": calls must be encrypted", spaces[ns]
+			}
+			return ns + ": " + strings.TrimPrefix(name, plainPrefix) + " can be called from outside the mesh", spaces[ns]
+		case "AuthorizationPolicy":
+			switch name {
+			case noCalls:
+				return ns + ": calls are refused unless allowed", spaces[ns]
+			case insideCalls:
+				return ns + ": its own apps can call each other", spaces[ns]
+			case metricsCalls:
+				return ns + ": metrics can be collected through Istio", spaces[ns]
+			case solverCalls:
+				return ns + ": your certificates can be renewed through Istio", spaces[ns]
+			}
+			return ns + ": others may call " + strings.TrimPrefix(name, callsPrefix), spaces[ns]
 		case "NetworkPolicy":
 			switch name {
 			case separatePolicy:
@@ -276,6 +316,8 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return ns + ": apps can reach what they need", spaces[ns]
 			case metricsPolicy:
 				return ns + ": metrics can be collected", spaces[ns]
+			case healthPolicy:
+				return ns + ": Kubernetes can see whether apps are healthy", spaces[ns]
 			case solverPolicy:
 				return ns + ": your certificates can be renewed", spaces[ns]
 			case cloudPolicy:
@@ -333,6 +375,57 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 		}
 		if cloud && saved[k+cloudPolicy] != nil {
 			v.add(Broken, p.Namespace+": nobody asks for the cloud's credentials", "The network policy "+p.Name+" allows it again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
+		}
+	}
+	return nil
+}
+
+// reviewMesh looks for what undoes Istio's rules.
+func (c *Cluster) reviewMesh(ctx context.Context, v *Review, saved map[string]*unstructured.Unstructured, m *istio) error {
+	encrypted, limited := map[string]bool{}, map[string]bool{}
+	for _, o := range saved {
+		if o.GetKind() == "PeerAuthentication" && o.GetName() == strictPolicy {
+			encrypted[o.GetNamespace()] = true
+		}
+		if o.GetKind() == "AuthorizationPolicy" && o.GetName() == noCalls {
+			limited[o.GetNamespace()] = true
+		}
+	}
+	if m == nil || len(encrypted)+len(limited) == 0 {
+		return nil
+	}
+	both := maps.Clone(encrypted)
+	maps.Copy(both, limited)
+	for _, ns := range slices.Sorted(maps.Keys(both)) {
+		if why := m.out[ns]; why != "" {
+			v.add(Broken, ns+": calls must be encrypted", "Istio no longer protects all of its apps. "+why)
+		}
+	}
+	const undo = " Delete it, or run the wizard again."
+	if _, err := c.each(ctx, encryptGVR, func(o unstructured.Unstructured) {
+		_, some := o.Object["spec"].(map[string]any)["selector"]
+		mode := str(o.Object, "spec", "mtls", "mode")
+		loose := mode == "PERMISSIVE" || mode == "DISABLE"
+		ports, _, _ := unstructured.NestedMap(o.Object, "spec", "portLevelMtls")
+		for p := range ports {
+			loose = loose || str(ports, p, "mode") != "STRICT"
+		}
+		// Without a selector, ours is the older one, and Istio uses that.
+		if ns := o.GetNamespace(); !ours(&o) && encrypted[ns] && some && loose {
+			v.add(Broken, ns+": calls must be encrypted", "The Istio rule "+o.GetName()+" lets some come in without encryption again."+undo)
+		}
+	}); err != nil {
+		return err
+	}
+	if len(limited) == 0 {
+		return nil
+	}
+	for _, ns := range slices.Sorted(maps.Keys(m.access)) {
+		why := " lets more callers in. Istio adds these rules up, so ours can't stop it."
+		if ns == "" {
+			v.add(Broken, "The whole mesh: calls are refused unless allowed", m.access[ns])
+		} else if limited[ns] {
+			v.add(Broken, ns+": calls are refused unless allowed", "The Istio rule "+m.accessBy[ns]+why+undo)
 		}
 	}
 	return nil
@@ -537,6 +630,14 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 				title, detail = "Web certificates in "+ns+" can't be renewed", "Since you saved, cert-manager was set up to prove that your sites are yours. That check is still refused. Run the wizard again."
 			}
 			once(k, Warning, title, detail)
+		case was == nil && o.GetKind() == "NetworkPolicy" && name == healthPolicy && saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil:
+			once(k, Warning, "Health checks in "+ns+" may fail", "Istio's ambient mode is new since you saved, and changes where they come from. Run the wizard again.")
+		case was == nil && strings.HasPrefix(name, callsPrefix) && (saved["AuthorizationPolicy/"+ns+"/"+noCalls] != nil || live["AuthorizationPolicy/"+ns+"/"+noCalls] != nil):
+			once(k, Warning, strings.TrimPrefix(name, callsPrefix)+" in "+ns+" may be out of reach", "Something new calls it since you saved, and Istio still refuses that. Run the wizard again.")
+		case was == nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy"):
+			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
+		case was != nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy") && !same(o.Object["spec"], was.Object["spec"]):
+			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again, so that everyone who needs one can call it.")
 		case was == nil && o.GetKind() == "NetworkPolicy":
 			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && !strings.HasSuffix(name, "-report"):
@@ -752,7 +853,7 @@ func (c *Cluster) ReviewProofs(ctx context.Context, v *Review, say func(string))
 	for _, x := range []struct {
 		what string
 		f    func(context.Context) ([]Proof, error)
-	}{{"Asking the cluster to start unsafe pods…", c.Prove}, {"Attacking the running apps…", c.ProveRuntime}, {"Trying connections…", c.ProveNetwork}} {
+	}{{"Asking the cluster to start unsafe pods…", c.Prove}, {"Attacking the running apps…", c.ProveRuntime}, {"Trying connections…", c.ProveConnections}} {
 		say(x.what)
 		ps, err := x.f(ctx)
 		if err != nil {

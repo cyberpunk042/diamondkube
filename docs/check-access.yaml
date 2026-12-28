@@ -59,6 +59,13 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [httproutes, grpcroutes]
     verbs: [get, list]
+  # Istio: its rules, and the routes that say who calls what
+  - apiGroups: [security.istio.io]
+    resources: [authorizationpolicies, peerauthentications]
+    verbs: [get, list]
+  - apiGroups: [networking.istio.io]
+    resources: [gateways, virtualservices]
+    verbs: [get, list]
   - apiGroups: [monitoring.coreos.com]
     resources: [servicemonitors, podmonitors]
     verbs: [get, list]

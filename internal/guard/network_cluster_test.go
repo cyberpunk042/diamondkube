@@ -75,9 +75,12 @@ func TestNetwork(t *testing.T) {
 	}
 }
 
-// Our rules don't know a mesh's own port, so on a cluster with one they must stay off.
+// If we can't find what controls a mesh, our rules can't fit it, and must stay off.
 func TestMeshIsLeftAlone(t *testing.T) {
 	c, ctx := testCluster(t)
+	if c.serves(meshes[0].gvr) {
+		t.Skip("this cluster has the real Istio")
+	}
 	kubectl(t, `apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata: {name: authorizationpolicies.security.istio.io}

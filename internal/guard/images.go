@@ -113,7 +113,7 @@ func placesOf(ws []Workload) []Place {
 	n := map[string]int{}
 	for _, w := range ws {
 		mine := map[string]bool{}
-		for _, i := range podImages(w.Pod) {
+		for _, i := range podImages(w.Full()) {
 			if p, err := place(i); err == nil {
 				mine[p] = true
 			}
@@ -390,7 +390,7 @@ func (c *Cluster) imageFacts(ctx context.Context, ws []Workload, ch Choices) (Im
 	re := regexp.MustCompile(placesPattern(ch.SignedPlaces))
 	todo := map[string]bool{}
 	for _, w := range ws {
-		for _, i := range podImages(w.Pod) {
+		for _, i := range podImages(w.Full()) {
 			if mustBeSigned(re, i) {
 				todo[i] = true
 			}

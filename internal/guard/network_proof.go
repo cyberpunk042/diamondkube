@@ -339,7 +339,12 @@ func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
 	return c.testPod(ctx, ns, "sleep", "240")
 }
 
+// testPod stays outside a mesh. There, every connection seems to work, because the mesh answers it first.
 func (c *Cluster) testPod(ctx context.Context, ns string, command ...any) (*corev1.Pod, error) {
+	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "istio.io/dataplane-mode": "none", "sidecar.istio.io/inject": "false"}, command...)
+}
+
+func (c *Cluster) startPod(ctx context.Context, ns string, labels map[string]any, command ...any) (*corev1.Pod, error) {
 	spec := compliantPod()
 	ct := spec["containers"].([]any)[0].(map[string]any)
 	ct["image"], ct["command"] = proberImage, command
@@ -350,7 +355,7 @@ func (c *Cluster) testPod(ctx context.Context, ns string, command ...any) (*core
 	spec["activeDeadlineSeconds"] = int64(240)
 	spec["terminationGracePeriodSeconds"] = int64(0)
 	o := map[string]any{"spec": spec, "metadata": map[string]any{
-		"generateName": testPrefix, "namespace": ns, "labels": map[string]any{managedByLabel: managedBy}}}
+		"generateName": testPrefix, "namespace": ns, "labels": labels}}
 	pod := &corev1.Pod{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
 		return nil, err
@@ -402,6 +407,15 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 	for _, p := range pods.Items {
 		if strings.HasPrefix(p.Name, testPrefix) {
 			errs = append(errs, c.kube.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
+		}
+	}
+	svcs, err := c.kube.CoreV1().Services("").List(ctx, o)
+	if err != nil {
+		return err
+	}
+	for _, s := range svcs.Items {
+		if strings.HasPrefix(s.Name, testPrefix) {
+			errs = append(errs, c.kube.CoreV1().Services(s.Namespace).Delete(ctx, s.Name, metav1.DeleteOptions{}))
 		}
 	}
 	nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})

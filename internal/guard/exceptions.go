@@ -120,7 +120,7 @@ func (t nodeTool) covers(image string) string {
 
 func everyImage(w Workload) (out []string) {
 	for _, k := range []string{"containers", "initContainers"} {
-		l, _, _ := unstructured.NestedSlice(w.Pod, "spec", k)
+		l, _, _ := unstructured.NestedSlice(w.Full(), "spec", k)
 		for _, c := range l {
 			out = append(out, str(c.(map[string]any), "image"))
 		}

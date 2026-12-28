@@ -182,6 +182,8 @@ func facetOf(o *unstructured.Unstructured) string {
 		return "network"
 	case o.GetKind() == "KubeArmorPolicy":
 		return "running"
+	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication":
+		return "identity"
 	case o.GetKind() == "ImageValidatingPolicy", strings.HasPrefix(rule, "fixed-image-version"), strings.HasPrefix(rule, knownRule), strings.HasPrefix(rule, signedRule):
 		return "images"
 	}

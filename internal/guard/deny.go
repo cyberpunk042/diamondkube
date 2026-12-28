@@ -259,7 +259,7 @@ func (n *Network) basics(api bool) []any {
 			rules = append(rules, map[string]any{"to": []any{block(a.cidr())}, "ports": []any{port(int64(a.port), "TCP")}})
 		}
 	}
-	return rules
+	return append(rules, n.reachControl()...)
 }
 
 // exits returns the rules for what a namespace may connect to, and the same in words.
@@ -268,6 +268,9 @@ func (n *Network) exits(ns string, open bool) ([]Exit, *unstructured.Unstructure
 	api := n.talks[ns] != "" && len(n.api) > 0
 	if api {
 		out = append(out, Exit{"Kubernetes", n.talks[ns]})
+	}
+	if n.istio != nil {
+		out = append(out, Exit{"Istio", "Its proxies get their settings and certificates there."})
 	}
 	rules := n.basics(api)
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
@@ -344,6 +347,10 @@ func (n *Network) forNewNamespaces() (*unstructured.Unstructured, error) {
 	if n.solver {
 		start = append(start, allowSolver(""))
 	}
+	if n.istio != nil && n.istio.ambient {
+		start = append(start, allowHealthChecks(""))
+	}
+	n.overIstio(start)
 	for _, o := range start {
 		name, spec := o.GetName(), o.Object["spec"]
 		b, err := json.Marshal(spec)

@@ -63,7 +63,7 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("POST /api/remove", s.api(s.remove))
 	mux.HandleFunc("POST /api/prove", s.api(func(r *http.Request) (any, error) { return s.cluster.Prove(r.Context()) }))
 	mux.HandleFunc("POST /api/prove-runtime", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
-	mux.HandleFunc("POST /api/prove-network", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveNetwork(r.Context()) }))
+	mux.HandleFunc("POST /api/prove-network", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveConnections(r.Context()) }))
 	return s.guard(mux)
 }
 

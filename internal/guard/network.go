@@ -23,7 +23,7 @@ var meshes = []struct {
 	name string
 	gvr  schema.GroupVersionResource
 }{
-	{"Istio", schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "authorizationpolicies"}},
+	{"Istio", accessGVR},
 	{"Linkerd", schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}},
 }
 
@@ -72,7 +72,10 @@ type NamespaceNetwork struct {
 	Sites   []string `json:"sites,omitempty"`   // web addresses that its settings mention
 }
 
-type use struct{ from, why string } // from "" means everyone
+type use struct {
+	from, why string // from "" means everyone
+	proxy     bool   // it's one of Istio's own proxies
+}
 
 // Network is what the cluster shows about who connects to whom.
 type Network struct {
@@ -94,14 +97,15 @@ type Network struct {
 	ownIdentity map[string]bool    // namespaces with an identity of their own at the cloud
 
 	// The rest is only read for "deny by default".
-	spaces   []string            // every namespace
-	dns      []string            // the services that answer name lookups
-	dnsCache bool                // each node has its own DNS cache
-	api      []address           // where Kubernetes answers
-	onNode   map[string]bool     // services whose pods use their node's network
-	talks    map[string]string   // namespaces that use Kubernetes
-	wide     map[string]string   // namespaces that work with the whole cluster
-	mesh     string              // why a mesh stops us
+	spaces   []string          // every namespace
+	dns      []string          // the services that answer name lookups
+	dnsCache bool              // each node has its own DNS cache
+	api      []address         // where Kubernetes answers
+	onNode   map[string]bool   // services whose pods use their node's network
+	talks    map[string]string // namespaces that use Kubernetes
+	wide     map[string]string // namespaces that work with the whole cluster
+	mesh     string            // why a mesh stops us
+	istio    *istio
 	future   bool                // Kyverno can add rules to new namespaces
 	outside  map[string][]string // web addresses that a namespace's settings mention
 }
@@ -128,7 +132,7 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 		return Facts{}, err
 	}
 	f := Facts{Seen: seen}
-	if ch.Network != NetworkOff && ch.Network != "" {
+	if (ch.Network != NetworkOff && ch.Network != "") || (ch.Mesh != MeshOff && ch.Mesh != "") {
 		if f.Network, err = c.network(ctx, ws, ch.Network == NetworkDeny); err != nil {
 			return f, err
 		}
@@ -154,7 +158,7 @@ func mentionedIn(ns string) string {
 func (n *Network) use(ns, name, from, why string) {
 	k := ns + "/" + name
 	if from != ns && !slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == from }) {
-		n.uses[k] = append(n.uses[k], use{from, why})
+		n.uses[k] = append(n.uses[k], use{from: from, why: why})
 	}
 }
 
@@ -247,7 +251,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
 	}
-	const route = "A web route sends visitors to it."
+	const visited = "A web route sends visitors to it."
 	const kubernetes = "Kubernetes itself connects to it."
 	service := func(ref map[string]any, ok bool, _ error) {
 		if ok {
@@ -260,7 +264,22 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			service(unstructured.NestedMap(w.(map[string]any), "clientConfig", "service"))
 		}
 	}
+	var webRoutes, istioRoutes []route
 	gateway := func(o unstructured.Unstructured) {
+		x := route{namespace: o.GetNamespace(), name: o.GetName()}
+		parents, _, _ := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
+		for _, y := range parents {
+			ref := y.(map[string]any)
+			ns := str(ref, "namespace")
+			if ns == "" {
+				ns = x.namespace
+			}
+			if str(ref, "kind") == "Service" { // between apps
+				x.gateways, x.hosts = append(x.gateways, "mesh"), append(x.hosts, str(ref, "name")+"."+ns)
+			} else {
+				x.gateways = append(x.gateways, ns+"/"+str(ref, "name"))
+			}
+		}
 		rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")
 		for _, r := range rules {
 			refs, _, _ := unstructured.NestedSlice(r.(map[string]any), "backendRefs")
@@ -270,9 +289,10 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 				if ns == "" {
 					ns = o.GetNamespace()
 				}
-				n.use(ns, str(ref, "name"), "", route)
+				x.targets = append(x.targets, str(ref, "name")+"."+ns)
 			}
 		}
+		webRoutes = append(webRoutes, x)
 	}
 	monitor := func(o unstructured.Unstructured) {
 		why := "Prometheus collects metrics from it (" + o.GetName() + ")."
@@ -301,6 +321,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		}},
 		{"gateway.networking.k8s.io", "v1", "httproutes", gateway},
 		{"gateway.networking.k8s.io", "v1", "grpcroutes", gateway},
+		{"networking.istio.io", "v1", "virtualservices", func(o unstructured.Unstructured) { istioRoutes = append(istioRoutes, virtualService(o)) }},
 		{"monitoring.coreos.com", "v1", "servicemonitors", monitor},
 		{"monitoring.coreos.com", "v1", "podmonitors", monitor},
 	} {
@@ -323,21 +344,13 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		n.cloud[""] = "This cluster uses Cilium, which needs a different kind of rule for this."
 	}
 
-	// A mesh can carry connections over a port of its own, which our openings wouldn't include.
-	for _, m := range meshes {
-		if c.serves(m.gvr) {
-			n.mesh = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
-			n.shared[""] = n.mesh
-		}
-	}
-
 	ings, err := c.kube.NetworkingV1().Ingresses("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list ingresses: %w", err)
 	}
 	for _, i := range ings.Items {
 		if b := i.Spec.DefaultBackend; b != nil && b.Service != nil {
-			n.use(i.Namespace, b.Service.Name, "", route)
+			n.use(i.Namespace, b.Service.Name, "", visited)
 		}
 		for _, r := range i.Spec.Rules {
 			if r.HTTP == nil {
@@ -345,7 +358,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			}
 			for _, p := range r.HTTP.Paths {
 				if p.Backend.Service != nil {
-					n.use(i.Namespace, p.Backend.Service.Name, "", route)
+					n.use(i.Namespace, p.Backend.Service.Name, "", visited)
 				}
 			}
 		}
@@ -373,6 +386,19 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	// A mesh can carry connections over a port of its own, which our openings wouldn't include.
+	if n.istio, err = c.readIstio(ctx, n, pods.Items); err != nil {
+		return nil, err
+	}
+	for i, m := range meshes {
+		if c.serves(m.gvr) && (i > 0 || n.istio == nil) {
+			n.mesh = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
+			if i == 0 {
+				n.mesh = "This cluster has parts of Istio, but we couldn't find what controls it. It can carry connections over its own port."
+			}
+			n.shared[""] = n.mesh
+		}
 	}
 	for _, p := range pods.Items {
 		if p.Annotations["prometheus.io/scrape"] == "true" {
@@ -414,6 +440,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 				n.unseals(m.Namespace, m.Data[k])
 			}
 		}
+	}
+	if err := c.followRoutes(ctx, n, webRoutes, istioRoutes, pods.Items); err != nil {
+		return nil, err
 	}
 	n.collected()
 	if deny {
@@ -507,6 +536,9 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				if n.solver {
 					ps = append(ps, allowSolver(ns))
 				}
+				if n.istio != nil && n.istio.ambient {
+					ps = append(ps, allowHealthChecks(ns))
+				}
 				ps = append(ps, sameNamespace(ns))
 			}
 		}
@@ -515,6 +547,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		out = append(out, r)
 	}
+	n.overIstio(ps)
 	return out, ps
 }
 

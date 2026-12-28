@@ -34,7 +34,8 @@ const (
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
 	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
-	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR}
+	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
+	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -47,6 +48,7 @@ type Choices struct {
 	Network         string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
 	Outside         []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
 	Trial           bool     `json:"trial,omitempty"`   // Calico only reports what the network rules would refuse
+	Mesh            string   `json:"mesh,omitempty"`    // Istio: Off, Encrypt or Limit. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"`   // only report, never block, here
 	Images          string   `json:"images"`            // Off, Signed or Known. Empty means Off.
 	SignedPlaces    []string `json:"signedPlaces"`      // whose images must be signed, such as ghcr.io/acme/
@@ -71,6 +73,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
+	}
+	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit}, c.Mesh) {
+		return fmt.Errorf("unknown service identity %q", c.Mesh)
 	}
 	for _, x := range c.Exceptions {
 		if err := x.validate(); err != nil {
@@ -110,6 +115,7 @@ type Plan struct {
 	Guards  []Guard            `json:"guards"`
 	Results []WorkloadResult   `json:"results"`
 	Network []NamespaceNetwork `json:"network"`
+	Mesh    []NamespaceMesh    `json:"mesh"`
 	// Exceptions are those that are valid now. Expired ones no longer count.
 	Exceptions []Exception `json:"exceptions"`
 	Expired    []Exception `json:"expired,omitempty"`
@@ -150,6 +156,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if c.Network == "" {
 		c.Network = NetworkOff
 	}
+	if c.Mesh == "" {
+		c.Mesh = MeshOff
+	}
 	if err := c.validateImages(); err != nil {
 		return nil, err
 	}
@@ -166,13 +175,18 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		for i, w := range ws {
 			var ok bool
 			if r.check != nil {
-				why := r.check(w.Pod)
+				why := r.check(w.Full())
 				ok, details[fmt.Sprint(i, r.ID)] = why == "", why
-			} else if ok, err = r.Passes(w.Pod); err != nil {
+			} else if ok, err = r.Passes(w.Full()); err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", w.Namespace, w.Name, err)
 			}
 			if !ok {
 				broken[i] = append(broken[i], r.ID)
+				if len(w.Added) > 0 {
+					if own, err := r.follows(w.Pod); err == nil && own {
+						details[fmt.Sprint(i, r.ID)] = sidecarBreaks
+					}
+				}
 			}
 		}
 	}
@@ -277,6 +291,16 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 			p.policies = tryOut(slices.DeleteFunc(p.policies, func(o *unstructured.Unstructured) bool { return o.GetKind() == "GeneratingPolicy" }))
 			p.Whisker, p.WhiskerAt = f.Network.whisker()
 		}
+	}
+
+	// Without Istio, the check says so itself.
+	if f.Held == nil || (f.Network != nil && f.Network.istio != nil) {
+		if p.Mesh, ps, err = meshFor(ws, c, f.Network); err != nil {
+			return nil, err
+		}
+		p.policies = append(p.policies, ps...)
+	} else {
+		p.Mesh = []NamespaceMesh{}
 	}
 
 	for i, o := range p.policies {

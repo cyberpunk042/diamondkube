@@ -233,7 +233,7 @@ func standards(ws []Workload, level psa.Level) (breaks []Workload, why map[strin
 	why = map[string]int{}
 	for _, w := range ws {
 		var p corev1.Pod
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(w.Pod, &p); err != nil {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(w.Full(), &p); err != nil {
 			return nil, nil, err
 		}
 		r := pss.AggregateCheckResults(e.EvaluatePod(psa.LevelVersion{Level: level, Version: psa.LatestVersion()}, &p.ObjectMeta, &p.Spec))
@@ -814,58 +814,138 @@ func judgeIdentity(ctx context.Context, v *view, f *Facet) error {
 		f.say(Info, "A small cluster can do without one. A mesh adds work and uses memory.")
 		return nil
 	}
-	name := "Istio"
-	if !istio {
-		name = "Linkerd"
+	if istio {
+		m, err := v.c.istioNow(ctx)
+		if err != nil {
+			return err
+		}
+		if m != nil {
+			return judgeIstio(ctx, v, f, m)
+		}
+		if !linkerd {
+			f.Unknown = "This cluster has parts of Istio, but we couldn't find what controls it."
+			return nil
+		}
 	}
 	var outside []string
 	for _, ns := range v.spaces {
-		n := v.ns[ns]
-		if in := n.Labels["istio-injection"] == "enabled" || n.Labels["istio.io/rev"] != "" || n.Labels["istio.io/dataplane-mode"] == "ambient" ||
-			n.Annotations["linkerd.io/inject"] == "enabled"; !in {
+		if v.ns[ns].Annotations["linkerd.io/inject"] != "enabled" {
 			outside = append(outside, ns)
 		}
 	}
-	f.say(Good, "%s is installed.", name)
+	f.say(Good, "Linkerd is installed.")
 	if len(outside) > 0 || len(v.spaces) == 0 {
 		f.say(Gap, "Not in the mesh: %s.", few3(outside))
-		f.Next = &Step{Text: "Add your namespaces to the mesh, one at a time. See the documentation of " + name + "."}
+		f.Next = &Step{Text: "Add your namespaces to the mesh, one at a time. See the documentation of Linkerd."}
 		return nil
 	}
 	f.Level = LevelBaseline
 	f.say(Good, "Every namespace with apps is in the mesh.")
-	if !istio {
-		f.say(Info, "DiamondKube can't judge Linkerd's own rules yet.")
+	f.say(Info, "DiamondKube can't judge Linkerd's own rules yet.")
+	return nil
+}
+
+func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
+	f.say(Good, "Istio is installed.")
+	var spaces, outside []string
+	for _, ns := range v.spaces {
+		if clusterSpace(ns) || slices.ContainsFunc(m.control, func(k string) bool { return strings.HasPrefix(k, ns+"/") }) {
+			continue
+		}
+		if spaces = append(spaces, ns); m.out[ns] != "" {
+			outside = append(outside, ns)
+		}
+	}
+	if len(spaces) == 0 {
+		f.say(Info, "There are no apps yet.")
 		return nil
 	}
-	const root = "istio-system" // where rules for the whole mesh go, unless someone moved it
-	strict, deny := false, false
-	if _, err := v.c.each(ctx, schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "peerauthentications"}, func(o unstructured.Unstructured) {
-		mode, _, _ := unstructured.NestedString(o.Object, "spec", "mtls", "mode")
-		strict = strict || (o.GetNamespace() == root && mode == "STRICT" && str(o.Object, "spec", "selector") == "")
+
+	strict, denies := map[string]bool{}, map[string]bool{}
+	var doors, byNamespace []string // exceptions to encryption, and limits that only name a namespace
+	place := func(o unstructured.Unstructured) string {
+		if o.GetNamespace() == m.root {
+			return ""
+		}
+		return o.GetNamespace()
+	}
+	if _, err := v.c.each(ctx, encryptGVR, func(o unstructured.Unstructured) {
+		_, some := o.Object["spec"].(map[string]any)["selector"]
+		ns, mode := place(o), str(o.Object, "spec", "mtls", "mode")
+		if !some && mode == "STRICT" {
+			strict[ns] = true
+		}
+		ports, _, _ := unstructured.NestedMap(o.Object, "spec", "portLevelMtls")
+		loose := mode == "PERMISSIVE" || mode == "DISABLE"
+		for p := range ports {
+			loose = loose || str(ports, p, "mode") != "STRICT"
+		}
+		if some && loose && ns != "" {
+			doors = append(doors, strings.TrimPrefix(o.GetName(), plainPrefix)+" in "+ns)
+		} else if !some && loose && ns != "" { // it wins over the rule for the whole mesh
+			doors = append(doors, "all of "+ns)
+		}
 	}); err != nil {
 		return err
 	}
-	if _, err := v.c.each(ctx, meshes[0].gvr, func(o unstructured.Unstructured) {
-		spec, _, _ := unstructured.NestedMap(o.Object, "spec")
-		deny = deny || (o.GetNamespace() == root && len(spec) == 0) // allows nothing
+	if _, err := v.c.each(ctx, accessGVR, func(o unstructured.Unstructured) {
+		spec, _ := o.Object["spec"].(map[string]any)
+		rules, _ := spec["rules"].([]any)
+		if a := str(spec, "action"); (a == "" || a == "ALLOW") && spec["selector"] == nil && spec["targetRefs"] == nil && len(rules) == 0 {
+			denies[place(o)] = true // allows nothing
+		}
+		if b, _ := json.Marshal(rules); ours(&o) && strings.Contains(string(b), `"namespaces"`) {
+			byNamespace = append(byNamespace, o.GetNamespace())
+		}
 	}); err != nil {
 		return err
 	}
-	if !strict {
-		f.say(Gap, "Calls may still come in without encryption.")
-		f.Next = &Step{Text: "Require encryption for the whole mesh. DiamondKube can't do this for you yet.", Risk: "Callers outside the mesh are cut off."}
+	var plain, open []string
+	for _, ns := range spaces {
+		if !strict[""] && !strict[ns] {
+			plain = append(plain, ns)
+		}
+		if !denies[""] && !denies[ns] {
+			open = append(open, ns)
+		}
+	}
+
+	if len(outside) > 0 {
+		f.say(Gap, "Not fully in the mesh: %s.", few3(outside))
+		f.Next = &Step{Text: "Add your namespaces to the mesh, one at a time. " + outside[0] + ": " + m.out[outside[0]]}
+		if m.ambient {
+			f.Next.Command = "kubectl label namespace " + outside[0] + " istio.io/dataplane-mode=ambient"
+		}
+		return nil
+	}
+	f.Level = LevelBaseline
+	f.say(Good, "Every namespace with apps is in the mesh.")
+	if len(plain) > 0 {
+		f.say(Gap, "Calls may still come in without encryption: %s.", few3(plain))
+		f.Next = &Step{Text: "Choose \"Require encryption\" for service identity.", Wizard: true,
+			Risk: "Callers outside the mesh are cut off. The wizard keeps a door open where it sees that one is needed, watches your apps, and puts everything back if one breaks."}
 		return nil
 	}
 	f.Level = LevelIntermediary
 	f.say(Good, "Calls must be encrypted.")
-	if !deny {
-		f.say(Gap, "Any service in the mesh may call any other.")
-		f.Next = &Step{Text: "Deny every call by default, then allow the ones you need. DiamondKube can't do this for you yet.", Risk: "Every call you forget to allow stops working."}
+	if len(doors) > 0 {
+		f.say(Gap, "Exceptions, which still accept calls without encryption: %s. A gateway of Istio in front of them would solve that.", few3(doors))
+	}
+	if len(open) > 0 {
+		f.say(Gap, "Any service in the mesh may call any app in: %s.", few3(open))
+		f.Next = &Step{Text: "Choose \"Only known callers\" for service identity.", Wizard: true,
+			Risk: "A call that the wizard can't see is refused. It watches your apps, and puts everything back if one breaks."}
 		return nil
 	}
-	f.Level = LevelZeroTrust
 	f.say(Good, "Calls are denied unless a rule allows them.")
+	if len(byNamespace) > 0 {
+		f.say(Gap, "DiamondKube's rules allow callers by their namespace, not one app at a time. Zero trust needs that.")
+	}
+	if len(doors)+len(byNamespace) == 0 {
+		f.Level = LevelZeroTrust
+		return nil
+	}
+	f.Next = &Step{Text: "Allow callers by their own identity instead of their namespace, and put a gateway in front of the exceptions. DiamondKube can't do this for you yet."}
 	return nil
 }
 

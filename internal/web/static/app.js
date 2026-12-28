@@ -11,7 +11,7 @@ const state = {
   diamond: null, facet: null,
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', outside: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', outside: [] },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   file: null, savedTo: '', exported: null, // the file with your setup
   signer: 'key', // how images are signed: key or github
@@ -25,6 +25,8 @@ history.replaceState(null, '', location.pathname); // keep the token out of the 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
 
 const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces', Deny: 'Deny by default' };
+
+const MESH = { Off: 'Off', Encrypt: 'Require encryption', Limit: 'Only known callers' };
 
 const IMAGES = { Off: 'Any image', Signed: 'Check signatures', Known: 'Only known places' };
 
@@ -96,12 +98,12 @@ function check() {
 }
 
 function choose() {
-  const armor = state.overview.kubearmor.ready;
+  const armor = state.overview.kubearmor.ready, istio = state.overview.istio;
   const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', 'Answer five questions. We turn them into policies.')
+  return heading('How should we protect it?', `Answer ${istio ? 'six' : 'five'} questions. We turn them into policies.`)
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -120,6 +122,11 @@ function choose() {
       ['Cloud', NETWORK.Cloud, 'Apps can’t ask your cloud provider for the node’s credentials.'],
       ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.'],
       ['Deny', NETWORK.Deny, 'Refuses every connection, in and out, and opens only what your apps need. Every app namespace at once, and new ones too.']])
+    + (istio || state.choices.mesh !== 'Off' ? group('mesh', 'Must services prove who they are?', [
+      ['Off', 'Off', 'An app trusts any caller that can reach it.'],
+      ['Encrypt', MESH.Encrypt, 'Istio refuses calls that aren’t encrypted, except where something outside the mesh needs in.'],
+      ['Limit', MESH.Limit, 'Also refuses callers from other namespaces, unless we see that they need an app, and then only on its port.']]) : '')
+    + (!istio && state.choices.mesh !== 'Off' ? '<p class="text-sm text-amber-200 -mt-4 mb-7">This needs Istio, which we can’t find here. Choose “Off”.</p>' : '')
     + group('images', 'Which images may run?', [
       ['Off', IMAGES.Off, 'Doesn’t check who made an image.'],
       ['Signed', IMAGES.Signed, 'Your own images must carry your signature. You pick which ones are yours.'],
@@ -148,6 +155,7 @@ function signing() {
 // Explains what is missing on step 3, or returns nothing.
 function missing() {
   const c = state.choices;
+  if (c.mesh !== 'Off' && !state.overview.istio) return 'We can’t find Istio here. Under “Must services prove who they are?”, choose “Off”.';
   if (c.images === 'Signed' && !c.signedPlaces.length) return 'Under “Which images may run?”, tick at least one place whose images you sign.';
   if (c.images !== 'Off' && c.signedPlaces.length && state.signer === 'key' && c.signKey.includes('PRIVATE KEY')) { c.signKey = ''; return 'That was your private key, so we removed it. It never left this page. Paste the public one, usually in cosign.pub.'; }
   if (c.images !== 'Off' && c.signedPlaces.length && !(state.signer === 'key' ? c.signKey : c.signGitHub).trim()) return state.signer === 'key' ? 'Paste your public key, so we can recognise your signature.' : 'Name the GitHub account that builds your images.';
@@ -204,6 +212,23 @@ function connections() {
       ${n.deny ? `${n.sites?.length ? `<p class="text-sm text-amber-200 mt-4 break-words">Its settings mention ${esc(n.sites.slice(0, 5).join(', '))}${n.sites.length > 5 ? ` and ${n.sites.length - 5} more` : ''}. If an app really connects there, allow it.</p>` : ''}
       ${n.ask ? `<p class="text-sm text-amber-200 mt-4">${esc(n.ask)} In that case, leave this namespace open: choose “Only report” for its apps below.</p>` : ''}
       ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>`;
+}
+
+// Istio's rules: what must be encrypted, and who may call what.
+function identity() {
+  const p = state.plan, limit = state.choices.mesh === 'Limit';
+  if (state.choices.mesh === 'Off') return '';
+  const good = p.mesh.filter(n => limit ? n.limit : n.encrypt), who = o => o.from.length ? 'from ' + esc(o.from.join(', ')) : 'from everyone';
+  const list = l => `<ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${l.map(o => `<li><span class="text-slate-100">${esc(o.service)}, ${who(o)}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('')}</ul>`;
+  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Service identity: ${good.length} of ${count(p.mesh.length, 'app namespace')} would ${limit ? 'accept only known callers' : 'require encryption'}</h3>
+    <p class="text-sm text-slate-400 mt-1">Istio checks this for every call, also for apps that are already running. ${limit ? 'Apps of one namespace may always call each other. ' : ''}Istio’s rules can’t only report, so where you chose “Only report” they stay off. A namespace you create later doesn’t get them by itself: run the wizard again.</p>
+    <div class="mt-3 divide-y divide-slate-800">${p.mesh.map(n => `<details class="py-3"><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
+        <span class="flex flex-wrap gap-2">${n.plain.length ? chip('amber', count(n.plain.length, 'exception')) : ''}${n.encrypt ? chip('green', 'Encrypted') : chip('grey', 'Left alone')}${limit && n.encrypt ? n.limit ? chip('green', 'Known callers') : chip('amber', 'Any caller') : ''}</span></summary>
+      ${n.encrypt ? '' : `<p class="text-sm text-slate-300 mt-3">Encryption isn’t required. ${esc(n.encryptWhy)}</p>`}
+      ${n.join ? `<p class="text-sm text-slate-400 mt-3">To add it to the mesh, without restarting its apps:</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(n.join)}</pre>` : ''}
+      ${n.already ? '<p class="text-sm text-slate-300 mt-3">Someone already requires encryption here, so we leave that as it is.</p>' : ''}
+      ${n.plain.length ? `<h4 class="label mt-4">Still accepts calls without encryption</h4>${list(n.plain)}<p class="text-sm text-slate-400 mt-2">Only on the ports of that service. A gateway of Istio in front of it would close this.</p>` : ''}
+      ${n.limit ? `<h4 class="label mt-4">Who may call</h4>${n.open.length ? list(n.open) : '<p class="text-sm text-slate-300 mt-1">Only its own apps.</p>'}` : limit && n.encrypt ? `<p class="text-sm text-slate-300 mt-3">Every app in the mesh may still call it. ${esc(n.limitWhy)}</p>` : ''}</details>`).join('')}</div></div>`;
 }
 
 // Who may break a rule, which one, and why.
@@ -292,6 +317,7 @@ function preview() {
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
+    + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Istio’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
     + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
@@ -310,7 +336,7 @@ function apply() {
   if (!p) return '';
   const done = state.applied === p.digest;
   const color = { ok: 'text-emerald-400', error: 'text-rose-300', info: 'text-slate-300' };
-  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ' KubeArmor starts within seconds.') + (state.choices.network === 'Off' ? '' : ' The network limits are on too.')
+  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ' KubeArmor starts within seconds.') + (state.choices.network === 'Off' ? '' : ' The network limits are on too.') + (state.choices.mesh === 'Off' ? '' : ' So are Istio’s rules.')
       : p.blocked ? `${count(p.blocked, 'app')} would be blocked the next time a pod starts.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
     + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
       ${state.canUndo ? '<button data-do="undo" class="btn-risk">Undo</button>' : ''}<button data-do="yaml" class="btn-soft">View YAML</button></div>
@@ -344,9 +370,10 @@ function proveRuntime() {
 
 function proveNetwork() {
   const top = '<div class="mt-10 pt-8 border-t border-slate-800">';
-  if (state.choices.trial) return top + heading('What about connections between apps?', 'Not tested. The limits are only being tried out, so they refuse nothing. Step 4 shows how to see what they would refuse.') + '</div>';
-  if (state.choices.network === 'Off') return top + heading('What about connections between apps?', 'Not tested. Network protection is off. You can change that in step 3.') + '</div>';
-  return top + heading('Would it stop connections that don’t belong?', 'This starts one small pod in each protected namespace and one outside them. They try to connect to your apps, but send nothing. All of them are deleted afterwards.',
+  const mesh = state.choices.mesh !== 'Off';
+  if (state.choices.trial && !mesh) return top + heading('What about connections between apps?', 'Not tested. The limits are only being tried out, so they refuse nothing. Step 4 shows how to see what they would refuse.') + '</div>';
+  if (state.choices.network === 'Off' && !mesh) return top + heading('What about connections between apps?', 'Not tested. Network protection is off. You can change that in step 3.') + '</div>';
+  return top + heading('Would it stop connections that don’t belong?', 'This starts one small pod in each protected namespace and one outside them. They try to connect to your apps, but send nothing.' + (mesh ? ' For Istio, they call a test pod instead of your apps, once without encryption and once as another app in the mesh.' : '') + ' All of them are deleted afterwards.',
     `<button data-do="proveNetwork" class="btn-main">${state.networkProof ? 'Run again' : 'Test the network'}</button>`)
     + byApp(state.networkProof, 'No namespace has a network limit, so there was nothing to test.') + '</div>';
 }
@@ -375,7 +402,7 @@ function finish() {
       ${tile('Test attacks stopped', t.run ? `${t.stopped} of ${t.tested}` : 'Not run', t.run ? `${t.untested} couldn’t be tested` : 'Go back to step 6', !t.run || t.open ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
       ${tile('Apps to fix', todo.length, p.blocked ? `${p.blocked} would be blocked` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
-      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}`)}</div>
+      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Service identity: ${MESH[state.choices.mesh].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}`)}</div>
     ${keepIt()}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
       ${todo.length ? '<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3"><p class="text-sm text-slate-300">The wizard can write most of this for you.</p><button data-do="step" data-i="4" class="btn-soft !py-1.5">Go to the fixes</button></div>' : ''}
@@ -410,11 +437,11 @@ function exportIt() {
           : `<button data-do="exportNow" class="btn-main mt-4">Write ${count(todo.length, 'file', 'files')}</button><p class="text-xs text-slate-400 mt-2 break-words">To ${esc(x.path)}</p>`}`}</div>`;
 }
 
-const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
 
 function reportText() {
   const p = state.plan, t = tally();
-  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Images: ${IMAGES[state.choices.images]}\n`
+  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}\n`
     + `- Test attacks stopped: ${t.run ? `${t.stopped} of ${t.tested} (${t.untested} couldn’t be tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
     + (state.networkProof?.length ? `\n## Test connections\n\n${state.networkProof.map(a => `- ${a.namespace}${a.app ? '/' + a.app : ''}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
     + (state.runtimeProof?.length ? `\n## Test attacks inside running apps\n\n${state.runtimeProof.map(a => `- ${a.namespace}/${a.app}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
@@ -443,6 +470,7 @@ async function useSaved() {
   state.file = await call('saved', null, 'GET');
   if (!state.file.answers) return;
   Object.assign(state.choices, state.file.answers);
+  state.choices.mesh ||= 'Off';
   state.signer = state.choices.signGitHub ? 'github' : 'key';
 }
 
@@ -645,7 +673,7 @@ function render() {
   if (here) $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Images', IMAGES[state.choices.images]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words min-w-0">${esc(state.error)}</span>

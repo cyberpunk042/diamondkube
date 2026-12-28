@@ -6,7 +6,7 @@ Protection for Kubernetes from every side, with the tools you already have. Diam
 
 It runs on your computer. When you open it, it [looks at eight sides](#your-diamond) of your cluster's protection, and tells you what to do first. It only reads, and needs no AI for this.
 
-For most of the fixes there's the **wizard**. It turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
+For most of the fixes there's the **wizard**. It turns a few answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. [Istio](https://istio.io), if you have it, checks who is calling. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
 
 ![The home screen](docs/home.png)
 
@@ -187,7 +187,7 @@ The wizard leaves a namespace alone, and says why, in these cases:
 
 - **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
 - **Something collects metrics from it that we can't find or tell apart**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
-- **The cluster has Istio or Linkerd.** A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [The plan](docs/plan.md#the-service-mesh) covers this.
+- **The cluster has Linkerd**, or parts of Istio without anything that controls them. A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [With Istio](#with-istio), the rules fit the mesh.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
 
 ### Deny by default
@@ -211,7 +211,7 @@ These stay open, and the preview or the home screen says so:
 - **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. Rules there could break the whole cluster.
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
-- **Everything, on clusters with Istio, Linkerd or Cilium.** They need their own kind of rule, which is still to come.
+- **Everything, on clusters with Linkerd or Cilium.** They need their own kind of rule, which is still to come.
 
 #### With Calico
 
@@ -223,6 +223,19 @@ DiamondKube finds out whether your network is Calico, and then uses two things t
 Both need Calico's `projectcalico.org/v3` API, which new installations have. The trial needs Calico 3.30 or later. In older installations, [its API server](https://docs.tigera.io/calico/latest/operations/install-apiserver) has to be on. Without it, you still get the ordinary rules. DiamondKube never writes to Calico's internal storage, because its makers ask others not to.
 
 CI does this on a cluster with the real Calico: the trial refuses nothing and Calico reports what it would have refused. Then the limits go on, the test deletes every rule in one namespace, and the namespace must stay closed.
+
+#### With Istio
+
+The network rules open two more things, in every app namespace. So nothing breaks if you add one to the mesh later:
+
+| Opened | Why |
+|---|---|
+| Istio's control plane, port 15012 | Proxies get their settings and certificates there |
+| Port 15008 of each app that others may reach, and the address that health checks come from. Only in ambient mode | Istio carries every call through that port |
+
+A network rule can't see which port of the app a call is for once it's inside port 15008. [Istio's own rules](#who-is-calling-with-istio) can, so use both.
+
+If visitors come in through a gateway of Istio, an app only stays open to that gateway's namespace, not to everyone.
 
 #### Tools such as cert-manager and Vault
 
@@ -240,6 +253,35 @@ These get limits too, because they hold the most valuable secrets. But they fail
 They're recognised by their image, wherever you installed them. CI closes the real cert-manager and the real Vault. Afterwards, a new pod must still get its secret, and a new certificate must still be signed by Vault. The rules for the other tools come from their documentation and settings, and only have tests without the real tool.
 
 **Without Calico, there's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
+
+## Who is calling? With Istio
+
+A network rule trusts an address. Istio makes each app prove who it is, with a certificate. If your cluster has Istio, step 3 asks one more question. It works with sidecars and with ambient mode.
+
+| Choice | What it does |
+|---|---|
+| Require encryption | Istio refuses calls that aren't encrypted |
+| Only known callers | Also refuses callers from other namespaces, unless the wizard finds that they need an app. They may only use that app's ports |
+
+The wizard uses the same evidence as for [the network](#the-limits-for-the-network). It's as careful too: a temporary rule keeps calls open while the rules arrive, it watches your apps for 40 seconds, and it puts everything back if one breaks.
+
+**Some callers can't use encryption**, such as a load balancer, Kubernetes itself, or an app that isn't in the mesh. The wizard then leaves a door open, only on the ports of the app they call. The preview lists each door and its reason. A gateway of Istio in front of that app would close it.
+
+**A namespace is left alone, with the reason, when:**
+
+- Not all of its apps are in the mesh. In ambient mode, the preview shows the command that adds it.
+- Someone else already made rules like these for it. Istio adds rules that allow up, so ours could loosen theirs.
+- Metrics are collected from it by something outside the mesh, or we can't tell who connects.
+- You chose "Only report" for it. Istio's rules can't do that.
+- It uses a waypoint, or a service in it does. Then encryption is required, but callers aren't limited yet.
+
+**The test in step 6 leaves your apps alone.** It starts a pod of its own in up to 10 namespaces. An app of the same namespace must get an answer from it. A caller without encryption, and another app in the mesh, must not. If network rules also refuse them, it says that it can't tell which of the two did.
+
+**With sidecars, Istio adds containers to your pods, and Kyverno judges those too.** The preview includes them. Without Istio's CNI plugin, one of them runs as root, so apps that are fine by themselves can be refused. The preview says when that's the reason.
+
+CI runs all of this on the real Istio, once with ambient mode and once with sidecars. Apps are restarted behind the rules, and must still get their certificate, pass their health checks, and reach what they need.
+
+**This isn't zero trust yet.** Callers are allowed by their namespace, not one app at a time, and apps of one namespace can always call each other. The home screen says so.
 
 ## Is it still protected?
 
@@ -260,7 +302,7 @@ To put the saved policies back: diamondkube check -restore
 
 | It says | For example | Exit code |
 |---|---|:-:|
-| Not protected | A saved policy is missing or was changed. Kyverno or KubeArmor stopped. Someone added a network policy that lets others in again, or a Kyverno exception to your rules | 1 |
+| Not protected | A saved policy is missing or was changed. Kyverno or KubeArmor stopped. Someone added a network policy or an Istio rule that lets others in again, or a Kyverno exception to your rules | 1 |
 | Couldn't check | It couldn't read something it needs | 2 |
 | Take note | A new app or namespace isn't covered. An app would be refused at its next restart | 0 |
 | Tips | The apps in a namespace now follow a rule that was only reported there, so you can block it | 0 |
@@ -332,7 +374,7 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - KubeArmor can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
-- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's or Istio's own route types. "Separate namespaces" and "Deny by default" would cut those off.
+- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off.
 - Apps can always connect to each other inside a namespace. Outgoing connections are only limited with "Deny by default".
 - "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind.
 - Vault keeps its own settings inside itself. If it creates passwords for a database, or checks logins elsewhere, the wizard can't see that. The preview reminds you. In that case, leave Vault's namespace on "Only report".
@@ -341,6 +383,8 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
 - On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
 - Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
+- Istio's rules cover TCP. New namespaces don't get them by themselves, so run the wizard again. The check warns about new callers, and about apps that left the mesh.
+- The wizard doesn't read Istio's sidecar settings (`Sidecar`, `DestinationRule`). One that turns encryption off for a caller would cut that caller off.
 - The Nirmata agent isn't supported yet.
 - A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
 - KubeArmor only watches the tools that work on nodes. Blocking part of what they do could stop your other apps.

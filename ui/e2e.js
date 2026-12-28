@@ -50,8 +50,8 @@ async function main() {
   await p.click('li [data-do=facet][data-i=network]');
   ok('it sees that apps can reach the internet', /Apps can connect to anything, including the internet, from: batch/.test(await text()), await text());
   await p.click('.btn-main[data-do=step]'); await idle();
-  // With a real Calico, its own parts are there too, in two namespaces.
-  const more = await p.evaluate(() => state.overview.namespaces.filter(n => /^(calico|tigera)-/.test(n.name)).reduce((sum, n) => [sum[0] + n.workloads, sum[1] + 1], [0, 0]));
+  // With a real Calico or Istio, their own parts are there too.
+  const more = await p.evaluate(() => state.overview.namespaces.filter(n => /^(calico|tigera|istio)-/.test(n.name)).reduce((sum, n) => [sum[0] + n.workloads, sum[1] + 1], [0, 0]));
   ok('it finds the four apps', (await text()).includes(`We found ${4 + more[0]} apps in ${4 + more[1]} namespaces`), await text());
   const armor = await p.evaluate(() => state.overview.kubearmor.ready);
   console.log('      KubeArmor running: ' + armor);
@@ -97,7 +97,9 @@ async function main() {
   // Four for each app, except the job, whose pods have no labels
   if (armor) ok('KubeArmor has 12 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 12, kc('get kubearmorpolicies -A'));
   // One network limit and one cloud rule for each namespace, plus two exceptions
-  ok('there are 10 network policies', kc('get networkpolicies -A -o name').split('\n').length === 10, kc('get networkpolicies -A'));
+  // Istio's ambient mode needs one more in each, for health checks
+  const nets = kc('get networkpolicies -A -o name').split('\n').filter(n => !n.includes('allow-health-checks'));
+  ok('there are 10 network policies', nets.length === 10, kc('get networkpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
   ok('kubectl can’t start a privileged pod', /diamondkube-no-privileged/.test(bad), bad);
   kc('delete pod legacy-worker-0 -n batch'); await p.waitForTimeout(3000);
@@ -165,6 +167,7 @@ async function main() {
   await fixes(p, { text, idle, next, shot });
   await denying(p, { text, idle, next, shot });
   await trying(p, { text, idle, next, shot });
+  await identifying(p, { text, idle, next, shot });
   await excepting(p, { text, idle, next, shot });
 
   const again = await browser.newPage();
@@ -276,6 +279,43 @@ async function trying(p, { text, idle, next, shot }) {
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
   ok('Undo ends the trial', !kc('get stagedglobalnetworkpolicies.projectcalico.org').includes('diamondkube'));
   await p.evaluate(() => { state.choices.trial = false; });
+}
+
+// With Istio, services can be made to prove who they are.
+async function identifying(p, { text, idle, next, shot }) {
+  console.log('Service identity');
+  // Resetting the shop took its labels off, and with them the mesh. In ambient mode, running pods can join.
+  if (!kc('get daemonset ztunnel -n istio-system').startsWith('FAILED')) {
+    for (const n of ['payments', 'frontend', 'batch']) kc(`label namespace ${n} istio.io/dataplane-mode=ambient`);
+    await p.waitForTimeout(5000);
+  }
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]');
+  const istio = !kc('get service istiod -n istio-system').startsWith('FAILED');
+  console.log('      Istio: ' + istio);
+  ok('it asks about identity only with Istio', await p.isVisible('input[name=mesh][value=Limit]') === istio, await text());
+  if (!istio) return;
+  await p.check('input[name=network][value=Off]'); await p.check('input[name=mesh][value=Limit]');
+  await next();
+  const space = n => p.evaluate(n => state.plan.mesh.find(x => x.namespace === n), n);
+  ok('only the storefront may call checkout', JSON.stringify((await space('payments')).open.map(o => [o.service, o.from])) === '[["checkout-api",["frontend"]]]', JSON.stringify(await space('payments')));
+  ok('the way in from outside stays open', (await space('frontend')).plain.length === 1, JSON.stringify(await space('frontend')));
+  ok('a namespace outside the mesh is left alone, with the command to add it', !(await space('data-eng')).encrypt && /kubectl label namespace data-eng/.test(await p.textContent('#content')), await text());
+  for (const n of ['payments', 'frontend', 'data-eng']) await p.click(`summary:has-text("${n}")`);
+  await shot('12-identity');
+  await next(); await p.click('[data-do=apply]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  ok('Istio’s rules are on, and the apps still work', /So are Istio’s rules/.test(await text()) && /Every app that was running still is/.test(await text()), await text());
+  await next(); await p.click('[data-do=proveNetwork]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  const mesh = await p.evaluate(() => ({ error: state.error, proofs: state.networkProof }));
+  ok('calls without encryption or permission get no answer', mesh.proofs?.length === 6 && mesh.proofs.every(x => x.outcome === 'blocked'), JSON.stringify(mesh));
+  await shot('12-identity-proof');
+  await p.click('h1 [data-do=home]'); await idle(); await p.click('li [data-do=facet][data-i=identity]');
+  ok('the diamond says what’s missing', /Not fully in the mesh: data-eng/.test(await text()), await text());
+  await shot('12-identity-home');
+  await p.click('h1 [data-do=home]'); await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="5"]');
+  await p.click('[data-do=undo]'); await idle();
+  ok('Undo takes Istio’s rules away', kc('get authorizationpolicies.security.istio.io,peerauthentications.security.istio.io -A -o name') === '');
+  await p.evaluate(() => { state.choices.mesh = 'Off'; });
 }
 
 // A tool that needs its node, and an app that a person makes an exception for.

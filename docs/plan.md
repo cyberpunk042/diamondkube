@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. The global rules of Calico and Cilium, and the service mesh, don't yet. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster and [Istio's own rules](../README.md#who-is-calling-with-istio). Cilium and Linkerd don't have theirs yet. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -105,7 +105,7 @@ With **Deny by default**, the wizard closes every app namespace in one step, in 
 Two gaps are left:
 
 1. **Cilium and the cluster-wide standard aren't used yet.** On Cilium, the wizard leaves things open, because ordinary rules there can cut apps off from Kubernetes.
-2. **A service mesh needs its own rules.** In Istio's ambient mode, traffic arrives on port 15008, and the wizard's rules wouldn't let it in from other namespaces. **Until leap 2, the wizard doesn't separate namespaces on a cluster with a mesh.** It says so in the preview.
+2. **Linkerd needs its own rules.** Until then, the wizard doesn't separate namespaces on a cluster with Linkerd. It says so in the preview. With Istio, the network rules already fit the mesh.
 
 ### One goal, a different way for each cluster
 
@@ -172,13 +172,18 @@ A network rule asks "which address is calling?". A mesh asks "which service is c
 
 **When Istio is found:**
 
-1. Require encryption (`PeerAuthentication` set to `STRICT`), after checking that no app outside the mesh still calls in.
-2. Deny every call by default (an `AuthorizationPolicy` that allows nothing), then allow each pair of services that really talk, by their identity.
-3. In ambient mode, add the second default-deny that waypoints need (Istio 1.25 and later).
-4. Make the network rules fit the mesh. In ambient mode that means port 15008, and the addresses `169.254.7.127` and `fd16:9254:7127:1337:ffff:ffff:ffff:ffff` for health checks.
-5. Never rely on `REGISTRY_ONLY` to keep apps off the internet. Istio's documentation says it's "not a strong security boundary".
+| Step | Now |
+|---|---|
+| Require encryption (`PeerAuthentication` set to `STRICT`), with a door only where a caller outside the mesh needs one | **Built** |
+| Deny every call by default (an `AuthorizationPolicy` that allows nothing), then allow the namespaces that call | **Built** |
+| Allow each caller by its own identity, instead of its namespace | To come. It needs one service account for each app, which most apps don't have |
+| Rules for waypoints. They need a second default-deny (Istio 1.25 and later), and hide the first caller from the app | To come. Until then, callers of such a namespace aren't limited |
+| Make the network rules fit the mesh. In ambient mode that means port 15008, and the addresses `169.254.7.127` and `fd16:9254:7127:1337:ffff:ffff:ffff:ffff` for health checks | **Built** |
+| Give new namespaces these rules by themselves | To come. Kyverno needs extra permissions for it |
 
-Istio can try a policy without enforcing it, but that feature is still marked Alpha. DiamondKube can use it as extra evidence, never as the only proof.
+It never relies on `REGISTRY_ONLY` to keep apps off the internet. Istio's documentation says it's "not a strong security boundary".
+
+Istio can try a policy without enforcing it, but that feature is still marked Alpha. So DiamondKube doesn't offer it as a trial, as it does with Calico.
 
 **When Linkerd is found:** the same goals with its own policies. It has an `audit` setting, which allows traffic but logs what would have been refused.
 

@@ -11,6 +11,7 @@ import (
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -71,6 +72,9 @@ type Workload struct {
 	Tool string `json:"-"`
 	// Annotations are those of its pods.
 	Annotations map[string]string `json:"-"`
+	Labels      map[string]string `json:"-"`
+	// Added is what Istio puts into its pods as they start, by the list it goes in.
+	Added map[string][]any `json:"-"`
 }
 
 // installer recognises tools that keep an app the way their own files say.
@@ -116,11 +120,12 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if err != nil {
 			return err
 		}
+		all := podLabels
 		// The app's own selector stays the same between versions, so prefer it.
 		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
 			podLabels = sel.MatchLabels
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m), Annotations: notes})
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m), Annotations: notes, Labels: all})
 		return nil
 	}
 	o := metav1.ListOptions{}
@@ -185,6 +190,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 			return nil, e
 		}
 	}
+	addSidecars(out, nss.Items, pods.Items)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		return a.Namespace+"/"+a.Kind+"/"+a.Name < b.Namespace+"/"+b.Kind+"/"+b.Name
@@ -216,6 +222,7 @@ type Overview struct {
 	Workloads  int                `json:"workloads"`
 	Kyverno    Tool               `json:"kyverno"`
 	KubeArmor  Tool               `json:"kubearmor"`
+	Istio      bool               `json:"istio"` // and we can work with it
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
 	Places     []Place            `json:"places"`  // where the apps' images come from
@@ -323,6 +330,20 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		return nil, fmt.Errorf("list network policies: %w", err)
 	}
 	o.Managed += len(nps.Items)
+	m, err := c.istioNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o.Istio = m != nil
+	for _, gvr := range []schema.GroupVersionResource{accessGVR, encryptGVR} {
+		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {
+			if ours(&x) {
+				o.Managed++
+			}
+		}); err != nil {
+			return nil, err
+		}
+	}
 	by := map[string]*NamespaceSummary{}
 	var names []string
 	for _, w := range ws {
@@ -334,7 +355,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		}
 		s.Workloads++
 		for i, r := range Rules {
-			ok, err := r.Passes(w.Pod)
+			ok, err := r.Passes(w.Full())
 			if err != nil {
 				return nil, err
 			}
