@@ -155,12 +155,17 @@ func (n *Network) use(ns, name, from, why string) {
 var hostname = regexp.MustCompile(`[a-z0-9-]+(\.[a-z0-9-]+)+`)
 
 // mentions records every "service.namespace" address in some text.
-func (n *Network) mentions(text, from, source string) (found bool) {
+func (n *Network) mentions(text, from, source string) bool {
+	return n.connects(text, from, source+mentionedIn(from))
+}
+
+// connects notes that a namespace connects to each service that a text names.
+func (n *Network) connects(text, from, why string) (found bool) {
 	for _, h := range hostname.FindAllString(text, -1) {
 		parts := strings.Split(h, ".")
 		for i := range len(parts) - 1 {
 			if _, ok := n.services[parts[i+1]+"/"+parts[i]]; ok {
-				n.use(parts[i+1], parts[i], from, source+mentionedIn(from))
+				n.use(parts[i+1], parts[i], from, why)
 				found = true
 			}
 		}

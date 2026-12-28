@@ -225,7 +225,7 @@ func (n *Network) configured(name string, at []string, o unstructured.Unstructur
 		n.solver = true
 	}
 	for _, ns := range n.homes(name) {
-		found := n.mentions(text, ns, "The "+what)
+		found := n.connects(text, ns, name+" uses it for the "+what+".")
 		switch {
 		case acme:
 			where := "a certificate service"
@@ -272,7 +272,7 @@ func (n *Network) injected(ws []Workload) {
 		if own := w.Annotations[annotation+"service"]; own != "" {
 			at = own
 		}
-		if !n.mentions(at, w.Namespace, w.Name+" gets its secrets from Vault, and") {
+		if !n.connects(at, w.Namespace, w.Name+" gets its secrets from Vault.") {
 			n.sites(at, w.Namespace)
 		}
 	}

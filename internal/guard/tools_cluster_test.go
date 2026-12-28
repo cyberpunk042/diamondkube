@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
@@ -42,8 +43,8 @@ func TestToolsKeepWorking(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := c.Restore(t.Context(), nil); err != nil {
-			t.Log(err)
+		if err := c.Restore(context.Background(), nil); err != nil {
+			t.Error(err)
 		}
 	})
 

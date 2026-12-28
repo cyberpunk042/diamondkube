@@ -103,7 +103,7 @@ func TestVaultNeeds(t *testing.T) {
 	ws := []Workload{injector, wallet, toolApp("web", "web", "shop/web")}
 	n := toolNetwork(ws...)
 	n.injected(ws)
-	if u := n.uses["vault/vault"]; len(u) != 1 || u[0].from != "pay" {
+	if u := n.uses["vault/vault"]; len(u) != 1 || u[0].from != "pay" || u[0].why != "wallet gets its secrets from Vault." {
 		t.Errorf("only the wallet asked for secrets: %+v", u)
 	}
 	if n.tools["vault"].ask == "" || len(n.tools["vault"].needs) != 0 {
