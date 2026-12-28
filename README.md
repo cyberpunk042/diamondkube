@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml)
 
-A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns three answers into policies. [Kyverno](https://kyverno.io) decides what may start. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Before the wizard changes anything, it shows which apps would be affected.
+A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns four answers into policies. [Kyverno](https://kyverno.io) decides what may start. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected.
 
 ![The preview step](docs/preview.png)
 
@@ -14,10 +14,10 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 |---|---|
 | 1. Connect | Reads your apps, namespaces and installed tools |
 | 2. Check | Tests your permissions and whether Kyverno and KubeArmor are ready |
-| 3. Choose | Asks what the cluster is for, what to do about apps with problems, and whether to protect running apps |
-| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch |
+| 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, and who they may talk to |
+| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, and which connections stay open and why |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
-| 6. Prove it | Asks the cluster to accept seven kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps |
+| 6. Prove it | Asks the cluster to accept seven kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
 | 7. Finish | Reports the measured results, and what wasn't tested |
 
 ## Try it
@@ -69,12 +69,38 @@ It also only watches if KubeArmor's log shows the app doing the thing already. N
 
 KubeArmor's log only goes back as far as its relay pod has been running, so check that it hasn't restarted.
 
+## The limits for the network
+
+These use standard Kubernetes network policies, so they need no extra tool. Your cluster's network must support them, and step 6 tests whether it does.
+
+| Choice | What it does |
+|---|---|
+| Protect cloud keys | Apps can't reach `169.254.169.254`, where cloud providers hand out the node's credentials |
+| Separate namespaces | Also refuses connections from other namespaces |
+
+A connection from outside a namespace stays open if the wizard finds evidence for it:
+
+| Evidence | Stays open to |
+|---|---|
+| The service is a `LoadBalancer` or `NodePort`, or a web route (`Ingress` or Gateway API) uses it | Everyone |
+| Kubernetes calls it, for example as an admission webhook | Everyone |
+| An app or a config map in another namespace mentions its address, such as `checkout-api.payments` | That namespace only |
+
+The wizard leaves a namespace alone, and says why, in these cases:
+
+- **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
+- **Prometheus collects metrics from it**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
+- **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
+
+**There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
+
 ## Safety
 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
 - **It only touches its own policies**, marked `app.kubernetes.io/managed-by=ironkube-wizard`. It never overwrites a policy someone else made.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
+- **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
 - **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and loads nothing from the internet.
 
 ## Limits
@@ -85,6 +111,10 @@ KubeArmor's log only goes back as far as its relay pod has been running, so chec
 - KubeArmor can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
+- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's or Istio's own route types. "Separate namespaces" would cut those off.
+- Network limits cover connections into a namespace and to the cloud's credentials. Apps can still connect to each other inside a namespace, and out to the internet.
+- On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
+- Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
 - The Nirmata agent isn't supported yet.
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.

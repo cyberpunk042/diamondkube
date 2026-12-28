@@ -69,11 +69,16 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create a test namespace: %w", err)
 	}
+	// The Kubernetes API is the one address every cluster has. We use its number, so DNS can't matter.
+	api, err := c.kube.CoreV1().Services("default").Get(ctx, "kubernetes", metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
 	outside, err := c.prober(ctx, ns.Name)
 	if err != nil {
 		return nil, fmt.Errorf("the test pod didn't start: %w", err)
 	}
-	if ok, err := c.connects(ctx, outside, "kubernetes.default.svc", 443); !ok {
+	if ok, err := c.connects(ctx, outside, api.Spec.ClusterIP, 443); !ok {
 		return nil, fmt.Errorf("the test pod has no working network, so a test would prove nothing: %w", err)
 	}
 	hasCloud, _ := c.connects(ctx, outside, cloudAddress, 80)
@@ -91,14 +96,14 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 				results[i] = []Proof{base}
 				return
 			}
-			results[i] = c.attackNetwork(ctx, base, outside, separate[ns], cloud[ns], hasCloud, public[ns])
+			results[i] = c.attackNetwork(ctx, base, outside, api.Spec.ClusterIP, separate[ns], cloud[ns], hasCloud, public[ns])
 		})
 	}
 	wg.Wait()
 	return slices.Concat(results...), nil
 }
 
-func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1.Pod, separate, cloud, hasCloud bool, public []labels.Selector) (out []Proof) {
+func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1.Pod, api string, separate, cloud, hasCloud bool, public []labels.Selector) (out []Proof) {
 	add := func(p Proof, outcome, detail string) {
 		p.Outcome, p.Detail = outcome, detail
 		out = append(out, p)
@@ -154,7 +159,7 @@ func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1
 		case err != nil:
 			add(p, "invalid", "The test couldn't finish: "+shorten(err.Error()))
 		default:
-			add(p, "allowed", "It connected. Your cluster's network may not support network policies.")
+			add(p, "allowed", "It connected. Either another network policy allows it, or your cluster's network doesn't support them.")
 		}
 	}
 	for _, t := range targets {
@@ -167,7 +172,7 @@ func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1
 		report(p, outside, t.ip, t.port, "Its own namespace can connect. A pod in another namespace can't.")
 	}
 	if cloud {
-		if ok, _ := c.connects(ctx, inside, "kubernetes.default.svc", 443); !ok {
+		if ok, _ := c.connects(ctx, inside, api, 443); !ok {
 			add(creds, "invalid", "The test pod couldn't reach Kubernetes either, so this test proves nothing.")
 		} else {
 			report(creds, inside, cloudAddress, 80, "A pod without our rules can connect. A pod in this namespace can't.")
@@ -237,6 +242,8 @@ func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
 	spec := compliantPod()
 	ct := spec["containers"].([]any)[0].(map[string]any)
 	ct["image"], ct["command"] = proberImage, []any{"sleep", "240"}
+	// With too little processor time, a slow start could look like a refused connection.
+	ct["resources"].(map[string]any)["limits"] = map[string]any{"cpu": "500m", "memory": "32Mi"}
 	spec["automountServiceAccountToken"] = false
 	spec["restartPolicy"] = "Never"
 	spec["activeDeadlineSeconds"] = int64(240)
@@ -271,7 +278,7 @@ func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
 
 // connects opens a TCP connection and closes it again. It sends nothing.
 func (c *Cluster) connects(ctx context.Context, from *corev1.Pod, host string, port int32) (bool, error) {
-	if ip := net.ParseIP(host); host == "" || (ip == nil && !strings.Contains(host, ".")) {
+	if net.ParseIP(host) == nil {
 		return false, fmt.Errorf("%q isn't an address", host)
 	}
 	r := c.exec(ctx, from, "nc", "-z", "-w", "3", host, strconv.Itoa(int(port)))
