@@ -362,7 +362,9 @@ func (c *Cluster) imageFacts(ctx context.Context, ws []Workload, ch Choices) (Im
 			return f, fmt.Errorf("list pods: %w", err)
 		}
 		for _, p := range pods.Items {
-			if slices.Contains(systemNamespaces, p.Namespace) || strings.HasPrefix(p.Namespace, testPrefix) {
+			// Pods that are going away, and the wizard's own test pods, don't make a place known.
+			if slices.Contains(systemNamespaces, p.Namespace) || strings.HasPrefix(p.Namespace, testPrefix) ||
+				strings.HasPrefix(p.Name, testPrefix) || p.DeletionTimestamp != nil {
 				continue
 			}
 			for _, x := range slices.Concat(p.Spec.InitContainers, p.Spec.Containers) {

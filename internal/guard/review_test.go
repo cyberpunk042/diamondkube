@@ -154,6 +154,10 @@ func TestDiff(t *testing.T) {
 	if got != want {
 		t.Errorf("got:\n%s", got)
 	}
+	long := strings.Repeat("a", 200)
+	if got := diff("x", long+"1 && 2", long+"3")[0]; !strings.Contains(got, "1 && 2") || !strings.Contains(got, `a3"`) {
+		t.Errorf("a change late in a long value isn't visible: %s", got)
+	}
 	v := &Review{}
 	v.add(Broken, "a\x1b[31m", "b\n::error::x")
 	if out := v.Text("c"); strings.Contains(out, "\x1b") || strings.Contains(out, "\n::") {

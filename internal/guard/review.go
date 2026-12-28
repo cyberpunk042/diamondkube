@@ -579,13 +579,25 @@ func diff(path string, want, have any) []string {
 	if reflect.DeepEqual(want, have) {
 		return nil
 	}
-	show := func(v any) string {
-		b, _ := json.Marshal(v)
-		if s := []rune(string(b)); len(s) > 100 {
-			return string(s[:100]) + "…"
-		}
-		return string(b)
+	text := func(v any) []rune {
+		var b strings.Builder
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false) // rules are full of && and >
+		_ = e.Encode(v)
+		return []rune(strings.TrimSpace(b.String()))
 	}
+	// cut shows up to 100 characters, starting at from.
+	cut := func(s []rune, from int) string {
+		out, end := string(s[from:min(len(s), from+100)]), ""
+		if from > 0 {
+			out = "…" + out
+		}
+		if len(s) > from+100 {
+			end = "…"
+		}
+		return out + end
+	}
+	show := func(v any) string { return cut(text(v), 0) }
 	if a, ok := want.(map[string]any); ok {
 		if b, ok := have.(map[string]any); ok {
 			keys := map[string]bool{}
@@ -620,7 +632,15 @@ func diff(path string, want, have any) []string {
 		}
 		return out
 	}
-	return []string{path + " was " + show(want) + " and is now " + show(have)}
+	// Long values differ somewhere inside, so start just before that.
+	x, y, from := text(want), text(have), 0
+	if len(x) > 100 || len(y) > 100 {
+		for from < len(x) && from < len(y) && x[from] == y[from] {
+			from++
+		}
+		from = max(0, from-30)
+	}
+	return []string{path + " was " + cut(x, from) + " and is now " + cut(y, from)}
 }
 
 func few(s []string) string {
@@ -643,7 +663,13 @@ func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) erro
 		say("Put back " + x.policy.GetName())
 		done = append(done, x.policy)
 	}
-	return c.waitReady(ctx, done)
+	if err := c.waitReady(ctx, done); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(done, func(o *unstructured.Unstructured) bool { return o.GetKind() == "KubeArmorPolicy" }) {
+		time.Sleep(5 * time.Second) // KubeArmor doesn't say when it has loaded a policy
+	}
+	return nil
 }
 
 // ReviewProofs runs every test attack and adds the ones that got through.
