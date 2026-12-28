@@ -13,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 )
 
 // ErrChanged means the cluster no longer matches the preview.
@@ -29,15 +31,33 @@ type Event struct {
 type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
-	l, err := c.dyn.Resource(policyGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
-	if err != nil {
-		return nil, err
-	}
 	out := Snapshot{}
-	for i := range l.Items {
-		out = append(out, &l.Items[i])
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, guardGVR} {
+		if !c.serves(gvr) {
+			continue
+		}
+		l, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+		if err != nil {
+			return nil, err
+		}
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
 	}
 	return out, nil
+}
+
+// client returns the API for a policy's kind and namespace.
+func (c *Cluster) client(o *unstructured.Unstructured) dynamic.ResourceInterface {
+	r := c.dyn.Resource(gvrs[o.GetKind()])
+	if ns := o.GetNamespace(); ns != "" {
+		return r.Namespace(ns)
+	}
+	return r
+}
+
+func key(o *unstructured.Unstructured) string {
+	return o.GetKind() + "/" + o.GetNamespace() + "/" + o.GetName()
 }
 
 // Apply applies exactly the previewed plan. If any step fails, it puts everything back.
@@ -46,7 +66,11 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return nil, err
 	}
-	p, err := BuildPlan(ws, choices)
+	seen, err := c.Seen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := BuildPlan(ws, choices, seen)
 	if err != nil {
 		return nil, err
 	}
@@ -60,11 +84,19 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if !k.Ready || !c.policyAPI() {
 		return nil, errors.New("Kyverno isn't ready. See step 2")
 	}
+	if p.Choices.Runtime != RuntimeOff {
+		a, err := c.kubearmor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !a.Ready || !c.guardAPI() {
+			return nil, errors.New("KubeArmor isn't ready. See step 2, or turn off runtime protection in step 3")
+		}
+	}
 	emit(Event{"ok", "The cluster still matches your preview.", 10})
 
-	res := c.dyn.Resource(policyGVR)
 	for _, o := range p.policies {
-		cur, err := res.Get(ctx, o.GetName(), metav1.GetOptions{})
+		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
 		if err == nil && cur.GetLabels()[managedByLabel] != managedBy {
 			return nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
 		}
@@ -87,15 +119,15 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 
 	keep := map[string]bool{}
 	for i, o := range p.policies {
-		keep[o.GetName()] = true
+		keep[key(o)] = true
 		if err := c.put(ctx, o); err != nil {
 			return fail(fmt.Errorf("apply %s: %w", o.GetName(), err))
 		}
 		emit(Event{"info", "Applied " + o.GetName(), 10 + 60*(i+1)/len(p.policies)})
 	}
 	for _, old := range before {
-		if !keep[old.GetName()] {
-			if err := res.Delete(ctx, old.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if !keep[key(old)] {
+			if err := c.client(old).Delete(ctx, old.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fail(fmt.Errorf("remove old policy %s: %w", old.GetName(), err))
 			}
 			emit(Event{"info", "Removed " + old.GetName() + ", no longer needed", 72})
@@ -105,12 +137,21 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.waitReady(ctx, p.policies); err != nil {
 		return fail(err)
 	}
-	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", len(p.policies)), 100})
+	guards := 0
+	for _, o := range p.policies {
+		if o.GetKind() == "KubeArmorPolicy" {
+			guards++
+		}
+	}
+	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", len(p.policies)-guards), 100})
+	if guards > 0 {
+		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", guards), 100})
+	}
 	return before, nil
 }
 
 func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
-	_, err := c.dyn.Resource(policyGVR).Apply(ctx, o.GetName(), o, metav1.ApplyOptions{FieldManager: managedBy, Force: true})
+	_, err := c.client(o).Apply(ctx, o.GetName(), o, metav1.ApplyOptions{FieldManager: managedBy, Force: true})
 	return err
 }
 
@@ -118,6 +159,9 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	for _, p := range ps {
+		if p.GetKind() != "ValidatingPolicy" {
+			continue // KubeArmor doesn't report when it has loaded a policy
+		}
 		for {
 			o, err := c.dyn.Resource(policyGVR).Get(ctx, p.GetName(), metav1.GetOptions{})
 			if err == nil {
@@ -143,11 +187,12 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	}
 	keep := map[string]bool{}
 	for _, o := range before {
-		keep[o.GetName()] = true
+		keep[key(o)] = true
 		clean := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(),
 			"metadata": map[string]any{"name": o.GetName()}, "spec": o.Object["spec"],
 		}}
+		clean.SetNamespace(o.GetNamespace())
 		clean.SetLabels(o.GetLabels())
 		clean.SetAnnotations(o.GetAnnotations())
 		if err := c.put(ctx, clean); err != nil {
@@ -155,8 +200,8 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		}
 	}
 	for _, o := range now {
-		if !keep[o.GetName()] {
-			if err := c.dyn.Resource(policyGVR).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if !keep[key(o)] {
+			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("remove %s: %w", o.GetName(), err)
 			}
 		}
@@ -169,9 +214,13 @@ type Proof struct {
 	Rule      string `json:"rule"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
-	// Outcome is blocked, blocked-by-other, reported, allowed, invalid or not-tested.
+	App       string `json:"app,omitempty"`
+	// Outcome is blocked, blocked-by-other, reported, allowed, absent, invalid or not-tested.
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail"`
+
+	policy    string
+	confirmed bool
 }
 
 // compliantPod meets every rule. Attacks change exactly one thing in it.
@@ -267,9 +316,6 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 			out = append(out, pr)
 		}
-	}
-	for _, n := range []string{"Open a shell in a running container", "Read a password file in a running container"} {
-		out = append(out, Proof{Name: n, Outcome: "not-tested", Detail: "Kyverno can't stop what happens inside a running container. KubeArmor can, but the wizard doesn't support it yet."})
 	}
 	return out, nil
 }

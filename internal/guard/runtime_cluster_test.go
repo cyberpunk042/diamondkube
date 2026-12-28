@@ -1,0 +1,108 @@
+//go:build cluster
+
+package guard
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// eventually retries for a while, because KubeArmor doesn't say when it has loaded a policy.
+func eventually(t *testing.T, what string, f func() (bool, string)) {
+	t.Helper()
+	detail := ""
+	for range 30 {
+		ok, d := f()
+		if ok {
+			return
+		}
+		detail = d
+		time.Sleep(2 * time.Second)
+	}
+	t.Errorf("%s: %s", what, detail)
+}
+
+func TestRuntime(t *testing.T) {
+	if os.Getenv("IRONKUBE_TEST_KUBEARMOR") == "" {
+		t.Skip("IRONKUBE_TEST_KUBEARMOR is not set")
+	}
+	c, ctx := testCluster(t)
+	outcomes := func() map[string]string {
+		ps, err := c.ProveRuntime(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, p := range ps {
+			out[p.App+" "+p.Rule] = p.Outcome
+			t.Logf("%s: %s: %s: %s", p.App, p.Rule, p.Outcome, p.Detail)
+		}
+		return out
+	}
+
+	block := Choices{Profile: Production, Strictness: AuditOnly, Runtime: RuntimeBlock}
+	apply(t, c, ctx, block)
+	eventually(t, "storefront is protected", func() (bool, string) {
+		o := outcomes()
+		ok := o["storefront no-credentials"] == "blocked" && o["storefront no-dropped-tools"] == "blocked" &&
+			o["storefront no-shell"] == "blocked" && o["storefront no-package-managers"] == "absent"
+		// These start with a shell, so that guard must only watch.
+		_, a := o["checkout-api no-shell"]
+		_, b := o["legacy-worker no-shell"]
+		return ok && !a && !b, strings.TrimSpace(strings.ReplaceAll(mapString(o), "map", ""))
+	})
+	pods, err := c.kube.CoreV1().Pods("frontend").List(ctx, metav1.ListOptions{LabelSelector: "app=storefront"})
+	if err != nil || len(pods.Items) == 0 {
+		t.Fatal("no storefront pod", err)
+	}
+	pod := &pods.Items[0]
+	shell := func() execResult { return c.exec(ctx, pod, "/bin/sh", "-c", "echo hello") }
+
+	// Undo must really lift the limits.
+	if err := c.Restore(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the shell works again after undo", func() (bool, string) { r := shell(); return r.err == nil, r.reason() })
+
+	// Watching blocks nothing, but what it sees must hold back a later block.
+	watch := block
+	watch.Runtime = RuntimeWatch
+	apply(t, c, ctx, watch)
+	if o := outcomes(); len(o) != 0 {
+		t.Errorf("watching apps must not be attacked: %v", o)
+	}
+	name := "frontend/" + guardName(Guards[2], Workload{Kind: "Deployment", Name: "storefront"})
+	eventually(t, "KubeArmor sees the app open a shell", func() (bool, string) {
+		if r := shell(); r.err != nil {
+			return false, "watching blocked it: " + r.reason()
+		}
+		seen, err := c.Seen(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen[name] != "", mapString(seen)
+	})
+	ws, _ := c.Workloads(ctx)
+	seen, _ := c.Seen(ctx)
+	p, err := BuildPlan(ws, block, seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range p.Results {
+		if r.Name == "storefront" && (r.Runtime[2].Mode != RuntimeWatch || !strings.Contains(r.Runtime[2].Why, "saw")) {
+			t.Errorf("a shell the app used would be blocked: %+v", r.Runtime[2])
+		}
+	}
+}
+
+func mapString(m map[string]string) string {
+	var b strings.Builder
+	for k, v := range m {
+		b.WriteString(k + "=" + v + "; ")
+	}
+	return b.String()
+}

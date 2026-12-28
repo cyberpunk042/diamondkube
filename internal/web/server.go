@@ -45,6 +45,7 @@ func New(c *guard.Cluster, token, host string) http.Handler {
 	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
 	mux.HandleFunc("POST /api/remove", s.api(s.remove))
 	mux.HandleFunc("POST /api/prove", s.api(func(r *http.Request) (any, error) { return s.cluster.Prove(r.Context()) }))
+	mux.HandleFunc("POST /api/prove-runtime", s.api(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
 	return s.guard(mux)
 }
 
@@ -110,7 +111,11 @@ func (s *Server) plan(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return guard.BuildPlan(ws, c)
+	seen, err := s.cluster.Seen(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	return guard.BuildPlan(ws, c, seen)
 }
 
 // apply streams one JSON object per line. It carries on if the browser goes away,

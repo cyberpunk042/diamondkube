@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -25,6 +26,7 @@ type Cluster struct {
 	Context string
 	kube    kubernetes.Interface
 	dyn     dynamic.Interface
+	cfg     *rest.Config
 }
 
 // Connect uses the normal kubeconfig rules. Empty arguments mean the defaults.
@@ -52,7 +54,7 @@ func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cluster{Context: kubeContext, kube: k, dyn: d}, nil
+	return &Cluster{Context: kubeContext, kube: k, dyn: d, cfg: cfg}, nil
 }
 
 // Workload is anything that creates pods.
@@ -61,12 +63,14 @@ type Workload struct {
 	Kind      string         `json:"kind"`
 	Name      string         `json:"name"`
 	Pod       map[string]any `json:"-"`
+	// Selector finds its pods. It is empty when nothing identifies them.
+	Selector map[string]string `json:"-"`
 }
 
 // Workloads lists everything that creates pods, outside system namespaces.
 func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	var out []Workload
-	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec) error {
+	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels map[string]string, sel *metav1.LabelSelector) error {
 		// A workload owned by another one is already covered by its owner.
 		if metav1.GetControllerOf(&m) != nil || slices.Contains(systemNamespaces, m.Namespace) {
 			return nil
@@ -75,7 +79,11 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if err != nil {
 			return err
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}})
+		// The app's own selector stays the same between versions, so prefer it.
+		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
+			podLabels = sel.MatchLabels
+		}
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels})
 		return nil
 	}
 	o := metav1.ListOptions{}
@@ -110,29 +118,29 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	}
 	var errs []error
 	for _, x := range deps.Items {
-		errs = append(errs, add(x.ObjectMeta, "Deployment", x.Spec.Template.Spec))
+		errs = append(errs, add(x.ObjectMeta, "Deployment", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
 	}
 	for _, x := range sets.Items {
-		errs = append(errs, add(x.ObjectMeta, "StatefulSet", x.Spec.Template.Spec))
+		errs = append(errs, add(x.ObjectMeta, "StatefulSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
 	}
 	for _, x := range dss.Items {
-		errs = append(errs, add(x.ObjectMeta, "DaemonSet", x.Spec.Template.Spec))
+		errs = append(errs, add(x.ObjectMeta, "DaemonSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
 	}
 	for _, x := range rss.Items {
-		errs = append(errs, add(x.ObjectMeta, "ReplicaSet", x.Spec.Template.Spec))
+		errs = append(errs, add(x.ObjectMeta, "ReplicaSet", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Selector))
 	}
 	for _, x := range crons.Items {
 		t := x.Spec.JobTemplate.Spec.Template
-		errs = append(errs, add(x.ObjectMeta, "CronJob", t.Spec))
+		errs = append(errs, add(x.ObjectMeta, "CronJob", t.Spec, t.Labels, nil))
 	}
 	for _, x := range jobs.Items {
 		if x.Status.CompletionTime == nil {
-			errs = append(errs, add(x.ObjectMeta, "Job", x.Spec.Template.Spec))
+			errs = append(errs, add(x.ObjectMeta, "Job", x.Spec.Template.Spec, x.Spec.Template.Labels, nil))
 		}
 	}
 	for _, x := range pods.Items {
 		if x.Status.Phase != corev1.PodSucceeded && x.Status.Phase != corev1.PodFailed {
-			errs = append(errs, add(x.ObjectMeta, "Pod", x.Spec))
+			errs = append(errs, add(x.ObjectMeta, "Pod", x.Spec, x.Labels, nil))
 		}
 	}
 	for _, e := range errs {
@@ -220,12 +228,14 @@ func (c *Cluster) kubearmor(ctx context.Context) (Tool, error) {
 }
 
 // policyAPI reports whether the cluster serves the policy type the wizard writes.
-func (c *Cluster) policyAPI() bool {
-	l, err := c.kube.Discovery().ServerResourcesForGroupVersion(policyGVR.GroupVersion().String())
+func (c *Cluster) policyAPI() bool { return c.serves(policyGVR) }
+
+func (c *Cluster) serves(gvr schema.GroupVersionResource) bool {
+	l, err := c.kube.Discovery().ServerResourcesForGroupVersion(gvr.GroupVersion().String())
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(l.APIResources, func(r metav1.APIResource) bool { return r.Name == policyGVR.Resource })
+	return slices.ContainsFunc(l.APIResources, func(r metav1.APIResource) bool { return r.Name == gvr.Resource })
 }
 
 // Scan reads the cluster. It changes nothing.
@@ -250,12 +260,18 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if o.KubeArmor, err = c.kubearmor(ctx); err != nil {
 		return nil, err
 	}
-	if c.policyAPI() {
-		l, err := c.dyn.Resource(policyGVR).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("list Kyverno policies: %w", err)
+	for _, x := range []struct {
+		gvr  schema.GroupVersionResource
+		tool *Tool
+	}{{policyGVR, &o.Kyverno}, {guardGVR, &o.KubeArmor}} {
+		if !c.serves(x.gvr) {
+			continue
 		}
-		o.Kyverno.Policies = len(l.Items)
+		l, err := c.dyn.Resource(x.gvr).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", x.gvr.Resource, err)
+		}
+		x.tool.Policies = len(l.Items)
 		for _, p := range l.Items {
 			if p.GetLabels()[managedByLabel] == managedBy {
 				o.Managed++
@@ -363,24 +379,61 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 		out = append(out, CheckItem{Title: "Other policy tools", Status: "pass", Detail: "Gatekeeper is not installed."})
 	}
 
-	a, err := c.kubearmor(ctx)
+	a, err := c.checkKubeArmor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if a.Installed {
-		out = append(out, CheckItem{Title: "KubeArmor", Status: "warn", Detail: "Installed. This version of the wizard doesn't manage it yet."})
-	} else {
-		nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	return append(out, a...), nil
+}
+
+const installKubeArmor = "helm install kubearmor-operator kubearmor-operator --repo https://kubearmor.github.io/charts --namespace kubearmor --create-namespace --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true"
+
+const allowAlerts = "kubectl patch kubearmorconfig kubearmor-default -n kubearmor --type merge -p '{\"spec\":{\"enableStdOutAlerts\":true}}'"
+
+// checkKubeArmor looks at the optional protection for running apps.
+func (c *Cluster) checkKubeArmor(ctx context.Context) ([]CheckItem, error) {
+	item := func(status, detail, help string) []CheckItem {
+		return []CheckItem{{Title: "KubeArmor (optional)", Status: status, Detail: detail, Help: help}}
+	}
+	t, err := c.kubearmor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !t.Installed && !c.guardAPI() {
+		return item("unknown", "Not installed. You only need it to protect apps while they run. It loads a monitor on every node, so try it on a test cluster first.", installKubeArmor), nil
+	}
+	if !t.Ready || !c.guardAPI() {
+		return item("warn", "Installed, but not running yet. Without it, you can still use every other step.", ""), nil
+	}
+	modes, err := c.enforcers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []CheckItem
+	switch {
+	case modes[""] > 0:
+		out = item("warn", fmt.Sprintf("Version %s is running, but it can't block anything on %d of your nodes.", t.Version, modes[""]), "")
+	case modes["apparmor"] > 0:
+		out = item("warn", "Version "+t.Version+" is running with AppArmor. Apps that started before KubeArmor aren't protected until you restart them.", "")
+	default:
+		out = item("pass", "Version "+t.Version+" is running, and can block on every node.", "")
+	}
+	for _, p := range [][3]string{{"create", guardGVR.Group, guardGVR.Resource}, {"patch", guardGVR.Group, guardGVR.Resource}, {"delete", guardGVR.Group, guardGVR.Resource}} {
+		ok, err := c.can(ctx, p[0], p[1], p[2])
 		if err != nil {
 			return nil, err
 		}
-		var kernels []string
-		for _, n := range nodes.Items {
-			kernels = append(kernels, n.Status.NodeInfo.KernelVersion)
+		if !ok {
+			return append(out, CheckItem{Title: "KubeArmor permissions", Status: "warn", Detail: "You are not allowed to " + p[0] + " KubeArmor policies, so leave runtime protection off."}), nil
 		}
-		sort.Strings(kernels)
-		out = append(out, CheckItem{Title: "KubeArmor", Status: "unknown", Detail: "Not installed. The node kernels are " + strings.Join(slices.Compact(kernels), ", ") +
-			", but the version alone doesn't show whether KubeArmor's monitoring will work there. It also needs kprobes."})
+	}
+	on, err := c.alertsOn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !on {
+		out = append(out, CheckItem{Title: "KubeArmor alerts", Status: "warn", Help: allowAlerts,
+			Detail: "They aren't written to its log, so the wizard can't see what apps really do or confirm what stopped a test. This turns them on:"})
 	}
 	return out, nil
 }

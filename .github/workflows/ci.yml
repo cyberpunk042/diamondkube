@@ -25,7 +25,8 @@ jobs:
       - name: The built styles match their source
         run: npm --prefix ui ci && npm --prefix ui run build && git diff --exit-code internal/web/static
 
-  cluster:
+  # Kyverno only
+  kyverno:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -49,9 +50,73 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test against the cluster
         run: IRONKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
+      - name: Walk through it in a browser
+        run: go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-kyverno, path: shots, if-no-files-found: ignore}
       - name: Show what went wrong
         if: failure()
         run: |
           kubectl get pods -A
           kubectl get validatingpolicies -o yaml || true
+          kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
+
+  # Kyverno and KubeArmor. This uses k3s, which KubeArmor itself is tested on.
+  kubearmor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # KubeArmor's AppArmor mode doesn't work on 1.37.3 or later yet: kubernetes/kubernetes#143312
+      K3S: v1.37.2+k3s1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - name: Start k3s
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/k3s-io/k3s/${K3S/+/%2B}/install.sh" -o "$RUNNER_TEMP/k3s.sh"
+          sudo INSTALL_K3S_VERSION="$K3S" INSTALL_K3S_EXEC="--disable=traefik" sh "$RUNNER_TEMP/k3s.sh"
+          mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
+          for _ in $(seq 60); do kubectl get nodes | grep -q ' Ready' && break; sleep 2; done
+      - name: Install Kyverno with the command the wizard shows
+        run: |
+          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          test -n "$command"
+          echo "$command"
+          $command --timeout 5m
+      - name: Install KubeArmor with the command the wizard shows
+        run: |
+          command=$(sed -n 's/^const installKubeArmor = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          test -n "$command"
+          echo "$command"
+          $command
+          for _ in $(seq 60); do kubectl get daemonset -n kubearmor -l kubearmor-app=kubearmor -o name | grep -q . && break; sleep 5; done
+          kubectl rollout status daemonset -n kubearmor -l kubearmor-app=kubearmor --timeout=5m
+          for d in kubearmor-controller kubearmor-relay; do kubectl rollout status deployment/$d -n kubearmor --timeout=5m; done
+      - name: Start the demo shop
+        run: |
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Test runtime protection
+        run: IRONKUBE_TEST_KUBEARMOR=1 IRONKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+      - name: Restart the demo shop, so nothing from the last test is left
+        run: |
+          kubectl rollout restart deployment/kubearmor-relay -n kubearmor
+          kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
+      - name: Walk through it in a browser
+        run: go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-kubearmor, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get kubearmorpolicies -A || true
+          kubectl get deployment -n kubearmor kubearmor-relay -o yaml | grep -A1 STDOUT || true
+          kubectl logs -n kubearmor deployment/kubearmor-relay --tail=30 || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true

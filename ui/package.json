@@ -2,11 +2,13 @@
   "name": "ironkube-wizard-ui",
   "private": true,
   "scripts": {
-    "build": "tailwindcss -c tailwind.config.js -i app.css -o ../internal/web/static/app.css --minify && cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 ../internal/web/static/"
+    "build": "tailwindcss -c tailwind.config.js -i app.css -o ../internal/web/static/app.css --minify && cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 ../internal/web/static/",
+    "e2e": "node e2e.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^3.4.19"
   }
 }

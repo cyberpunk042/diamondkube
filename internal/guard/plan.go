@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 )
 
@@ -29,6 +30,9 @@ const (
 	policyPrefix   = "ironkube-"
 )
 
+// gvrs lists every kind of policy the wizard writes.
+var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR}
+
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno"}
 
@@ -36,6 +40,7 @@ var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system",
 type Choices struct {
 	Profile         string   `json:"profile"`
 	Strictness      string   `json:"strictness"`
+	Runtime         string   `json:"runtime"`         // KubeArmor: Off, Watch or Block. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
 }
 
@@ -46,6 +51,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{AuditOnly, Progressive, Enforce}, c.Strictness) {
 		return fmt.Errorf("unknown strictness %q", c.Strictness)
+	}
+	if !slices.Contains([]string{"", RuntimeOff, RuntimeWatch, RuntimeBlock}, c.Runtime) {
+		return fmt.Errorf("unknown runtime protection %q", c.Runtime)
 	}
 	return nil
 }
@@ -63,12 +71,15 @@ type WorkloadResult struct {
 	Name      string    `json:"name"`
 	Findings  []Finding `json:"findings"`
 	Blocked   bool      `json:"blocked"`
+	// Runtime is what KubeArmor would do for this app once it runs.
+	Runtime []GuardResult `json:"runtime,omitempty"`
 }
 
 // Plan is what would be applied, and its effect on current workloads.
 type Plan struct {
 	Choices  Choices          `json:"choices"`
 	Rules    []Rule           `json:"rules"`
+	Guards   []Guard          `json:"guards"`
 	Results  []WorkloadResult `json:"results"`
 	Blocked  int              `json:"blocked"`
 	Reported int              `json:"reported"`
@@ -83,15 +94,19 @@ type Plan struct {
 }
 
 // BuildPlan works out the policies and their effect. It changes nothing.
-func BuildPlan(ws []Workload, c Choices) (*Plan, error) {
+// seen is what KubeArmor saw apps do. It can be nil.
+func BuildPlan(ws []Workload, c Choices, seen Seen) (*Plan, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
 	if c.AuditNamespaces == nil {
 		c.AuditNamespaces = []string{}
 	}
+	if c.Runtime == "" {
+		c.Runtime = RuntimeOff
+	}
 	sort.Strings(c.AuditNamespaces)
-	p := &Plan{Choices: c, Rules: RulesFor(c.Profile), Results: []WorkloadResult{}, audit: map[string][]string{}}
+	p := &Plan{Choices: c, Rules: RulesFor(c.Profile), Guards: Guards, Results: []WorkloadResult{}, audit: map[string][]string{}}
 
 	broken := make([][]string, len(ws))
 	for _, r := range p.Rules {
@@ -136,6 +151,17 @@ func BuildPlan(ws []Workload, c Choices) (*Plan, error) {
 		p.Results = append(p.Results, res)
 	}
 
+	effect, err := json.Marshal(p.Results)
+	if err != nil {
+		return nil, err
+	}
+	// The policies already hold each guard's mode. The reasons may change without changing the effect.
+	for i, w := range ws {
+		guards, ps := guardsFor(w, c, seen)
+		p.Results[i].Runtime = guards
+		p.policies = append(p.policies, ps...)
+	}
+
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)
 		if err != nil {
@@ -145,10 +171,6 @@ func BuildPlan(ws []Workload, c Choices) (*Plan, error) {
 			p.YAML += "---\n"
 		}
 		p.YAML += string(b)
-	}
-	effect, err := json.Marshal(p.Results)
-	if err != nil {
-		return nil, err
 	}
 	sum := sha256.Sum256(append([]byte(p.YAML), effect...))
 	p.Digest = hex.EncodeToString(sum[:])

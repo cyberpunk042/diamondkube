@@ -8,8 +8,8 @@ const NEXT = ['Check my cluster', 'Choose settings', 'Preview the effect', 'Cont
 
 const state = {
   step: 1, reached: 1, busy: '', error: '',
-  overview: null, checks: null, plan: null, proof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', auditNamespaces: [] },
+  overview: null, checks: null, plan: null, proof: null, runtimeProof: null,
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', auditNamespaces: [] },
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
@@ -18,6 +18,7 @@ if (token) sessionStorage.setItem('ironkube-wizard', token);
 history.replaceState(null, '', location.pathname); // keep the token out of the address bar
 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
+
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -52,6 +53,7 @@ const heading = (title, text, side = '') => `<div class="flex flex-wrap items-st
   <div class="max-w-2xl"><h2 class="text-2xl font-bold tracking-tight">${title}</h2><p class="text-sm text-slate-400 mt-1">${text}</p></div>${side}</div>`;
 const tile = (label, value, note, color = 'text-white') => `<div class="panel p-4 min-w-0"><div class="text-xs text-slate-400">${label}</div>
   <div class="text-xl font-bold mt-1 truncate ${color}" title="${esc(value)}">${esc(value)}</div><div class="text-xs text-slate-400 mt-1">${esc(note)}</div></div>`;
+const guard = id => state.plan.guards.find(g => g.id === id);
 const rule = id => state.plan.rules.find(r => r.id === id);
 
 function connect() {
@@ -59,10 +61,9 @@ function connect() {
   if (!o) return '';
   const tool = (name, t) => tile(name, t.installed ? (t.ready ? t.version || 'Running' : 'Not running') : 'Not installed',
     t.installed ? count(t.policies, 'policy', 'policies') : 'Nothing found', t.ready ? 'text-emerald-400' : 'text-amber-400');
-  const armor = tile('KubeArmor', o.kubearmor.installed ? o.kubearmor.version || 'Installed' : 'Not installed', 'Not managed yet', 'text-slate-300');
   return heading(`We found ${count(o.workloads, 'app')} in ${count(o.namespaces.length, 'namespace')}`, 'This only read your cluster. Nothing was changed.', chip('green', 'Connected'))
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">${tile('Kubernetes', o.version, count(o.nodes, 'node'))}
-      ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${armor}</div>
+      ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool('KubeArmor', o.kubearmor)}</div>
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">Namespaces</h3>
       ${o.namespaces.map(n => `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div><span class="font-mono text-cyan-300">${esc(n.name)}</span> <span class="text-xs text-slate-400 ml-2">${count(n.workloads, 'app')}</span></div>
@@ -83,22 +84,35 @@ function check() {
 }
 
 function choose() {
-  const group = (key, legend, items) => `<fieldset class="mb-7"><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
+  const armor = state.overview.kubearmor.ready;
+  const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', 'Answer two questions. We turn them into Kyverno policies.')
+  return heading('How should we protect it?', 'Answer three questions. We turn them into policies.')
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
       ['Production', 'Production', 'All 7 rules. Adds read-only app files.']])
-    + group('strictness', 'How strict should we be?', [
+    + group('strictness', 'What about apps with problems?', [
       ['Audit Only', 'Report only', 'Lists problems. Blocks nothing.'],
       ['Progressive', 'Step by step', 'For each rule, blocks where nothing breaks it today and reports elsewhere.'],
       ['Enforce', 'Block now', 'Blocks every problem, in every app namespace.']])
-    + `<h3 class="text-base font-semibold mb-3">Coming later</h3><div class="grid sm:grid-cols-2 gap-3 text-sm">
-      <div class="panel p-4"><span class="font-semibold">KubeArmor</span><p class="text-xs text-slate-400 mt-1">Controls what happens inside running containers.</p></div>
-      <div class="panel p-4"><span class="font-semibold">Nirmata agent</span><p class="text-xs text-slate-400 mt-1">Opens pull requests that fix problems.</p></div></div>`;
+    + group('runtime', 'Protect apps while they run?', [
+      ['Off', 'Off', 'Only checks apps when they start.'],
+      ['Watch', 'Watch first', 'KubeArmor records risky actions, such as opening a shell. Blocks nothing.'],
+      ['Block', 'Block', 'KubeArmor blocks them, except where we see signs that the app needs them.']], !armor)
+    + (armor ? '' : '<p class="text-sm text-slate-400 -mt-4 mb-7">This needs KubeArmor, which isn’t running here. Step 2 shows how to install it.</p>')
+    + '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems.</p>';
+}
+
+function running(w) {
+  if (state.choices.runtime === 'Off') return '';
+  const title = '<h3 class="label mt-6 pt-5 border-t border-slate-800">While it runs</h3>';
+  if (!w.runtime) return title + '<p class="text-sm text-slate-400 mt-3">KubeArmor can’t protect this app, because its pods have no labels to find them by.</p>';
+  return title + w.runtime.map(g => `<div class="py-3 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
+    <h4 class="font-semibold text-sm">${esc(guard(g.guard).title)}</h4>${g.mode === 'Block' ? chip('green', 'Enforced') : chip('grey', 'Watching')}</div>
+    <p class="text-sm text-slate-400 mt-1">${esc(g.why || guard(g.guard).why)}</p></div>`).join('');
 }
 
 const status = r => r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
@@ -111,6 +125,7 @@ function preview() {
   const side = p.blocked ? chip('red', `${count(p.blocked, 'app')} would be blocked`) : chip('green', 'Nothing would be blocked');
   return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
     + (p.blocked ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
+    + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
@@ -119,7 +134,8 @@ function preview() {
       ${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
         <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p><p class="text-sm text-emerald-300 mt-2"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}
-      ${state.choices.strictness !== 'Audit Only' && (listed || w.blocked) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
+      ${running(w)}
+      ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block') && (listed || w.blocked || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
 }
 
@@ -128,7 +144,7 @@ function apply() {
   if (!p) return '';
   const done = state.applied === p.digest;
   const color = { ok: 'text-emerald-400', error: 'text-rose-300', info: 'text-slate-300' };
-  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.'
+  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ' KubeArmor starts within seconds.')
       : p.blocked ? `${count(p.blocked, 'app')} would be blocked the next time a pod starts.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
     + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
       ${state.canUndo ? '<button data-do="undo" class="btn-risk">Undo</button>' : ''}<button data-do="yaml" class="btn-soft">View YAML</button></div>
@@ -138,21 +154,36 @@ function apply() {
 }
 
 const OUTCOME = {
-  blocked: ['green', 'Blocked by Kyverno'], 'blocked-by-other': ['green', 'Blocked by something else'], reported: ['amber', 'Reported, not blocked'],
-  allowed: ['red', 'Not stopped'], invalid: ['grey', 'Test not valid'], 'not-tested': ['grey', 'Not tested'],
+  blocked: ['green', 'Blocked'], 'blocked-by-other': ['green', 'Blocked by something else'], reported: ['amber', 'Reported, not blocked'],
+  allowed: ['red', 'Not stopped'], absent: ['grey', 'Not possible here'], invalid: ['grey', 'Test not valid'], 'not-tested': ['grey', 'Not tested'],
 };
 
 function prove() {
-  return heading('Would it stop an attack?', 'We ask your cluster to start harmless test pods that break one rule each. Every check runs, but no pod is created.',
+  return heading('Would it stop an unsafe app?', 'We ask your cluster to start harmless test pods that break one rule each. Every check runs, but no pod is created.',
     `<button data-do="prove" class="btn-main">${state.proof ? 'Run again' : 'Run test attacks'}</button>`)
     + (state.proof ? `<div class="space-y-3">${state.proof.map(p => `<div class="panel p-4"><div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="font-semibold text-sm">${esc(p.name)}</h3>${chip(...OUTCOME[p.outcome])}</div><p class="text-sm text-slate-400 mt-1 break-words">${esc(p.detail)}${p.namespace ? ` Tested in <span class="font-mono">${esc(p.namespace)}</span>.` : ''}</p></div>`).join('')}</div>`
-      : '<div class="panel p-8 text-center text-sm text-slate-400">For each namespace we test, a harmless pod must be accepted first. Otherwise a refusal would prove nothing.</div>');
+      : '<div class="panel p-8 text-center text-sm text-slate-400">For each namespace we test, a harmless pod must be accepted first. Otherwise a refusal would prove nothing.</div>')
+    + proveRuntime();
+}
+
+function proveRuntime() {
+  const top = '<div class="mt-10 pt-8 border-t border-slate-800">', mode = state.choices.runtime;
+  if (mode !== 'Block') return top + heading('What about someone inside a running app?', mode === 'Off' ? 'Not tested. Protection for running apps is off. You can change that in step 3.'
+    : 'Not tested. KubeArmor is only watching, so nothing would be blocked. Come back to step 4 later to see what it recorded.') + '</div>';
+  const apps = Object.entries(Object.groupBy(state.runtimeProof || [], p => p.namespace + '/' + p.app));
+  return top + heading('Would it stop someone inside a running app?', 'This runs a few harmless commands inside one pod of each protected app, such as opening a shell and copying a small tool to /tmp. The copy is deleted afterwards.',
+    `<button data-do="proveRuntime" class="btn-main">${state.runtimeProof ? 'Run again' : 'Test my running apps'}</button>`)
+    + (state.runtimeProof && !apps.length ? '<p class="text-sm text-slate-400">No app has a blocking limit, so there was nothing to test.</p>' : '')
+    + `<div class="space-y-3">${apps.map(([app, ps]) => `<div class="panel p-4"><h3 class="font-mono text-sm text-cyan-300 break-all">${esc(app)}</h3>
+      ${ps.map(p => `<div class="mt-3"><div class="flex flex-wrap items-center justify-between gap-2"><h4 class="font-semibold text-sm">${esc(p.name)}</h4>${chip(...OUTCOME[p.outcome])}</div>
+        <p class="text-sm text-slate-400 mt-1 break-words">${esc(p.detail)}</p></div>`).join('')}</div>`).join('')}</div></div>`;
 }
 
 function tally() {
-  const n = o => (state.proof || []).filter(p => o.includes(p.outcome)).length;
-  return { stopped: n(['blocked', 'blocked-by-other']), tested: n(['blocked', 'blocked-by-other', 'reported', 'allowed']), open: n(['reported', 'allowed']), untested: n(['not-tested', 'invalid']) };
+  const all = [...state.proof || [], ...state.runtimeProof || []];
+  const n = o => all.filter(p => o.includes(p.outcome)).length;
+  return { stopped: n(['blocked', 'blocked-by-other']), tested: n(['blocked', 'blocked-by-other', 'reported', 'allowed']), run: all.length > 0, open: n(['reported', 'allowed']), untested: n(['not-tested', 'invalid']) };
 }
 
 function finish() {
@@ -161,22 +192,25 @@ function finish() {
   const todo = p.results.filter(r => r.findings.length);
   return heading('Your security report', `${esc(state.overview.context)}, ${new Date().toLocaleString()}`, '<button data-do="report" class="btn-soft">Download report</button>')
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
-      ${tile('Test attacks stopped', state.proof ? `${t.stopped} of ${t.tested}` : 'Not run', state.proof ? `${t.untested} not tested` : 'Go back to step 6', !state.proof || t.open ? 'text-amber-400' : 'text-emerald-400')}
+      ${tile('Test attacks stopped', t.run ? `${t.stopped} of ${t.tested}` : 'Not run', t.run ? `${t.untested} couldn’t be tested` : 'Go back to step 6', !t.run || t.open ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
       ${tile('Apps to fix', todo.length, p.blocked ? `${p.blocked} would be blocked` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
-      ${tile('Rules on', p.rules.length, STRICT[state.choices.strictness])}</div>
+      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}`)}</div>
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
       ${todo.map(r => `<div class="px-4 py-3"><div class="font-mono text-sm text-cyan-300">${esc(r.namespace)}/${esc(r.name)}</div>
         <ul class="mt-1 text-sm text-slate-400 list-disc pl-5">${r.findings.map(f => `<li>${esc(rule(f.rule).fix)}</li>`).join('')}</ul></div>`).join('') || '<p class="px-4 py-3 text-sm text-slate-400">Nothing. Every app meets the rules you chose.</p>'}</div>
-    <p class="text-sm text-slate-400 mt-4">Not covered yet: what happens inside running containers, and image signatures.</p>`;
+    <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
 }
+
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], 'image signatures'];
 
 function reportText() {
   const p = state.plan, t = tally();
-  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n`
-    + `- Test attacks stopped: ${state.proof ? `${t.stopped} of ${t.tested} (${t.untested} not tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
+  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n`
+    + `- Test attacks stopped: ${t.run ? `${t.stopped} of ${t.tested} (${t.untested} couldn’t be tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
+    + (state.runtimeProof?.length ? `\n## Test attacks inside running apps\n\n${state.runtimeProof.map(a => `- ${a.namespace}/${a.app}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
     + `\n## Apps to fix\n\n${p.results.filter(r => r.findings.length).map(r => `- ${r.namespace}/${r.name} (${r.kind})\n${r.findings.map(f => `  - ${rule(f.rule).title}. ${rule(f.rule).fix}`).join('\n')}`).join('\n') || 'None.'}\n`
-    + '\n## Not covered\n\n- What happens inside running containers\n- Image signatures\n';
+    + `\n## Not covered\n\n${uncovered().map(u => `- ${u}`).join('\n')}\n`;
 }
 
 function save(name, text) {
@@ -200,7 +234,7 @@ async function loadPlan() {
   const worst = state.plan.results.findIndex(r => r.blocked);
   if (worst >= 0) state.picked = worst;
   else if (!state.plan.results[state.picked]?.findings.length) state.picked = Math.max(0, state.plan.results.findIndex(r => r.findings.length));
-  if (state.applied !== state.plan.digest) { state.proof = null; state.percent = 0; state.log = []; }
+  if (state.applied !== state.plan.digest) { state.proof = state.runtimeProof = null; state.percent = 0; state.log = []; }
 }
 
 function go(step) {
@@ -230,7 +264,7 @@ async function applyPlan() {
   }
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
-  state.applied = state.plan.digest; state.canUndo = true; state.proof = null;
+  state.applied = state.plan.digest; state.canUndo = true; state.proof = state.runtimeProof = null;
 }
 
 const ACTIONS = {
@@ -249,14 +283,15 @@ const ACTIONS = {
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
     await call('undo', {});
-    Object.assign(state, { applied: null, canUndo: false, proof: null, percent: 0, log: [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }] });
+    Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, percent: 0, log: [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }] });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster?') && run('Removing…', async () => {
     await call('remove', {});
-    Object.assign(state, { applied: null, canUndo: false, proof: null, percent: 0, log: [] });
+    Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),
   prove: () => run('Running test attacks…', async () => { state.proof = await call('prove', {}); }),
+  proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   yaml: () => { $('yaml-text').textContent = state.plan.yaml; $('yaml').showModal(); },
   download: () => save('ironkube-policies.yaml', state.plan.yaml),
   report: () => save('ironkube-report.md', reportText()),
@@ -288,7 +323,7 @@ function render() {
   $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words min-w-0">${esc(state.error)}</span>

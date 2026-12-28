@@ -81,5 +81,7 @@ spec:
       containers:
         - name: web
           image: docker.io/rancher/mirrored-library-busybox:1.38.0
-          command: [sh, -c, "sleep 1000000"]
+          command: [sleep, "1000000"]
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]

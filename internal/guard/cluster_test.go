@@ -41,7 +41,7 @@ func apply(t *testing.T, c *Cluster, ctx context.Context, ch Choices) (*Plan, []
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := BuildPlan(ws, ch)
+	p, err := BuildPlan(ws, ch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestUndoAndSafety(t *testing.T) {
 	}
 	defer func() { _ = c.dyn.Resource(policyGVR).Delete(ctx, theirs.GetName(), metav1.DeleteOptions{}) }()
 	ws, _ := c.Workloads(ctx)
-	p, _ := BuildPlan(ws, Choices{Profile: Dev, Strictness: Enforce})
+	p, _ := BuildPlan(ws, Choices{Profile: Dev, Strictness: Enforce}, nil)
 	if _, err := c.Apply(ctx, p.Choices, p.Digest, func(Event) {}); err == nil || names() != "" {
 		t.Errorf("overwrote someone else's policy: err=%v, ours=%q", err, names())
 	}
