@@ -116,9 +116,9 @@ function running(w) {
   if (state.choices.runtime === 'Off') return '';
   const title = '<h3 class="label mt-6 pt-5 border-t border-slate-800">While it runs</h3>';
   if (!w.runtime) return title + '<p class="text-sm text-slate-400 mt-3">KubeArmor can’t protect this app, because its pods have no labels to find them by.</p>';
-  return title + w.runtime.map(g => `<div class="py-3 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
+  return title + '<div>' + w.runtime.map(g => `<div class="py-3 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
     <h4 class="font-semibold text-sm">${esc(guard(g.guard).title)}</h4>${g.mode === 'Block' ? chip('green', 'Enforced') : chip('grey', 'Watching')}</div>
-    <p class="text-sm text-slate-400 mt-1">${esc(g.why || guard(g.guard).why)}</p></div>`).join('');
+    <p class="text-sm text-slate-400 mt-1">${esc(g.why || guard(g.guard).why)}</p></div>`).join('') + '</div>';
 }
 
 function networking(w) {
@@ -128,8 +128,8 @@ function networking(w) {
     <h4 class="font-semibold text-sm">${title}</h4>${on ? chip('green', 'Enforced') : chip('grey', 'Off here')}</div><p class="text-sm text-slate-400 mt-1">${text}</p></div>`;
   const open = n.open.map(o => `<span class="block mt-1"><span class="font-mono text-cyan-300">${esc(o.service)}</span> stays open to ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}. ${esc(o.why)}</span>`).join('');
   return `<h3 class="label mt-6 pt-5 border-t border-slate-800">Network, for all of ${esc(n.namespace)}</h3>`
-    + (state.choices.network === 'Separate' ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
-    + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy));
+    + '<div>' + (state.choices.network === 'Separate' ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
+    + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
 }
 
 const status = r => r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
@@ -149,9 +149,9 @@ function preview() {
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
         <span class="block text-xs text-slate-400 mt-1">${esc(r.namespace)} · ${esc(r.kind)}</span></button>`).join('')}</div>
     <div class="md:col-span-7 panel p-5"><h3 class="font-mono font-bold break-all">${esc(w.name)}</h3>
-      ${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
+      <div>${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
-        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p><p class="text-sm text-emerald-300 mt-2"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}
+        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p><p class="text-sm text-emerald-300 mt-2"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
       ${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
