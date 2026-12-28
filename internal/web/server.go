@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -30,6 +31,7 @@ type Server struct {
 	before guard.Snapshot
 	undo   bool          // before holds a snapshot that can be restored
 	record *guard.Record // what is on now, if this program turned it on
+	fixes  []guard.Fix   // the last ones written, not saved yet
 }
 
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
@@ -46,6 +48,8 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
+	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
+	mux.HandleFunc("POST /api/save-fixes", s.api(s.saveFixes))
 	mux.HandleFunc("POST /api/apply", s.apply)
 	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
 	mux.HandleFunc("POST /api/remove", s.api(s.remove))
@@ -137,6 +141,36 @@ func (s *Server) plan(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return guard.BuildPlan(ws, c, facts)
+}
+
+// writeFixes writes a patch for each weak app. Only this program's own patches can be saved.
+func (s *Server) writeFixes(r *http.Request) (any, error) {
+	var c guard.Choices
+	if err := decode(r, &c); err != nil {
+		return nil, err
+	}
+	fixes, err := s.cluster.Fixes(r.Context(), c)
+	if err != nil {
+		return nil, err
+	}
+	s.fixes = fixes
+	return fixes, nil
+}
+
+func (s *Server) saveFixes(*http.Request) (any, error) {
+	if !s.mu.TryLock() {
+		return nil, errors.New("another change or test is still running")
+	}
+	defer s.mu.Unlock()
+	dir := filepath.Join(filepath.Dir(s.file), "ironkube-fixes")
+	files, err := guard.SaveFixes(dir, s.fixes)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, errors.New("there are no fixes to save")
+	}
+	return map[string]any{"path": dir, "files": files}, nil
 }
 
 // saved returns the answers from an earlier save for this cluster, to start from.

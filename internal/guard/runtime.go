@@ -562,10 +562,14 @@ func (r execResult) missing() bool {
 }
 
 func (c *Cluster) exec(ctx context.Context, pod *corev1.Pod, cmd ...string) execResult {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	return c.execIn(ctx, pod, pod.Spec.Containers[0].Name, 15*time.Second, cmd...)
+}
+
+func (c *Cluster) execIn(ctx context.Context, pod *corev1.Pod, container string, limit time.Duration, cmd ...string) execResult {
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	req := c.kube.CoreV1().RESTClient().Post().Resource("pods").Namespace(pod.Namespace).Name(pod.Name).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Container: pod.Spec.Containers[0].Name, Command: cmd, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+		VersionedParams(&corev1.PodExecOptions{Container: container, Command: cmd, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 	ws, err := remotecommand.NewWebSocketExecutor(c.cfg, "GET", req.URL().String())
 	if err != nil {
 		return execResult{err: err}

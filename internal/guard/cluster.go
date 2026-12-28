@@ -67,6 +67,22 @@ type Workload struct {
 	Selector map[string]string `json:"-"`
 	// Operator is the kind of custom object that manages it, such as a database, if any.
 	Operator string `json:"-"`
+	// Tool is what installed it, if that would undo or lose a direct change.
+	Tool string `json:"-"`
+}
+
+// installer recognises tools that keep an app the way their own files say.
+func installer(m metav1.ObjectMeta) string {
+	has := func(k string) bool { return m.Labels[k] != "" || m.Annotations[k] != "" }
+	switch {
+	case has("argocd.argoproj.io/tracking-id"), has("argocd.argoproj.io/instance"):
+		return "Argo CD"
+	case has("kustomize.toolkit.fluxcd.io/name"), has("helm.toolkit.fluxcd.io/name"):
+		return "Flux"
+	case has("meta.helm.sh/release-name"), m.Labels[managedByLabel] == "Helm":
+		return "Helm"
+	}
+	return ""
 }
 
 // Workloads lists everything that creates pods, outside system namespaces.
@@ -102,7 +118,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
 			podLabels = sel.MatchLabels
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator})
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m)})
 		return nil
 	}
 	o := metav1.ListOptions{}

@@ -19,7 +19,7 @@ const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o n
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
   const file = path.join(shots, 'ironkube.yaml'), program = path.join(root, 'ironkube-wizard');
-  fs.rmSync(file, { force: true });
+  fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'ironkube-fixes'), { recursive: true, force: true });
   const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => app.kill());
   const url = await new Promise((done, fail) => {
@@ -143,6 +143,8 @@ async function main() {
 
   if (process.env.IRONKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
 
+  await fixes(p, { text, idle, next, shot });
+
   const again = await browser.newPage();
   await again.goto(url); await again.waitForFunction(() => state.overview && !state.busy);
   ok('coming back starts from the saved answers', /starts with your answers from/.test(await again.innerText('#content')) && await again.evaluate(() => state.choices.strictness === 'Enforce' && state.choices.network === 'Separate'), await again.innerText('#content'));
@@ -161,6 +163,37 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 // Needs a registry filled by demo/sign.sh, and the folder with its keys. No image is started.
+// The wizard writes patches. We run the commands it shows, and the apps must come up fixed.
+async function fixes(p, { text, idle, next, shot }) {
+  console.log('Fixes');
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]');
+  await p.check('input[name=profile][value=Production]'); await p.check('input[value=Enforce]');
+  await p.check('input[name=runtime][value=Off]', { force: true });
+  await p.check('input[name=network][value=Off]'); await p.check('input[name=images][value=Off]');
+  await next();
+  await p.click('[data-do=fixes]'); await idle();
+  ok('it solves two of the three weak apps', /would solve 2 of 3 weak apps/.test(await text()), await text());
+  await p.click('[data-do=pick]:has-text("analytics-job")');
+  ok('it leaves the node’s files to a person', /Left for you\s+It reads the node's \/proc/.test(await text()), await text());
+  await p.click('[data-do=pick]:has-text("checkout-api")');
+  ok('it saw where checkout-api writes', /It can still write to \/tmp\. We found nothing else/.test(await text()), await text());
+  ok('the cluster accepts the patches', await p.evaluate(() => state.fixes.every(f => f.accepted === 'yes')), JSON.stringify(await p.evaluate(() => state.fixes)));
+  await shot('9-fixes');
+  await p.click('[data-do=saveFixes]'); await idle();
+  await shot('9-fixes-saved');
+  for (const line of (await p.innerText('#fix-commands')).split('\n')) {
+    const [program, ...args] = line.trim().split(' ');
+    const r = spawnSync(program === 'kubectl' ? kubectl : 'false', args, { cwd: shots, encoding: 'utf8' });
+    ok(line, r.status === 0, r.stderr);
+  }
+  const up = ['-n payments deployment/checkout-api', '-n batch statefulset/legacy-worker'].map(w => kc(`rollout status ${w} --timeout=60s`));
+  ok('both fixed apps run', !up.some(s => s.startsWith('FAILED')), up.join());
+  await p.click('[data-do=retest]'); await idle();
+  ok('only the app that needs a person is still weak', await p.evaluate(() => state.plan.results.filter(r => r.findings.length).map(r => r.name).join()) === 'analytics-job', await text());
+  kc(`replace -f ${path.join(root, 'demo/shop.yaml')}`); // back to weak, for the next run
+}
+
 async function signing(p, { text, idle, next, shot }) {
   const registry = process.env.IRONKUBE_TEST_REGISTRY, keys = process.env.IRONKUBE_TEST_KEYS;
   console.log('Image signatures');

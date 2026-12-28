@@ -10,6 +10,7 @@ const state = {
   step: 1, reached: 1, busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
+  fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   file: null, savedTo: '', // the file with your setup
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
@@ -172,15 +173,41 @@ function networking(w) {
     + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
 }
 
+const fixFor = w => state.fixes?.find(f => f.namespace === w.namespace && f.kind === w.kind && f.name === w.name);
+const FIX = { ready: ['green', 'Ready'], check: ['amber', 'Check first'], yours: ['grey', 'Left for you'] };
+const fixLine = c => `<div class="flex items-start gap-2 mt-2.5"><span class="shrink-0">${chip(...FIX[c.level])}</span><p class="text-sm text-slate-200 min-w-0 break-words">${esc(c.text)}</p></div>`;
+
+function fixBar() {
+  const weak = state.plan.results.filter(r => r.findings.length).length;
+  if (!weak) return '';
+  const box = (title, text, button, more = '') => `<div class="panel p-5 mb-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">${title}</h3><p class="text-sm text-slate-400 mt-1">${text}</p></div>${button}</div>${more}</div>`;
+  if (!state.fixes) return box('Let the wizard write the fixes', `It looks inside one running pod of each weak app, to see who the app runs as and which files it writes. It only reads, and your apps stay as they are.`, '<button data-do="fixes" class="btn-main">Write the fixes</button>');
+  const some = state.fixes.filter(f => f.patch), solved = state.fixes.filter(f => f.patch && !f.left.length).length, at = state.fixesAt;
+  return box(`The fixes would solve ${solved} of ${count(weak, 'weak app')}`, solved === weak ? 'Read what to check for each app below.' : 'The others need a decision from you. Each app below says which.',
+    some.length ? `<button data-do="saveFixes" class="btn-main">${at ? 'Save again' : `Save ${count(some.length, 'fix', 'fixes')}`}</button>` : '',
+    at ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(at.path)}</span>. If you use Kustomize, list the files under <span class="font-mono">patches</span>. To try them directly:</p>
+      <pre id="fix-commands" class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-all">${esc(some.filter(f => !['Job', 'Pod'].includes(f.kind)).map(f => `kubectl patch ${f.kind.toLowerCase()} -n ${f.namespace} ${f.name} --patch-file ${at.path.replace(/.*[\\/]/, '')}/${at.files[f.file]}`).join('\n'))}</pre>
+      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : '');
+}
+
+function patchView(f) {
+  if (!f.patch) return '';
+  const tried = { yes: ['green', 'Your cluster accepts it'], no: ['red', 'Your cluster refuses it'], unknown: ['grey', 'Not tried'] }[f.accepted];
+  return `<div class="mt-6 pt-5 border-t border-slate-800"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="label">The fix</h3>${chip(...tried)}</div>
+    ${f.note ? `<p class="text-sm text-amber-200 mt-3">${esc(f.note)}</p>` : ''}${f.problem ? `<p class="text-sm text-rose-200 mt-3 break-words">${esc(f.problem)}</p>` : ''}
+    <pre tabindex="0" class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 overflow-x-auto">${esc(f.patch)}</pre></div>`;
+}
+
 const status = r => r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
 
 function preview() {
   const p = state.plan;
   if (!p) return '';
   const w = p.results[state.picked];
+  const fix = w && fixFor(w);
   const listed = w && state.choices.auditNamespaces.includes(w.namespace);
   const side = p.blocked ? chip('red', `${count(p.blocked, 'app')} would be blocked`) : chip('green', 'Nothing would be blocked');
-  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
+  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar()
     + (p.blocked ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + (state.choices.network === 'Off' ? '' : '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. If something stops working, use Undo.</p>')
@@ -192,8 +219,8 @@ function preview() {
     <div class="md:col-span-7 panel p-5"><h3 class="font-mono font-bold break-all">${esc(w.name)}</h3>
       <div>${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
-        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
-      ${running(w)}${networking(w)}
+        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words ${fix ? 'hidden' : ''}"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p>${fix ? fix.changes.filter(c => c.rule === f.rule).map(fixLine).join('') : ''}</div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
+      ${fix ? patchView(fix) : ''}${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
 }
@@ -270,6 +297,7 @@ function finish() {
       ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}`)}</div>
     ${keepIt()}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
+      ${todo.length ? '<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3"><p class="text-sm text-slate-300">The wizard can write most of this for you.</p><button data-do="step" data-i="4" class="btn-soft !py-1.5">Go to the fixes</button></div>' : ''}
       ${todo.map(r => `<div class="px-4 py-3"><div class="font-mono text-sm text-cyan-300">${esc(r.namespace)}/${esc(r.name)}</div>
         <ul class="mt-1 text-sm text-slate-400 list-disc pl-5">${r.findings.map(f => `<li>${esc(rule(f.rule).fix)}</li>`).join('')}</ul></div>`).join('') || '<p class="px-4 py-3 text-sm text-slate-400">Nothing. Every app meets the rules you chose.</p>'}</div>
     <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
@@ -322,6 +350,7 @@ async function useSaved() {
 
 async function loadPlan() {
   state.plan = await call('plan', answers());
+  state.fixes = state.fixesAt = null;
   // Show the worst app first.
   const worst = state.plan.results.findIndex(r => r.blocked);
   if (worst >= 0) state.picked = worst;
@@ -390,6 +419,9 @@ const ACTIONS = {
     await LOAD[1][1]();
   }),
   keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; }),
+  fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; }),
+  saveFixes: () => run('Saving…', async () => { state.fixesAt = await call('save-fixes', {}); }),
+  retest: () => run(...LOAD[4]),
   prove: () => run('Running test attacks…', async () => { state.proof = await call('prove', {}); }),
   proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   proveNetwork: () => run('Trying connections… This can take a minute.', async () => { state.networkProof = await call('prove-network', {}); }),

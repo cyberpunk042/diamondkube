@@ -15,7 +15,7 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 | 1. Connect | Reads your apps, namespaces and installed tools |
 | 2. Check | Tests your permissions and whether Kyverno and KubeArmor are ready |
 | 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, who they may talk to, and which images may run |
-| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed |
+| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed. [Writes the fixes](#fixing-the-weak-apps) for apps that break a rule |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
 | 6. Prove it | Asks the cluster to accept up to nine kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
 | 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file |
@@ -51,6 +51,27 @@ Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
 | Apps can't change their own files | | | ✓ |
 
 Updates that leave a pod's definition alone are never refused. So a job that already runs when you turn the rules on can still finish.
+
+## Fixing the weak apps
+
+In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `ironkube-fixes` and decide what happens with them: list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
+
+It bases each patch on what it can find out:
+
+| Problem | How it finds the fix |
+|---|---|
+| The app can change its own files | Looks in one running pod for the files the app wrote since it started. Makes everything read-only except those folders and `/tmp` |
+| The app runs as root | Asks the running container, or else the image, who it runs as. If that's root, it chooses user 10001, opens the folders the app writes to, and allows ports below 1024 if the app uses one |
+| The image has no fixed version | Ties it to the exact copy that runs now |
+| The app can gain extra privileges, or shares the node's network | Turns that off |
+
+Every part of a fix says how sure the wizard is:
+
+- **Ready:** what the app does today supports it.
+- **Check first:** probably right, but someone who knows the app should look. For example, the app has run for less than a day, so it may not have done all its usual work yet.
+- **Left for you:** the wizard doesn't guess. For example, it can't know why an app needs full control of the node or its files, or it saw the app write in a folder that also holds files from its image.
+
+Your cluster checks each patch in a dry run. **That shows the patch is valid, not that the app still works with it.** So try it on a test cluster first.
 
 ## The rules for images
 
@@ -172,6 +193,7 @@ A scheduled job in the repository that holds the file can then use a kubeconfig 
 - **It makes its policies exactly as previewed.** If someone added something to one of them, applying again removes it.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
+- **Writing fixes only reads.** With your click, the wizard runs `id`, `date`, `cat` and `find` in one pod of each weak app. `find` goes through the container's whole disk once, which can take a while for big images. Saving never replaces a file that's already there.
 - **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
 - **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev).
 
@@ -195,6 +217,8 @@ A scheduled job in the repository that holds the file can then use a kubeconfig 
 - The Nirmata agent isn't supported yet.
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
+- Fixes can only be based on what an app did since its container last started. The wizard can't look inside apps that aren't running, such as scheduled jobs, or images without tools like `find`. Then it says so.
+- Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.
 - The check compares settings. It doesn't watch the cluster, so it can't tell who changed something, or notice a change that was undone before it ran.
 - The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
@@ -212,7 +236,7 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 IRONKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. The other signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from `public.ecr.aws`, set `IRONKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys
