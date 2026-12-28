@@ -90,16 +90,16 @@ spec:
 	defer kubectl(t, "", "delete", "crd", "authorizationpolicies.security.istio.io")
 	eventually(t, "the cluster serves Istio's API", func() (bool, string) { return c.serves(meshes[0].gvr), "not yet" })
 
-	o, err := c.Scan(ctx)
+	ws, err := c.Workloads(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkSeparate}
-	facts, err := c.Facts(ctx, o.Workloads, ch)
+	facts, err := c.Facts(ctx, ws, ch)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs, _ := networkFor(o.Workloads, ch, facts.Network)
+	rs, _ := networkFor(ws, ch, facts.Network)
 	if len(rs) == 0 {
 		t.Fatal("no namespaces")
 	}

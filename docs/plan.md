@@ -35,6 +35,7 @@ The request, word for word, and where this plan answers it.
 | "possibly with slack integration for runtime loop monitoring protection notifications" | [Watching and notifications](#watching-and-notifications), leap 3 |
 | "email via resend can be an alternative also" | [Watching and notifications](#watching-and-notifications), leap 3 |
 | "we also detect if the default kubernetes policies set is installed or not which is a recommended to sacure on kubernetes recommendations if not already done" | [The standard Kubernetes policies](#the-standard-kubernetes-policies), leap 1 |
+| "the full set of Kyverno policies which implement the Kubernetes Pod Security Standards" (from the Kyverno guide you sent) | The same section, with the chart you named |
 | "the app is now going to act like an assistant and its going to be named diamondkube and wizard will be only one of its feature" | Renamed. [The assistant](#the-assistant), leaps 1 and 5 |
 | "an assistant with deterministic help and guidance and also LLM integration" | [The assistant](#the-assistant), leaps 1 and 5 |
 | "track CVEs for the running PODs if there isn't already an app that does that or we integrate it like the other and we use it via config and all" | [Known vulnerabilities](#known-vulnerabilities), leap 4 |
@@ -155,18 +156,24 @@ Istio can try a policy without enforcing it, but that feature is still marked Al
 
 ## The standard Kubernetes policies
 
-Kubernetes publishes one recommended set, the **Pod Security Standards**, at two levels: Baseline and Restricted. This plan takes "the default kubernetes policies set" to mean this one.
+Kubernetes publishes one recommended set, the **[Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)**, at two levels: Baseline and Restricted. Kyverno has [a ready-made chart](https://kyverno.io/docs/guides/pod-security) with all of it:
 
-**Today the wizard has seven rules, and they don't cover that whole set.** For example, it doesn't check extra Linux capabilities, ports on the node, or seccomp. Leap 1 closes this gap.
+```bash
+helm install kyverno-policies kyverno/kyverno-policies --version 3.10.0 -n kyverno
+```
 
-DiamondKube checks whether the set is already on, in either form:
+**DiamondKube uses this chart instead of writing its own copy.** Today the wizard has seven rules of its own, and they don't cover the whole set. For example, they don't check extra Linux capabilities, ports on the node, or seccomp. With the chart, DiamondKube keeps only the rules that the chart doesn't have: fixed image versions, read-only files, known places and signatures.
+
+It checks whether the set is already on, in either form:
 
 | Form | How it's found | When it's offered |
 |---|---|---|
-| Kyverno's `kyverno-policies` chart | Its policies, marked `kyverno.io/pod-security-version` | Kyverno is installed |
-| Kubernetes' own check | The `pod-security.kubernetes.io/…` label on each namespace | Kyverno isn't installed. Nothing extra to install |
+| Kyverno's `kyverno-policies` chart | Its policies, marked `kyverno.io/pod-security-version` | First choice, whenever Kyverno is installed |
+| Kubernetes' own check | The `pod-security.kubernetes.io/…` label on each namespace | Only if you don't want Kyverno |
 
-**Being installed isn't the same as protecting you.** By default, the Kyverno chart uses the Baseline level and only reports. So DiamondKube shows three different answers: missing, only reporting, and blocking.
+If the chart is missing, DiamondKube previews what it would refuse, shows the command with the right version for your Kyverno, and puts the chart in the export. If it's there, DiamondKube never installs a second set.
+
+**Being installed isn't the same as protecting you.** By default, the chart uses the Baseline level (`podSecurityStandard: baseline`) and only reports (`validationFailureAction: Audit`). The command above changes neither. So DiamondKube shows three different answers: missing, only reporting, and blocking.
 
 It then goes through the rest of Kubernetes' official security checklist, and marks each point as met, not met, or "can't be seen from here". For example, a cluster can't tell you whether your root certificate is kept offline.
 
@@ -306,10 +313,9 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 The plan assumes these. Each can still change.
 
 1. **System namespaces are denied last,** not on day one, because Calico warns that it can break the cluster.
-2. **"The default kubernetes policies set" means the Pod Security Standards.**
-3. **The watcher is optional.** Without it, DiamondKube puts no program of its own in your cluster.
-4. **Trivy Operator is the scanner it offers** when there's none.
-5. **The three levels replace Development, Staging and Production** as the main question. Those names mix up where a cluster is used with how strict it should be.
+2. **The watcher is optional.** Without it, DiamondKube puts no program of its own in your cluster.
+3. **Trivy Operator is the scanner it offers** when there's none.
+4. **The three levels replace Development, Staging and Production** as the main question. Those names mix up where a cluster is used with how strict it should be.
 
 ## Sources
 
