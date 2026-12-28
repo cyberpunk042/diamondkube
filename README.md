@@ -4,13 +4,37 @@
 
 Protection for Kubernetes from every side, with the tools you already have. DiamondKube is becoming an assistant that finds your gaps and closes them, up to full zero trust. **[Read the plan](docs/plan.md).**
 
-What works today is its first feature, the **wizard**. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
+It runs on your computer. When you open it, it [looks at eight sides](#your-diamond) of your cluster's protection, and tells you what to do first. It only reads, and needs no AI for this.
 
-![The preview step](docs/preview.png)
+For most of the fixes there's the **wizard**. It turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
+
+![The home screen](docs/home.png)
 
 **Status: first working version.** Every change is tested on two fresh single-node clusters: kind with Kyverno, and k3s with Kyverno and KubeArmor. It hasn't been tried on a large or multi-node cluster, so don't use it on production yet.
 
-## The seven steps
+## Your diamond
+
+Each side is a facet, with one of three levels: Baseline, Intermediary or Zero trust. **Your cluster has the level of its weakest facet.**
+
+| Facet | What DiamondKube looks at |
+|---|---|
+| Starting apps | Kyverno's [standard policies](https://kyverno.io/docs/guides/pod-security), and Kubernetes' own check on each namespace. Are they there, and do they block or only report? It also runs Kubernetes' official checks on your apps, so you know what would be refused before you turn anything on |
+| Images | Fixed versions, known places and signatures |
+| Vulnerabilities | The results of Trivy Operator |
+| Running apps | KubeArmor, and what it blocks in each app |
+| Network | Which namespaces refuse connections by default, in and out |
+| Service identity | Istio or Linkerd, encryption, and whether calls are denied by default |
+| Permissions and secrets | Which apps are cluster admin, or have Kubernetes credentials they don't need |
+| Watching | Your saved setup, Prometheus, Alertmanager and Grafana |
+
+For each one, you see what it found, the next step and what could go wrong. It never runs these commands itself. If it can't judge something, it says so, and doesn't count it as protected.
+
+**It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](docs/plan.md#the-five-leaps) says when they come.
+
+## The wizard's seven steps
+
+![The preview step](docs/preview.png)
+
 
 | Step | What it really does |
 |---|---|
@@ -239,7 +263,7 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 DIAMONDKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys

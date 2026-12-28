@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** only the parts marked "today" exist. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, and the home screen with the diamond exist. From leap 1, the export, skipping a facet, and removing the wizard's duplicate rules are still to come. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -162,7 +162,7 @@ Kubernetes publishes one recommended set, the **[Pod Security Standards](https:/
 helm install kyverno-policies kyverno/kyverno-policies --version 3.10.0 -n kyverno
 ```
 
-**DiamondKube uses this chart instead of writing its own copy.** Today the wizard has seven rules of its own, and they don't cover the whole set. For example, they don't check extra Linux capabilities, ports on the node, or seccomp. With the chart, DiamondKube keeps only the rules that the chart doesn't have: fixed image versions, read-only files, known places and signatures.
+**DiamondKube uses this chart instead of writing its own copy.** The home screen already finds this chart, or offers it. The wizard still has seven rules of its own, and they don't cover the whole set. For example, they don't check extra Linux capabilities, ports on the node, or seccomp. Later in leap 1, DiamondKube will keep only the rules that the chart doesn't have: fixed image versions, read-only files, known places and signatures.
 
 It checks whether the set is already on, in either form:
 

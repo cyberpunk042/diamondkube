@@ -1,4 +1,4 @@
-// Package web serves the wizard and its API on this computer only.
+// Package web serves DiamondKube and its API on this computer only.
 package web
 
 import (
@@ -43,6 +43,7 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
+	mux.HandleFunc("GET /api/diamond", s.api(s.diamond))
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
@@ -141,6 +142,17 @@ func (s *Server) plan(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return guard.BuildPlan(ws, c, facts)
+}
+
+// diamond judges every side of the cluster's protection.
+func (s *Server) diamond(r *http.Request) (any, error) {
+	saved := false
+	if old, err := guard.LoadRecord(s.file); err == nil {
+		if saved, err = s.cluster.Is(r.Context(), old); err != nil {
+			return nil, err
+		}
+	}
+	return s.cluster.Diamond(r.Context(), saved)
 }
 
 // writeFixes writes a patch for each weak app. Only this program's own patches can be saved.

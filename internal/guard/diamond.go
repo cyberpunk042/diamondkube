@@ -1,0 +1,822 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	psa "k8s.io/pod-security-admission/api"
+	pss "k8s.io/pod-security-admission/policy"
+)
+
+// Levels of protection. A cluster is only as strong as its weakest facet.
+const (
+	LevelNone = iota
+	LevelBaseline
+	LevelIntermediary
+	LevelZeroTrust
+)
+
+// How a fact counts.
+const (
+	Good = "good"
+	Gap  = "gap"
+	Info = "info"
+)
+
+// Fact is one thing DiamondKube saw, and what it means for the facet.
+type Fact struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// Step is the next thing to do for a facet.
+type Step struct {
+	Text    string `json:"text"`
+	Risk    string `json:"risk,omitempty"`    // what could go wrong
+	Command string `json:"command,omitempty"` // to run in a terminal
+	Wizard  bool   `json:"wizard,omitempty"`  // the wizard can do it
+}
+
+// Facet is one side of a cluster's protection.
+type Facet struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Why   string `json:"why"`
+	Level int    `json:"level"`
+	// Unknown says why it couldn't be judged. Unknown never counts as protected.
+	Unknown string `json:"unknown,omitempty"`
+	// Limit is the highest level that DiamondKube can judge so far.
+	Limit int       `json:"limit"`
+	Goals [3]string `json:"goals"` // what each level asks for
+	Facts []Fact    `json:"facts"`
+	Next  *Step     `json:"next,omitempty"`
+}
+
+func (f *Facet) say(kind, format string, a ...any) {
+	f.Facts = append(f.Facts, Fact{kind, fmt.Sprintf(format, a...)})
+}
+
+// Diamond is the whole picture.
+type Diamond struct {
+	Context string  `json:"context"`
+	Version string  `json:"version"`
+	Level   int     `json:"level"`
+	First   string  `json:"first"` // the facet to work on first
+	Facets  []Facet `json:"facets"`
+}
+
+// view is everything the facets share. Each one reads the rest itself.
+type view struct {
+	c      *Cluster
+	ws     []Workload
+	spaces []string // namespaces with apps
+	ns     map[string]corev1.Namespace
+	saved  bool
+}
+
+// Diamond judges every facet. It only reads. saved tells whether this cluster has a saved setup.
+func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
+	version, err := c.kube.Discovery().ServerVersion()
+	if err != nil {
+		return nil, fmt.Errorf("reach the cluster: %w", err)
+	}
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list namespaces: %w", err)
+	}
+	v := &view{c: c, ws: ws, ns: map[string]corev1.Namespace{}, saved: saved}
+	for _, n := range l.Items {
+		v.ns[n.Name] = n
+	}
+	for _, w := range ws {
+		if !slices.Contains(v.spaces, w.Namespace) {
+			v.spaces = append(v.spaces, w.Namespace)
+		}
+	}
+	d := &Diamond{Context: c.Context, Version: version.GitVersion, Level: LevelZeroTrust}
+	for _, x := range facets {
+		f := x.Facet
+		f.Facts = []Fact{}
+		if err := x.judge(ctx, v, &f); err != nil {
+			// One thing we may not read must not hide the rest.
+			f.Level, f.Unknown, f.Next = LevelNone, "We couldn't look: "+err.Error(), nil
+		}
+		d.Facets = append(d.Facets, f)
+		d.Level = min(d.Level, f.Level)
+	}
+	for _, id := range order {
+		i := slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == id })
+		if d.Facets[i].Level == d.Level && d.Facets[i].Next != nil {
+			d.First = id
+			break
+		}
+	}
+	return d, nil
+}
+
+// order is what to do first among facets of the same level: what an attacker gains most from.
+var order = []string{"permissions", "starting", "network", "running", "images", "vulnerabilities", "watching", "identity"}
+
+var facets = []struct {
+	Facet
+	judge func(context.Context, *view, *Facet) error
+}{
+	{Facet{ID: "starting", Title: "Starting apps", Limit: LevelZeroTrust, Why: "Dangerous settings are refused before an app runs.",
+		Goals: [3]string{"The standard Baseline policies block", "The standard Restricted policies block", "Apps also can't change their own files, with no exceptions"}}, judgeStarting},
+	{Facet{ID: "images", Title: "Images", Limit: LevelZeroTrust, Why: "Only code that you expect can run.",
+		Goals: [3]string{"Every image has a fixed version", "Only from places you know", "Only signed by you"}}, judgeImages},
+	{Facet{ID: "vulnerabilities", Title: "Vulnerabilities", Limit: LevelBaseline, Why: "You know which running apps have holes that attackers know too.",
+		Goals: [3]string{"Every running app is scanned", "You're told about those being exploited now", "Images with one of those can't start"}}, judgeVulnerabilities},
+	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
+		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
+	{Facet{ID: "network", Title: "Network", Limit: LevelBaseline, Why: "A hacked app can't reach the others, or send your data away.",
+		Goals: [3]string{"Every namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
+	{Facet{ID: "identity", Title: "Service identity", Limit: LevelZeroTrust, Why: "Services prove who they are, instead of trusting an address.",
+		Goals: [3]string{"Your apps are in a service mesh", "Calls must be encrypted", "Calls are denied unless allowed"}}, judgeIdentity},
+	{Facet{ID: "permissions", Title: "Permissions and secrets", Limit: LevelIntermediary, Why: "An app that is cluster admin can switch off everything else.",
+		Goals: [3]string{"No app is cluster admin", "Apps get no Kubernetes credentials unless they need them", "Only the permissions they use, and encrypted secrets"}}, judgePermissions},
+	{Facet{ID: "watching", Title: "Watching", Limit: LevelBaseline, Why: "You find out when protection disappears.",
+		Goals: [3]string{"A saved setup that you can check", "It checks by itself, and tells you", "It also tells you when it stops"}}, judgeWatching},
+}
+
+// each reads every object of a kind. It reports false if the cluster doesn't have that kind.
+func (c *Cluster) each(ctx context.Context, gvr schema.GroupVersionResource, f func(unstructured.Unstructured)) (bool, error) {
+	if !c.serves(gvr) {
+		return false, nil
+	}
+	o := metav1.ListOptions{Limit: 500}
+	for {
+		l, err := c.dyn.Resource(gvr).List(ctx, o)
+		if err != nil {
+			return true, fmt.Errorf("list %s: %w", gvr.Resource, err)
+		}
+		for _, x := range l.Items {
+			f(x)
+		}
+		if o.Continue = l.GetContinue(); o.Continue == "" {
+			return true, nil
+		}
+	}
+}
+
+func appNames(ws []Workload) string {
+	var s []string
+	for _, w := range ws {
+		s = append(s, w.Name)
+	}
+	return few3(s)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func there(n int, one, many string) string {
+	if n == 1 {
+		return "There is 1 " + one
+	}
+	return fmt.Sprintf("There are %d %s", n, many)
+}
+
+// The policies of Kyverno's kyverno-policies chart, by level. disallow-host-probes is left out,
+// because the chart only adds it on newer clusters.
+var chartPolicies = map[int][]string{
+	LevelBaseline: {"disallow-capabilities", "disallow-host-namespaces", "disallow-host-path", "disallow-host-ports", "disallow-host-process",
+		"disallow-privileged-containers", "disallow-proc-mount", "disallow-selinux", "restrict-apparmor-profiles", "restrict-seccomp", "restrict-sysctls"},
+	LevelIntermediary: {"disallow-capabilities-strict", "disallow-privilege-escalation", "require-run-as-non-root-user",
+		"require-run-as-nonroot", "restrict-seccomp-strict", "restrict-volume-types"},
+}
+
+const chartCategory = "Pod Security Standards ("
+
+// The chart that belongs to each Kyverno version we know, by its exact content.
+const (
+	policiesChart        = "oci://ghcr.io/kyverno/charts/kyverno-policies"
+	policiesChartVersion = "3.10.0"
+	policiesChartFor     = "v1.20."
+)
+
+func policiesCommand(verb, kyverno, extra string) string {
+	version := ""
+	if strings.HasPrefix(kyverno, policiesChartFor) {
+		version = " --version " + policiesChartVersion
+	}
+	return "helm " + verb + " kyverno-policies " + policiesChart + version + " -n kyverno" + extra
+}
+
+// standards runs Kubernetes' own checks for a level on each app, and returns those that break it.
+func standards(ws []Workload, level psa.Level) (breaks []Workload, why map[string]int, err error) {
+	e, err := pss.NewEvaluator(pss.DefaultChecks(), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	why = map[string]int{}
+	for _, w := range ws {
+		var p corev1.Pod
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(w.Pod, &p); err != nil {
+			return nil, nil, err
+		}
+		r := pss.AggregateCheckResults(e.EvaluatePod(psa.LevelVersion{Level: level, Version: psa.LatestVersion()}, &p.ObjectMeta, &p.Spec))
+		if !r.Allowed {
+			breaks = append(breaks, w)
+			for _, x := range r.ForbiddenReasons {
+				why[x]++
+			}
+		}
+	}
+	return breaks, why, nil
+}
+
+func judgeStarting(ctx context.Context, v *view, f *Facet) error {
+	k, err := v.c.kyverno(ctx)
+	if err != nil {
+		return err
+	}
+	chart := map[string]unstructured.Unstructured{}
+	ours, own := map[string]bool{}, 0
+	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
+		switch {
+		case strings.HasPrefix(o.GetAnnotations()["policies.kyverno.io/category"], chartCategory):
+			chart[o.GetName()] = o
+		case o.GetLabels()[managedByLabel] == managedBy:
+			own++
+			ours[o.GetName()] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
+		}
+	}); err != nil {
+		return err
+	}
+	// installed and blocking are the highest levels whose policies are all there, and all block.
+	installed, blocking := LevelNone, LevelNone
+	for _, level := range []int{LevelBaseline, LevelIntermediary} {
+		has, deny := true, true
+		for _, n := range chartPolicies[level] {
+			o, ok := chart[n]
+			has, deny = has && ok, deny && ok && blocks(&o)
+		}
+		if has && installed == level-1 {
+			installed = level
+		}
+		if deny && blocking == level-1 {
+			blocking = level
+		}
+	}
+	names := map[int]string{LevelBaseline: "Baseline", LevelIntermediary: "Restricted"}
+	switch {
+	case installed == LevelNone && len(chart) > 0:
+		f.say(Gap, "Only some of Kyverno's standard policies are here (%d).", len(chart))
+	case installed == LevelNone && k.Installed:
+		f.say(Info, "Kyverno's standard policies aren't installed.")
+	case installed > blocking:
+		f.say(Gap, "Kyverno's standard %s policies are installed, but they only report. They don't stop anything yet.", names[installed])
+	}
+	if blocking > LevelNone && k.Ready {
+		f.say(Good, "Kyverno's standard %s policies block.", names[blocking])
+	} else if blocking > LevelNone {
+		f.say(Gap, "Kyverno's standard policies are installed, but Kyverno isn't running properly.")
+		blocking = LevelNone
+	}
+
+	// Kubernetes' own check works for each namespace, with or without Kyverno.
+	f.Level = LevelIntermediary
+	labelled := 0
+	for _, ns := range v.spaces {
+		own := map[string]int{"baseline": LevelBaseline, "restricted": LevelIntermediary}[v.ns[ns].Labels[psa.EnforceLevelLabel]]
+		if own > LevelNone {
+			labelled++
+		}
+		f.Level = min(f.Level, max(own, blocking))
+	}
+	if len(v.spaces) == 0 {
+		f.Level = blocking
+	}
+	if labelled > 0 {
+		f.say(Good, "Kubernetes' own check blocks in %d of %s.", labelled, plural(len(v.spaces), "namespace", "namespaces"))
+	}
+	if own > 0 {
+		f.say(Info, "The wizard's rules are on (%d). They don't cover the whole standard set.", own)
+	}
+
+	if f.Level < LevelIntermediary {
+		// Making the policies that are there block means all of them, not only the next level.
+		target := max(f.Level+1, installed)
+		next := map[int]psa.Level{LevelBaseline: psa.LevelBaseline, LevelIntermediary: psa.LevelRestricted}[target]
+		bad, why, err := standards(v.ws, next)
+		if err != nil {
+			return err
+		}
+		title := names[target]
+		if len(bad) == 0 {
+			f.say(Good, "All your apps already meet the %s standard.", title)
+		} else {
+			reasons := slices.SortedFunc(maps.Keys(why), func(a, b string) int { return 2*(why[b]-why[a]) + strings.Compare(a, b) })
+			f.say(Info, "The %s standard would refuse %s: %s.", title, plural(len(bad), "app", "apps"), appNames(bad))
+			f.say(Info, "What stands in the way: %s", few(reasons))
+		}
+		risk := ""
+		if len(bad) > 0 {
+			risk = "Fix " + appNames(bad) + " first. Otherwise " + map[bool]string{true: "it", false: "they"}[len(bad) == 1] + " can't restart or update."
+		}
+		profile := " --set podSecurityStandard=" + string(next)
+		switch {
+		case !k.Installed:
+			f.Next = &Step{Text: "Turn on Kubernetes' own check. It needs nothing installed.", Risk: risk,
+				Command: "kubectl label --overwrite namespace " + strings.Join(v.spaces, " ") + " " + psa.EnforceLevelLabel + "=" + string(next)}
+		case installed <= f.Level:
+			verb, more := "install", profile
+			if len(chart) > 0 {
+				verb, more = "upgrade", " --reuse-values"+profile
+			}
+			if blocking > LevelNone { // what already blocks must go on blocking
+				more += " --set validationFailureAction=Enforce"
+				f.Next = &Step{Text: "Move up to Kyverno's standard Restricted policies. They block at once, like the ones you have.", Risk: risk, Command: policiesCommand(verb, k.Version, more)}
+				break
+			}
+			f.Next = &Step{Text: "Install Kyverno's standard policies. At first they only report, so nothing stops working.", Command: policiesCommand(verb, k.Version, more)}
+		default:
+			f.Next = &Step{Text: "Make the standard policies block.", Risk: risk,
+				Command: policiesCommand("upgrade", k.Version, " --reuse-values --set validationFailureAction=Enforce")}
+		}
+		return nil
+	}
+	exceptions := 0
+	if _, err := v.c.each(ctx, exceptionGVR, func(unstructured.Unstructured) { exceptions++ }); err != nil {
+		return err
+	}
+	if exceptions > 0 {
+		f.say(Gap, "%s to Kyverno's rules.", there(exceptions, "exception", "exceptions"))
+	}
+	if ours[policyPrefix+"read-only-files"] && exceptions == 0 {
+		f.Level = LevelZeroTrust
+		f.say(Good, "Apps can't change their own files.")
+		return nil
+	}
+	f.Next = &Step{Text: "Turn on read-only files for every app, and remove exceptions.", Wizard: true}
+	return nil
+}
+
+func judgeImages(ctx context.Context, v *view, f *Facet) error {
+	k, err := v.c.kyverno(ctx)
+	if err != nil {
+		return err
+	}
+	on, others := map[string]bool{}, 0
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR} {
+		if _, err := v.c.each(ctx, gvr, func(o unstructured.Unstructured) {
+			if o.GetLabels()[managedByLabel] == managedBy {
+				on[strings.TrimPrefix(o.GetName(), policyPrefix)] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
+			} else if gvr == imagePolicyGVR {
+				others++
+			}
+		}); err != nil {
+			return err
+		}
+	}
+	i := slices.IndexFunc(Rules, func(r Rule) bool { return r.ID == "fixed-image-version" })
+	var loose []Workload
+	for _, w := range v.ws {
+		if ok, err := Rules[i].Passes(w.Pod); err != nil {
+			return err
+		} else if !ok {
+			loose = append(loose, w)
+		}
+	}
+	if len(loose) > 0 {
+		f.say(Gap, "%s an image without a fixed version: %s.", plural(len(loose), "app uses", "apps use"), appNames(loose))
+	} else {
+		f.say(Good, "Every app uses a fixed image version today.")
+	}
+	for _, x := range []struct{ rule, good string }{
+		{"fixed-image-version", "New apps can't use an image without a fixed version."},
+		{knownRule, "Images from unknown places are refused."},
+		{signedRule, "Images without your signature are refused."},
+	} {
+		if !on[x.rule] || !k.Ready {
+			break
+		}
+		f.Level++
+		f.say(Good, "%s", x.good)
+	}
+	if others > 0 {
+		f.say(Info, "%s that DiamondKube didn't write, and can't judge.", there(others, "image policy", "image policies"))
+	}
+	if f.Level < LevelZeroTrust {
+		f.Next = &Step{Wizard: true, Text: []string{"Refuse images without a fixed version.", "Accept images only from places you know.", "Accept only images that you signed."}[f.Level]}
+	}
+	return nil
+}
+
+var (
+	trivyGVR     = schema.GroupVersionResource{Group: "aquasecurity.github.io", Version: "v1alpha1", Resource: "vulnerabilityreports"}
+	kubescapeGVR = schema.GroupVersionResource{Group: "spdx.softwarecomposition.kubescape.io", Version: "v1beta1", Resource: "vulnerabilitymanifestsummaries"}
+)
+
+func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
+	seen, critical, high := map[string]bool{}, 0, 0
+	has, err := v.c.each(ctx, trivyGVR, func(o unstructured.Unstructured) {
+		seen[o.GetNamespace()] = true
+		c, _, _ := unstructured.NestedInt64(o.Object, "report", "summary", "criticalCount")
+		h, _, _ := unstructured.NestedInt64(o.Object, "report", "summary", "highCount")
+		critical, high = critical+int(c), high+int(h)
+	})
+	if err != nil {
+		return err
+	}
+	if !has {
+		if v.c.serves(kubescapeGVR) {
+			f.Unknown = "Kubescape scans this cluster. DiamondKube can't read its reports yet."
+			return nil
+		}
+		f.say(Gap, "Nothing scans your running apps.")
+		f.Next = &Step{Text: "Install a scanner. Trivy Operator is open source, and writes its results into your cluster.",
+			Risk:    "It starts a scan job for each app, so expect extra load at first.",
+			Command: "helm install trivy-operator oci://ghcr.io/aquasecurity/helm-charts/trivy-operator --namespace trivy-system --create-namespace"}
+		return nil
+	}
+	f.say(Good, "Trivy Operator is installed.")
+	var missing []string
+	for _, ns := range v.spaces {
+		if !seen[ns] {
+			missing = append(missing, ns)
+		}
+	}
+	if len(seen) > 0 {
+		f.say(Info, "It found %s and %s in your images.", plural(critical, "critical vulnerability", "critical vulnerabilities"), plural(high, "serious one", "serious ones"))
+	}
+	if len(missing) > 0 || len(v.spaces) == 0 {
+		f.say(Gap, "No results yet for: %s.", few3(missing))
+		f.Next = &Step{Text: "Wait for the first scans, or see why they're missing.", Command: "kubectl logs -n trivy-system deployment/trivy-operator"}
+		return nil
+	}
+	f.Level = LevelBaseline
+	f.say(Good, "Every namespace with apps has results.")
+	return nil
+}
+
+func judgeRunning(ctx context.Context, v *view, f *Facet) error {
+	t, err := v.c.kubearmor(ctx)
+	if err != nil {
+		return err
+	}
+	if !t.Installed {
+		f.say(Gap, "Nothing limits what happens inside a running app.")
+		f.Next = &Step{Text: "Install KubeArmor.", Risk: "It loads a monitor on every node, so try it on a test cluster first.", Command: installKubeArmor}
+		return nil
+	}
+	if !t.Ready || !v.c.guardAPI() {
+		f.say(Gap, "KubeArmor is installed, but not running properly.")
+		f.Next = &Step{Text: "Find out why KubeArmor isn't ready.", Command: "kubectl get pods -n kubearmor"}
+		return nil
+	}
+	f.Level = LevelBaseline
+	f.say(Good, "KubeArmor is running.")
+	modes, err := v.c.enforcers(ctx)
+	if err != nil {
+		return err
+	}
+	block, others := map[string]bool{}, 0
+	if _, err := v.c.each(ctx, guardGVR, func(o unstructured.Unstructured) {
+		if o.GetLabels()[managedByLabel] != managedBy {
+			others++
+		}
+		action, _, _ := unstructured.NestedString(o.Object, "spec", "action")
+		block[o.GetNamespace()+"/"+o.GetName()] = action == "Block"
+	}); err != nil {
+		return err
+	}
+	if others > 0 {
+		f.say(Info, "%s that DiamondKube didn't write, and can't judge.", there(others, "KubeArmor policy", "KubeArmor policies"))
+	}
+	if modes[""] > 0 {
+		f.say(Gap, "It can't block anything on %s.", plural(modes[""], "node", "nodes"))
+		return nil
+	}
+	open := func(ids ...string) (out []Workload) {
+		for _, w := range v.ws {
+			if slices.ContainsFunc(Guards, func(g Guard) bool {
+				return (len(ids) == 0 || slices.Contains(ids, g.ID)) && !block[w.Namespace+"/"+guardName(g, w)]
+			}) {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	basic, all := open("no-credentials", "no-dropped-tools"), open()
+	switch {
+	case len(basic) > 0 || len(v.ws) == 0:
+		f.say(Gap, "%s blocked from using stolen credentials or dropped tools: %s.", plural(len(basic), "app isn't", "apps aren't"), appNames(basic))
+	case len(all) > 0:
+		f.Level = LevelIntermediary
+		f.say(Good, "Stolen credentials and dropped tools are blocked in every app.")
+		f.say(Gap, "%s still open a shell or install packages: %s.", plural(len(all), "app can", "apps can"), appNames(all))
+	default:
+		f.Level = LevelZeroTrust
+		f.say(Good, "Shells, package managers, stolen credentials and dropped tools are blocked in every app.")
+	}
+	if f.Level < LevelZeroTrust {
+		f.Next = &Step{Text: "Protect your running apps.", Wizard: true}
+	}
+	return nil
+}
+
+var generatingGVR = schema.GroupVersionResource{Group: "policies.kyverno.io", Version: "v1", Resource: "generatingpolicies"}
+
+// denied tells whether a namespace refuses everything it doesn't list, coming in and going out.
+func denied(ps []networkingv1.NetworkPolicy) (in, out bool) {
+	everywhere := func(peers []networkingv1.NetworkPolicyPeer, ports []networkingv1.NetworkPolicyPort) bool {
+		return len(ports) == 0 && (len(peers) == 0 || slices.ContainsFunc(peers, func(p networkingv1.NetworkPolicyPeer) bool {
+			return p.IPBlock != nil && (strings.HasSuffix(p.IPBlock.CIDR, "/0"))
+		}))
+	}
+	holeIn, holeOut := false, false
+	for _, p := range ps {
+		all := len(p.Spec.PodSelector.MatchLabels)+len(p.Spec.PodSelector.MatchExpressions) == 0
+		has := func(t networkingv1.PolicyType) bool { return slices.Contains(p.Spec.PolicyTypes, t) }
+		in, out = in || (all && has(networkingv1.PolicyTypeIngress)), out || (all && has(networkingv1.PolicyTypeEgress))
+		for _, r := range p.Spec.Ingress {
+			holeIn = holeIn || everywhere(r.From, r.Ports)
+		}
+		for _, r := range p.Spec.Egress {
+			holeOut = holeOut || everywhere(r.To, r.Ports)
+		}
+	}
+	return in && !holeIn, out && !holeOut
+}
+
+func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
+	l, err := v.c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list network policies: %w", err)
+	}
+	by := map[string][]networkingv1.NetworkPolicy{}
+	for _, p := range l.Items {
+		by[p.Namespace] = append(by[p.Namespace], p)
+	}
+	var in, out []string // still open
+	for _, ns := range v.spaces {
+		i, o := denied(by[ns])
+		if !i {
+			in = append(in, ns)
+		}
+		if !o {
+			out = append(out, ns)
+		}
+	}
+	say := func(open []string, good, gap string) {
+		if len(open) == 0 {
+			f.say(Good, "%s", good)
+		} else {
+			f.say(Gap, gap, few3(open))
+		}
+	}
+	say(in, "Every namespace with apps refuses incoming connections by default.", "Anything in the cluster can connect to: %s.")
+	say(out, "Every namespace with apps refuses outgoing connections by default.", "Apps can connect to anything, including the internet, from: %s.")
+
+	plugins, own := []string{}, 0
+	for _, x := range []struct {
+		name string
+		gvr  schema.GroupVersionResource
+	}{
+		{"Calico", schema.GroupVersionResource{Group: "crd.projectcalico.org", Version: "v1", Resource: "globalnetworkpolicies"}},
+		{"Cilium", schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumclusterwidenetworkpolicies"}},
+	} {
+		has, err := v.c.each(ctx, x.gvr, func(unstructured.Unstructured) { own++ })
+		if err != nil {
+			return err
+		}
+		if has {
+			plugins = append(plugins, x.name)
+			f.say(Info, "This cluster uses %s, which can deny by default for the whole cluster at once.", x.name)
+		}
+	}
+	future := false
+	if _, err := v.c.each(ctx, generatingGVR, func(o unstructured.Unstructured) {
+		b, _ := json.Marshal(o.Object["spec"])
+		future = future || (strings.Contains(string(b), "NetworkPolicy") && strings.Contains(string(b), "namespaces"))
+	}); err != nil {
+		return err
+	}
+	if len(in)+len(out) > 0 && own > 0 {
+		f.Unknown = there(own, plugins[0]+" rule", strings.Join(plugins, " and ")+" rules") + " for the whole cluster. DiamondKube can't judge those yet."
+		return nil
+	}
+	if future {
+		f.say(Good, "New namespaces get network rules by themselves.")
+	} else if own == 0 {
+		f.say(Gap, "A namespace you create tomorrow starts wide open.")
+	}
+	f.say(Info, "Not every cluster follows network rules. The wizard's last test tries real connections.")
+	if len(in)+len(out) == 0 && len(v.spaces) > 0 && future {
+		f.Level = LevelBaseline
+		return nil
+	}
+	if len(in) > 0 {
+		f.Next = &Step{Text: "Stop namespaces from connecting to each other. The wizard doesn't limit outgoing connections yet.", Wizard: true,
+			Risk: "Network rules work at once, also on running apps. Undo is one click."}
+	}
+	return nil
+}
+
+func judgeIdentity(ctx context.Context, v *view, f *Facet) error {
+	istio, linkerd := v.c.serves(meshes[0].gvr), v.c.serves(meshes[1].gvr)
+	if !istio && !linkerd {
+		f.say(Gap, "There's no service mesh, so services trust any caller that can reach them.")
+		f.say(Info, "A small cluster can do without one. A mesh adds work and uses memory.")
+		return nil
+	}
+	name := "Istio"
+	if !istio {
+		name = "Linkerd"
+	}
+	var outside []string
+	for _, ns := range v.spaces {
+		n := v.ns[ns]
+		if in := n.Labels["istio-injection"] == "enabled" || n.Labels["istio.io/rev"] != "" || n.Labels["istio.io/dataplane-mode"] == "ambient" ||
+			n.Annotations["linkerd.io/inject"] == "enabled"; !in {
+			outside = append(outside, ns)
+		}
+	}
+	f.say(Good, "%s is installed.", name)
+	if len(outside) > 0 || len(v.spaces) == 0 {
+		f.say(Gap, "Not in the mesh: %s.", few3(outside))
+		f.Next = &Step{Text: "Add your namespaces to the mesh, one at a time. See the documentation of " + name + "."}
+		return nil
+	}
+	f.Level = LevelBaseline
+	f.say(Good, "Every namespace with apps is in the mesh.")
+	if !istio {
+		f.say(Info, "DiamondKube can't judge Linkerd's own rules yet.")
+		return nil
+	}
+	const root = "istio-system" // where rules for the whole mesh go, unless someone moved it
+	strict, deny := false, false
+	if _, err := v.c.each(ctx, schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "peerauthentications"}, func(o unstructured.Unstructured) {
+		mode, _, _ := unstructured.NestedString(o.Object, "spec", "mtls", "mode")
+		strict = strict || (o.GetNamespace() == root && mode == "STRICT" && str(o.Object, "spec", "selector") == "")
+	}); err != nil {
+		return err
+	}
+	if _, err := v.c.each(ctx, meshes[0].gvr, func(o unstructured.Unstructured) {
+		spec, _, _ := unstructured.NestedMap(o.Object, "spec")
+		deny = deny || (o.GetNamespace() == root && len(spec) == 0) // allows nothing
+	}); err != nil {
+		return err
+	}
+	if !strict {
+		f.say(Gap, "Calls may still come in without encryption.")
+		f.Next = &Step{Text: "Require encryption for the whole mesh. DiamondKube can't do this for you yet.", Risk: "Callers outside the mesh are cut off."}
+		return nil
+	}
+	f.Level = LevelIntermediary
+	f.say(Good, "Calls must be encrypted.")
+	if !deny {
+		f.say(Gap, "Any service in the mesh may call any other.")
+		f.Next = &Step{Text: "Deny every call by default, then allow the ones you need. DiamondKube can't do this for you yet.", Risk: "Every call you forget to allow stops working."}
+		return nil
+	}
+	f.Level = LevelZeroTrust
+	f.say(Good, "Calls are denied unless a rule allows them.")
+	return nil
+}
+
+func judgePermissions(ctx context.Context, v *view, f *Facet) error {
+	rbac := v.c.kube.RbacV1()
+	roles, err := rbac.ClusterRoles().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list cluster roles: %w", err)
+	}
+	admin := map[string]bool{}
+	for _, r := range roles.Items {
+		admin[r.Name] = slices.ContainsFunc(r.Rules, func(x rbacv1.PolicyRule) bool {
+			return slices.Contains(x.APIGroups, "*") && slices.Contains(x.Resources, "*") && slices.Contains(x.Verbs, "*")
+		})
+	}
+	crbs, err := rbac.ClusterRoleBindings().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list cluster role bindings: %w", err)
+	}
+	rbs, err := rbac.RoleBindings("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list role bindings: %w", err)
+	}
+	needs := map[string]bool{} // service accounts that someone gave a permission
+	var admins, bindings []string
+	subject := func(s rbacv1.Subject, ns string) (who string, account string) {
+		switch {
+		case s.Kind == "ServiceAccount":
+			if s.Namespace != "" {
+				ns = s.Namespace
+			}
+			return ns + "/" + s.Name, ns + "/" + s.Name
+		case s.Kind == "Group" && slices.Contains([]string{"system:serviceaccounts", "system:authenticated", "system:unauthenticated"}, s.Name):
+			return "every app (" + s.Name + ")", ""
+		case s.Kind == "Group" && strings.HasPrefix(s.Name, "system:serviceaccounts:"):
+			return "every app in " + strings.TrimPrefix(s.Name, "system:serviceaccounts:"), ""
+		}
+		return "", ""
+	}
+	for _, b := range crbs.Items {
+		for _, s := range b.Subjects {
+			who, account := subject(s, "")
+			needs[account] = true
+			if ns, _, _ := strings.Cut(account, "/"); who == "" || !admin[b.RoleRef.Name] || slices.Contains(systemNamespaces, ns) ||
+				(s.Kind == "Group" && slices.Contains(systemNamespaces, strings.TrimPrefix(s.Name, "system:serviceaccounts:"))) {
+				continue
+			}
+			admins, bindings = append(admins, who), append(bindings, b.Name)
+		}
+	}
+	for _, b := range rbs.Items {
+		for _, s := range b.Subjects {
+			_, account := subject(s, b.Namespace)
+			needs[account] = true
+		}
+	}
+	if len(admins) > 0 {
+		f.say(Gap, "Cluster admin: %s. Whoever takes one over owns the cluster.", few3(admins))
+		slices.Sort(bindings)
+		f.Next = &Step{Text: "Give each of these only the permissions it needs, then remove its admin role.",
+			Risk: "Some tools, such as those that install other apps, really need this. Check each one.", Command: "kubectl get clusterrolebinding -o wide " + strings.Join(slices.Compact(bindings), " ")}
+		return nil
+	}
+	f.Level = LevelBaseline
+	f.say(Good, "No app is cluster admin.")
+
+	sas, err := v.c.kube.CoreV1().ServiceAccounts("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list service accounts: %w", err)
+	}
+	off := map[string]bool{}
+	for _, s := range sas.Items {
+		off[s.Namespace+"/"+s.Name] = s.AutomountServiceAccountToken != nil && !*s.AutomountServiceAccountToken
+	}
+	var spare []Workload
+	for _, w := range v.ws {
+		spec := w.Pod["spec"].(map[string]any)
+		name, _ := spec["serviceAccountName"].(string)
+		if name == "" {
+			name = "default"
+		}
+		mounts, set := spec["automountServiceAccountToken"].(bool)
+		if !set {
+			mounts = !off[w.Namespace+"/"+name]
+		}
+		if mounts && !needs[w.Namespace+"/"+name] {
+			spare = append(spare, w)
+		}
+	}
+	if len(spare) > 0 {
+		f.say(Gap, "%s Kubernetes credentials that nobody gave a use: %s.", plural(len(spare), "app has", "apps have"), appNames(spare))
+		f.Next = &Step{Text: "Set automountServiceAccountToken: false in the pod settings of these apps."}
+		return nil
+	}
+	f.Level = LevelIntermediary
+	f.say(Good, "Only apps that were given a permission have Kubernetes credentials.")
+	f.say(Info, "Whether secrets are encrypted on disk can't be seen from here.")
+	return nil
+}
+
+func judgeWatching(ctx context.Context, v *view, f *Facet) error {
+	if v.saved {
+		f.Level = LevelBaseline
+		f.say(Good, "You have a saved setup. Run diamondkube check to compare your cluster with it.")
+	} else {
+		f.say(Gap, "There's no saved setup, so nobody would notice if a rule disappeared.")
+		f.Next = &Step{Text: "Turn on your rules, then save your setup in the last step.", Wizard: true}
+	}
+	pods, err := v.c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name in (prometheus, grafana, alertmanager)"})
+	if err != nil {
+		return fmt.Errorf("list pods: %w", err)
+	}
+	found := map[string]bool{}
+	for _, p := range pods.Items {
+		found[p.Labels["app.kubernetes.io/name"]] = true
+	}
+	var names []string
+	for _, x := range [][2]string{{"prometheus", "Prometheus"}, {"alertmanager", "Alertmanager"}, {"grafana", "Grafana"}} {
+		if found[x[0]] {
+			names = append(names, x[1])
+		}
+	}
+	if len(names) > 0 {
+		f.say(Info, "Found %s. DiamondKube can't send its results there yet.", strings.Join(names, ", "))
+	}
+	return nil
+}

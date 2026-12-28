@@ -5,6 +5,7 @@
 @font-face { font-family: Inter; src: url(inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; }
 @font-face { font-family: 'JetBrains Mono'; src: url(jetbrains-mono-latin-wght-normal.woff2) format('woff2'); font-weight: 100 800; }
 
+[hidden] { display: none !important; }
 :focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
 .glass-card { background: linear-gradient(180deg, rgba(21, 30, 52, .72), rgba(15, 22, 41, .88)); }
 .grid-bg { background: radial-gradient(rgba(56, 189, 248, .08) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(180deg, rgba(21, 30, 52, .72), rgba(15, 22, 41, .88)); }

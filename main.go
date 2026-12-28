@@ -1,4 +1,4 @@
-// Command diamondkube is a guided setup for Kubernetes security. It runs on your computer.
+// Command diamondkube is an assistant for Kubernetes security. It runs on your computer.
 package main
 
 import (
@@ -20,7 +20,7 @@ import (
 )
 
 const usage = `Usage:
-  diamondkube          open the wizard
+  diamondkube          open the assistant, with your diamond and the wizard
   diamondkube check    see whether the cluster is still protected the way you saved it
 
 Add -h to either one for its options.
@@ -50,7 +50,7 @@ func run(args []string) error {
 	f := flag.NewFlagSet("diamondkube", flag.ExitOnError)
 	o.flags(f)
 	port := f.Int("port", 0, "local port (default: any free port)")
-	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions of the wizard:\n"); f.PrintDefaults() }
+	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
 		return fmt.Errorf("unknown command %q. Did you mean check?", f.Arg(0))

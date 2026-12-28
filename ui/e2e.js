@@ -41,6 +41,15 @@ async function main() {
 
   await p.goto(url); await idle();
   ok('the secret is hidden from the address bar', !p.url().includes('#'));
+  await shot('0-home');
+  const facets = await p.evaluate(() => state.diamond.facets.map(f => f.id + ' ' + f.level).join());
+  ok('it judges eight facets, and starts with the biggest gap', /isn’t at Baseline yet/.test(await text()) && /Do this first\s+Starting apps/i.test(await text()) && facets.split(',').length === 8, facets);
+  ok('it knows which app the official standard would refuse', /Baseline standard would refuse 1 app: analytics-job/.test(await text()), await text());
+  ok('it gives the command for Kyverno’s own policies', /helm install kyverno-policies .*--version 3\.10\.0/.test(await text()), await text());
+  ok('the home screen has no empty buttons', !await p.isVisible('#next') && !await p.isVisible('#back'));
+  await p.click('li [data-do=facet][data-i=network]');
+  ok('it sees that apps can reach the internet', /Apps can connect to anything, including the internet, from: batch/.test(await text()), await text());
+  await p.click('.btn-main[data-do=step]'); await idle();
   ok('it finds the four apps', /We found 4 apps in 4 namespaces/.test(await text()), await text());
   const armor = await p.evaluate(() => state.overview.kubearmor.ready);
   console.log('      KubeArmor running: ' + armor);
@@ -146,12 +155,15 @@ async function main() {
   await fixes(p, { text, idle, next, shot });
 
   const again = await browser.newPage();
-  await again.goto(url); await again.waitForFunction(() => state.overview && !state.busy);
+  await again.goto(url); await again.waitForFunction(() => state.diamond && !state.busy);
+  await again.click('.btn-main[data-do=step]'); await again.waitForFunction(() => state.overview && !state.busy);
   ok('coming back starts from the saved answers', /starts with your answers from/.test(await again.innerText('#content')) && await again.evaluate(() => state.choices.strictness === 'Enforce' && state.choices.network === 'Separate'), await again.innerText('#content'));
   await again.close();
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
-  await phone.goto(url); await phone.waitForFunction(() => state.overview && !state.busy);
+  await phone.goto(url); await phone.waitForFunction(() => state.diamond && !state.busy);
+  ok('the home screen fits a phone', await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await phone.click('.btn-main[data-do=step]'); await phone.waitForFunction(() => state.overview && !state.busy);
   for (const n of [1, 2, 3, 4]) {
     ok(`step ${n} fits a phone`, await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (n < 4) { await phone.click('#next'); await phone.waitForFunction(() => !state.busy); }

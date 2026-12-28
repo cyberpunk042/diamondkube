@@ -17,7 +17,7 @@
             <svg aria-hidden="true" class="w-5 h-5 text-cyan-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 12L2 9z"/><path d="M2 9h20M12 21 8 9l4-6 4 6z"/></svg>
           </div>
         </div>
-        <h1 class="font-bold text-lg tracking-tight">DiamondKube</h1>
+        <h1 class="font-bold text-lg tracking-tight"><button data-do="home" title="Your diamond">DiamondKube</button></h1>
       </div>
       <div class="flex items-center gap-3 min-w-0">
         <div id="cluster" class="hidden sm:block truncate px-3 py-1.5 rounded-xl bg-obsidian-850 border border-slate-800 text-xs font-mono text-slate-300"></div>
@@ -27,15 +27,15 @@
   </header>
 
   <div class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <aside class="lg:col-span-3 min-w-0">
+    <aside id="side" class="lg:col-span-3 min-w-0">
       <div class="glass-card border border-slate-800 rounded-2xl p-4 lg:sticky lg:top-[88px]">
         <nav aria-label="Steps"><ol id="steps" class="flex lg:flex-col gap-1.5 overflow-x-auto p-0.5"></ol></nav>
         <dl id="summary" class="hidden lg:block mt-5 pt-5 border-t border-slate-800 space-y-2 text-xs"></dl>
       </div>
     </aside>
-    <main class="lg:col-span-9 flex flex-col min-w-0">
+    <main id="main" class="lg:col-span-9 flex flex-col min-w-0">
       <div id="content" tabindex="-1" class="glass-card grid-bg border border-slate-800 rounded-2xl p-5 sm:p-8 flex-1 min-h-[560px] !outline-none"></div>
-      <div class="mt-4 flex items-center justify-between gap-4">
+      <div id="move" class="mt-4 flex items-center justify-between gap-4">
         <button data-do="back" id="back" class="btn-soft">Back</button>
         <button data-do="next" id="next" class="btn-main"></button>
       </div>

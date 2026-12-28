@@ -7,7 +7,9 @@ const STEPS = [
 const NEXT = ['Check my cluster', 'Choose settings', 'Preview the effect', 'Continue to apply', 'Prove it works', 'See the report', 'Change settings'];
 
 const state = {
-  step: 1, reached: 1, busy: '', error: '',
+  step: 0, reached: 1, // 0 is the home screen
+  diamond: null, facet: null,
+  busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
@@ -52,6 +54,7 @@ async function run(message, f) {
 }
 
 const CHIP = {
+  cyan: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
   green: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', amber: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   red: 'bg-rose-500/15 text-rose-300 border-rose-500/30', grey: 'bg-slate-800 text-slate-300 border-slate-700',
 };
@@ -335,6 +338,7 @@ function save(name, text) {
 
 const VIEWS = [connect, check, choose, preview, apply, prove, finish];
 const LOAD = {
+  0: ['Looking at every side of your cluster…', async () => { state.diamond = await call('diamond', null, 'GET'); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
   1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
   4: ['Testing every app against the rules…', loadPlan],
@@ -394,6 +398,8 @@ async function applyPlan() {
 }
 
 const ACTIONS = {
+  home: () => go(0),
+  facet: d => { state.facet = d.i; render(); },
   back: () => go(state.step - 1),
   next: () => go(state.step === 7 ? 3 : state.step + 1),
   step: d => go(+d.i),
@@ -448,6 +454,54 @@ document.addEventListener('change', e => {
   [...document.querySelectorAll(`input[name="${name}"]`)].find(i => i.value === value).focus({ preventScroll: true });
 });
 
+const LEVELS = ['Not there yet', 'Baseline', 'Intermediary', 'Zero trust'];
+const LEVEL_COLOR = ['red', 'amber', 'cyan', 'green'];
+const SHINE = { red: '#fb7185', amber: '#fbbf24', cyan: '#22d3ee', green: '#34d399', grey: '#64748b' };
+const color = f => f.unknown ? 'grey' : LEVEL_COLOR[f.level];
+const levelChip = f => chip(color(f), f.unknown ? 'Unknown' : LEVELS[f.level]);
+
+// A diamond seen from above: one facet for each side of the protection, filled up to its level.
+function gem(d) {
+  const n = d.facets.length, at = (i, r) => { const a = (i / n) * 2 * Math.PI - Math.PI / 2 - Math.PI / n; return [150 + r * Math.cos(a), 150 + r * Math.sin(a)].map(v => v.toFixed(1)).join(','); };
+  return `<svg viewBox="0 0 300 300" class="w-full max-w-[320px] mx-auto" role="img" aria-label="${esc(d.facets.map(f => `${f.title}: ${f.unknown ? 'unknown' : LEVELS[f.level]}`).join('. '))}">
+    ${d.facets.map((f, i) => {
+      const c = SHINE[color(f)], on = f.id === state.facet, ring = k => 52 + k * 31;
+      const band = (from, to) => `${at(i, from)} ${at(i, to)} ${at(i + 1, to)} ${at(i + 1, from)}`;
+      return `<g data-do="facet" data-i="${f.id}" class="cursor-pointer">${[0, 1, 2].map(k =>
+        `<polygon points="${band(ring(k), ring(k + 1))}" fill="${c}" fill-opacity="${f.level > k ? .3 + k * .2 : .06}" stroke="#0a0f1c" stroke-width="1.5"/>`).join('')}
+        <polygon points="${band(ring(0), ring(3))}" fill="none" stroke="${c}" stroke-opacity="${on ? 1 : .45}" stroke-width="${on ? 3 : 1}" stroke-linejoin="round"/></g>`;
+    }).join('')}
+    <polygon points="${d.facets.map((_, i) => at(i, 48)).join(' ')}" fill="#0a0f1c" stroke="${SHINE[LEVEL_COLOR[d.level]]}" stroke-width="2"/>
+    <text x="150" y="146" text-anchor="middle" fill="#f1f5f9" font-size="22" font-weight="700">${d.facets.filter(f => f.level > 0).length}/${d.facets.length}</text>
+    <text x="150" y="162" text-anchor="middle" fill="#94a3b8" font-size="10">reached</text><text x="150" y="174" text-anchor="middle" fill="#94a3b8" font-size="10">Baseline</text></svg>`;
+}
+
+const MARK = { good: ['text-emerald-400', '✓', 'Good'], gap: ['text-rose-400', '✕', 'Gap'], info: ['text-slate-400', 'i', 'Note'] };
+
+function home() {
+  const d = state.diamond;
+  if (!d) return heading('Your cluster, from every side', 'DiamondKube only reads here. Nothing changes.');
+  const f = d.facets.find(x => x.id === state.facet), first = d.facets.find(x => x.id === d.first);
+  const headline = d.level ? `Your cluster is at ${LEVELS[d.level]}` : 'Your cluster isn’t at Baseline yet';
+  const command = c => `<pre tabindex="0" class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-words">${esc(c)}</pre>`;
+  const step = s => `<p class="text-sm text-slate-200">${esc(s.text)}</p>${s.risk ? `<p class="text-sm text-amber-200 mt-2"><span class="font-semibold">Careful:</span> ${esc(s.risk)}</p>` : ''}
+    ${s.command ? command(s.command) : ''}${s.wizard ? '<button data-do="step" data-i="1" class="btn-main mt-4">Open the wizard</button>' : ''}`;
+  return heading(headline, 'A diamond is only as good as its worst facet, so your cluster has the level of its weakest one. This only read your cluster.',
+    '<div class="flex gap-2"><button data-do="retry" class="btn-soft">Look again</button><button data-do="step" data-i="1" class="btn-main">Open the wizard</button></div>')
+    + (first ? `<button data-do="facet" data-i="${first.id}" class="block w-full text-left panel p-4 mb-5 hover:border-cyan-500/50"><span class="label">Do this first</span>
+      <span class="block font-semibold mt-1">${esc(first.title)}: ${esc(first.next.text)}</span></button>` : '')
+    + `<div class="grid grid-cols-1 md:grid-cols-5 gap-5"><div class="md:col-span-2 min-w-0">${gem(d)}
+      <ul class="mt-4 space-y-1.5">${d.facets.map(x => `<li><button data-do="facet" data-i="${x.id}" ${x.id === state.facet ? 'aria-current="true"' : ''}
+        class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-sm text-left ${x.id === state.facet ? 'bg-slate-800/70 border-cyan-500/50' : 'border-transparent hover:bg-slate-800/50'}"><span class="min-w-0">${esc(x.title)}</span>${levelChip(x)}</button></li>`).join('')}</ul></div>
+      <div class="md:col-span-3 panel p-5 min-w-0 self-start"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-lg">${esc(f.title)}</h3>${levelChip(f)}</div>
+        <p class="text-sm text-slate-400 mt-1">${esc(f.why)}</p>
+        ${f.unknown ? `<p class="text-sm text-slate-200 mt-4 break-words">${esc(f.unknown)} It doesn’t count as protected.</p>` : ''}
+        ${f.facts.length ? `<h4 class="label mt-5">What we saw</h4><ul class="mt-2 space-y-2">${f.facts.map(x => `<li class="flex gap-2.5 text-sm text-slate-200"><span class="font-bold w-3 shrink-0 text-center ${MARK[x.kind][0]}" role="img" aria-label="${MARK[x.kind][2]}">${MARK[x.kind][1]}</span><span class="min-w-0 break-words">${esc(x.text)}</span></li>`).join('')}</ul>` : ''}
+        ${f.next ? `<div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label mb-2">Next step</h4>${step(f.next)}</div>` : ''}
+        <div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label">The levels</h4><ol class="mt-2 space-y-2">${f.goals.map((g, i) => `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm ${f.level > i ? 'text-slate-200' : 'text-slate-400'}">${chip(f.level > i ? LEVEL_COLOR[i + 1] : 'grey', LEVELS[i + 1])}<span class="min-w-0">${esc(g)}</span>${i >= f.limit ? '<span class="text-xs text-slate-400">(DiamondKube can’t judge this yet)</span>' : ''}</li>`).join('')}</ol></div>
+      </div></div>`;
+}
+
 function steps() {
   return STEPS.map(([title, text], i) => {
     const n = i + 1, on = n === state.step, done = n < state.step;
@@ -461,25 +515,27 @@ function steps() {
 function render() {
   const active = document.activeElement?.dataset?.do && { ...document.activeElement.dataset };
   $('steps').innerHTML = steps();
+  $('side').hidden = $('move').hidden = !state.step;
+  $('main').className = `${state.step ? 'lg:col-span-9' : 'lg:col-span-12'} flex flex-col min-w-0`;
   const here = $('steps').querySelector('[aria-current]');
-  $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
+  if (here) $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
     + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Images', IMAGES[state.choices.images]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
-  const o = state.overview;
+  const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words min-w-0">${esc(state.error)}</span>
     ${LOAD[state.step] ? '<button data-do="retry" class="btn-soft !py-1.5">Try again</button>' : ''}</div>`;
   const working = state.busy && `<div class="mb-5 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-200">${esc(state.busy)}</div>`;
-  $('content').innerHTML = (working || '') + (problem || '') + VIEWS[state.step - 1]();
+  $('content').innerHTML = (working || '') + (problem || '') + (state.step ? VIEWS[state.step - 1]() : home());
   if ($('announce').textContent !== (state.busy || state.error)) $('announce').textContent = state.busy || state.error;
 
   $('yaml-button').hidden = !state.plan;
-  $('back').disabled = state.step === 1 || !!state.busy;
-  $('next').textContent = NEXT[state.step - 1];
-  $('next').disabled = !!state.busy || (state.step === 1 && !o) || (state.step === 4 && !state.plan) || (state.step === 5 && state.applied !== state.plan?.digest);
+  $('back').disabled = !!state.busy;
+  $('next').textContent = NEXT[state.step - 1] || '';
+  $('next').disabled = !!state.busy || (state.step === 1 && !state.overview) || (state.step === 4 && !state.plan) || (state.step === 5 && state.applied !== state.plan?.digest);
   if (state.busy) for (const b of $('content').querySelectorAll('button')) b.disabled = true;
   if (active) [...document.querySelectorAll(`[data-do="${active.do}"]`)].find(b => b.dataset.i === active.i && b.dataset.ns === active.ns)?.focus({ preventScroll: true });
 }
 
-go(1);
+go(0);

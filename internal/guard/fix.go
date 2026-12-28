@@ -621,7 +621,7 @@ func words(s []string) string {
 
 func few3(s []string) string {
 	if len(s) > 3 {
-		return strings.Join(s[:3], ", ") + fmt.Sprintf(" and %d more files", len(s)-3)
+		return strings.Join(s[:3], ", ") + fmt.Sprintf(" and %d more", len(s)-3)
 	}
 	return words(s)
 }
