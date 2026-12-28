@@ -213,6 +213,30 @@ kubectl apply -f docs/check-access.yaml
 
 A scheduled job in the repository that holds the file can then use a kubeconfig for that account. It fails when protection is missing. `-prove` and `-restore` need more rights than that account has.
 
+## Export it all to your infrastructure repository
+
+After saving, step 7 also shows **Keep it all in your infrastructure repository**. It lists the files first, and writes them only after you agree. Or use a command, with any folder:
+
+```bash
+diamondkube export ../infra/kubernetes-protection
+```
+
+| Path | What it is |
+|---|---|
+| `policies/` | One file for each policy, in a folder for its side of the diamond |
+| `kustomization.yaml` | All the policies together, so that `kubectl apply -k` can apply them |
+| `tools/install.sh` | Installs the same tools on a new cluster. It skips the ones already there |
+| `fixes/` | The fixes you saved, if any |
+| `diamondkube.yaml` | Your saved setup, for `diamondkube check` |
+| `README.md` | How to use the folder |
+
+- **The same setup gives the same files,** so Git shows only real changes. Add `-dry-run` to only see them.
+- **It never overwrites your edits.** If someone changed a file, it names the file and writes nothing at all.
+- **No secrets.** But also no settings you changed in Kyverno or KubeArmor, because those can hold secrets.
+- **It only writes files.** You look at them and commit them.
+
+This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Argo CD and Flux read the same `kustomization.yaml`, but aren't tested yet.
+
 ## Safety
 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.

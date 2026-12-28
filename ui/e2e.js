@@ -19,7 +19,7 @@ const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o n
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
   const file = path.join(shots, 'diamondkube.yaml'), program = path.join(root, 'diamondkube');
-  fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'diamondkube-fixes'), { recursive: true, force: true });
+  fs.rmSync(file, { force: true }); for (const d of ['diamondkube-fixes', 'diamondkube-infra']) fs.rmSync(path.join(shots, d), { recursive: true, force: true });
   const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => app.kill());
   const url = await new Promise((done, fail) => {
@@ -34,7 +34,7 @@ async function main() {
   p.on('console', m => m.type() === 'error' && errors.push(m.text()));
   p.on('pageerror', e => errors.push(String(e)));
   p.on('request', r => { if (!r.url().startsWith(origin) && !/^(data|blob):/.test(r.url())) outside.push(r.url()); });
-  const shot = async n => { await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
+  const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
   const text = () => p.innerText('#content');
   const idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 90000 });
   const next = async () => { await p.click('#next'); await idle(); };
@@ -125,6 +125,13 @@ async function main() {
   await next(); ok('the report counts real results', /[1-9]\d* of [1-9]/.test(await text()), await text());
   await p.click('[data-do=keep]'); await idle();
   ok('the setup is saved', (await text()).includes('Saved to ' + file) && fs.existsSync(file), await text());
+  await p.click('[data-do=export]'); await idle();
+  const infra = path.join(path.dirname(file), 'diamondkube-infra');
+  ok('it shows the files before it writes any', /policies\/network\/payments\/.*New/s.test(await text()) && !fs.existsSync(infra), await text());
+  await p.click('[data-do=exportNow]'); await idle();
+  ok('everything is exported', (await text()).includes('Written to ' + infra) && fs.existsSync(path.join(infra, 'kustomization.yaml')), await text());
+  const rebuilt = kc(`apply -k ${infra}`);
+  ok('kubectl accepts the exported folder', /diamondkube-/.test(rebuilt), rebuilt);
   await shot('7-finish');
   const check = (...args) => { const r = spawnSync(program, ['check', '-file', file, ...args], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
   let c = check();

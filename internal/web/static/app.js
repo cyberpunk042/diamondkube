@@ -13,7 +13,7 @@ const state = {
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
-  file: null, savedTo: '', // the file with your setup
+  file: null, savedTo: '', exported: null, // the file with your setup
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
@@ -313,7 +313,23 @@ function keepIt() {
     <button data-do="keep" class="btn-main">${state.savedTo ? 'Save again' : 'Save my setup'}</button></div>
     ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>
       <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">diamondkube check${name === 'diamondkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
-      <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>` : ''}</div>`;
+      <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>
+      ${exportIt()}` : ''}</div>`;
+}
+
+// Everything as files, for an infrastructure repository.
+function exportIt() {
+  const x = state.exported, by = s => x.files.filter(f => f.state === s), edited = x ? by('edited') : [];
+  const todo = x ? x.files.filter(f => f.state !== 'same') : [];
+  const LABEL = { new: ['green', 'New'], changed: ['amber', 'Changed'], gone: ['red', 'Removed'], edited: ['red', 'Edited by someone'] };
+  return `<div class="mt-5 pt-5 border-t border-slate-800"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Keep it all in your infrastructure repository</h3>
+    <p class="text-sm text-slate-400 mt-1">Export the policies, the tools’ versions and your saved fixes as files. Apply them with kubectl, or point Argo CD or Flux at the folder.</p></div>
+    <button data-do="export" class="btn-soft">${x ? 'Look again' : 'See the files'}</button></div>
+    ${!x ? '' : x.written ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Written to <span class="font-mono">${esc(x.path)}</span>. Look at the changes, then commit them. For another folder: <span class="font-mono">diamondkube export FOLDER</span></p>`
+      : !todo.length ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Nothing changed since your last export to <span class="font-mono">${esc(x.path)}</span>.</p>`
+      : `<ul class="mt-4 max-h-64 overflow-y-auto rounded-lg border border-slate-800 divide-y divide-slate-800" tabindex="0" aria-label="Files">${todo.map(f => `<li class="flex items-center justify-between gap-3 px-3 py-2"><span class="font-mono text-xs text-slate-300 min-w-0 break-all">${esc(f.path)}</span>${chip(...LABEL[f.state])}</li>`).join('')}</ul>
+        ${edited.length ? `<p class="text-sm text-amber-200 mt-3">Someone else wrote or changed ${count(edited.length, 'file', 'files')}. DiamondKube won’t overwrite that. Move ${edited.length === 1 ? 'it' : 'them'} away, then look again.</p>`
+          : `<button data-do="exportNow" class="btn-main mt-4">Write ${count(todo.length, 'file', 'files')}</button><p class="text-xs text-slate-400 mt-2 break-words">To ${esc(x.path)}</p>`}`}</div>`;
 }
 
 const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
@@ -394,7 +410,7 @@ async function applyPlan() {
   }
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
-  state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.proof = state.runtimeProof = state.networkProof = null;
+  state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.exported = null; state.proof = state.runtimeProof = state.networkProof = null;
 }
 
 const ACTIONS = {
@@ -417,14 +433,16 @@ const ACTIONS = {
     await call('undo', {});
     const log = [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }];
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
-    Object.assign(state, { applied: null, canUndo: false, savedTo: '', proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
+    Object.assign(state, { applied: null, canUndo: false, savedTo: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster?') && run('Removing…', async () => {
     await call('remove', {});
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),
-  keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; }),
+  keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; state.exported = null; }),
+  export: () => run('Comparing…', async () => { state.exported = await call('export', { write: false }); }),
+  exportNow: () => run('Writing…', async () => { state.exported = await call('export', { write: true }); }),
   fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; }),
   saveFixes: () => run('Saving…', async () => { state.fixesAt = await call('save-fixes', {}); }),
   retest: () => run(...LOAD[4]),

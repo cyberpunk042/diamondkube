@@ -73,6 +73,11 @@ jobs:
           DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - name: Run the exported install script
+        run: |
+          script=shots/diamondkube-infra/tools/install.sh
+          grep '^install ' "$script" | tee /dev/stderr | grep -qE '^install kyverno kyverno .* --version [0-9]'
+          sh "$script" | tee /dev/stderr | grep -q 'kyverno is already installed'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: screens-kyverno, path: shots, if-no-files-found: ignore}
@@ -130,6 +135,11 @@ jobs:
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - name: Run the exported install script
+        run: |
+          script=shots/diamondkube-infra/tools/install.sh
+          grep '^install ' "$script" | tee /dev/stderr | grep -qE '^install kyverno kyverno .* --version [0-9]'
+          sh "$script" | tee /dev/stderr | grep -q 'kyverno is already installed'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: screens-kubearmor, path: shots, if-no-files-found: ignore}

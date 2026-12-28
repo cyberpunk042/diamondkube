@@ -17,6 +17,12 @@ import (
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
 
+// FixesFolder is where fixes are saved, next to the saved setup.
+const FixesFolder = "diamondkube-fixes"
+
+// ExportFolder is where the browser exports to, next to the saved setup.
+const ExportFolder = "diamondkube-infra"
+
 //go:embed static
 var static embed.FS
 
@@ -48,6 +54,7 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
+	mux.HandleFunc("POST /api/export", s.slow(s.export))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
 	mux.HandleFunc("POST /api/save-fixes", s.api(s.saveFixes))
@@ -174,7 +181,7 @@ func (s *Server) saveFixes(*http.Request) (any, error) {
 		return nil, errors.New("another change or test is still running")
 	}
 	defer s.mu.Unlock()
-	dir := filepath.Join(filepath.Dir(s.file), "diamondkube-fixes")
+	dir := filepath.Join(filepath.Dir(s.file), FixesFolder)
 	files, err := guard.SaveFixes(dir, s.fixes)
 	if err != nil {
 		return nil, err
@@ -219,6 +226,27 @@ func (s *Server) save(*http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]string{"path": s.file}, nil
+}
+
+// export writes the saved setup as files, or only says what it would write.
+func (s *Server) export(r *http.Request) (any, error) {
+	var in struct {
+		Write bool `json:"write"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	saved, err := guard.LoadRecord(s.file)
+	if err != nil {
+		return nil, err
+	}
+	at := filepath.Dir(s.file)
+	dir := filepath.Join(at, ExportFolder)
+	files, err := s.cluster.Export(r.Context(), saved, dir, filepath.Join(at, FixesFolder), in.Write)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"path": dir, "files": files, "written": in.Write}, nil
 }
 
 // apply streams one JSON object per line. It carries on if the browser goes away,

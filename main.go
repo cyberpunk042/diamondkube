@@ -22,14 +22,22 @@ import (
 const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
   diamondkube check    see whether the cluster is still protected the way you saved it
+  diamondkube export   write your saved setup as files for an infrastructure repository
 
-Add -h to either one for its options.
+Add -h to any of them for its options.
 `
 
 func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && args[0] == "check" {
 		os.Exit(check(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "export" {
+		if err := export(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube export:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "diamondkube:", err)
@@ -53,7 +61,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. Did you mean check?", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check and export", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -71,6 +79,57 @@ func run(args []string) error {
 	fmt.Printf("Cluster: %s\nOpen:    http://%s/#%s\n\nThis link gives access to your cluster. Don't share it. Press Ctrl+C to stop.\n", c.Context, host, token)
 	srv := &http.Server{Handler: web.New(c, token, host, file), ReadHeaderTimeout: 10 * time.Second}
 	return srv.Serve(l)
+}
+
+// export writes the saved setup to a folder, and says what it did to each file.
+func export(args []string) error {
+	var o options
+	f := flag.NewFlagSet("diamondkube export", flag.ExitOnError)
+	o.flags(f)
+	dry := f.Bool("dry-run", false, "only show what would change")
+	f.Usage = func() {
+		fmt.Fprint(f.Output(), "Usage:\n  diamondkube export [options] FOLDER\n\nOptions:\n")
+		f.PrintDefaults()
+	}
+	_ = f.Parse(args)
+	if f.NArg() != 1 {
+		return errors.New("name one folder, after the options. For example: diamondkube export infra")
+	}
+	dir := f.Arg(0)
+	r, err := guard.LoadRecord(o.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("there is no %s here. Run the wizard and save your setup in the last step, or name the file with -file", o.file)
+	}
+	if err != nil {
+		return err
+	}
+	c, err := guard.Connect(o.kubeconfig, o.context)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	files, err := c.Export(ctx, r, dir, filepath.Join(filepath.Dir(o.file), web.FixesFolder), !*dry)
+	same := 0
+	for _, x := range files {
+		if x.State == guard.FileSame {
+			same++
+			continue
+		}
+		fmt.Printf("%-8s %s\n", x.State, x.Path)
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case same == len(files):
+		fmt.Println("Nothing changed.")
+	case *dry:
+		fmt.Println("\nNothing was written.")
+	default:
+		fmt.Printf("\nWritten to %s. Look at the changes, then commit them.\n", dir)
+	}
+	return nil
 }
 
 // check exits with 0 if you're protected, 1 if you aren't, and 2 if it couldn't find out.

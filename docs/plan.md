@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, and the home screen with the diamond exist. From leap 1, the export, skipping a facet, and removing the wizard's duplicate rules are still to come. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -168,7 +168,7 @@ It checks whether the set is already on, in either form:
 
 | Form | How it's found | When it's offered |
 |---|---|---|
-| Kyverno's `kyverno-policies` chart | Its policies, marked `kyverno.io/pod-security-version` | First choice, whenever Kyverno is installed |
+| Kyverno's `kyverno-policies` chart | Its policies, by name and by the category `Pod Security Standards` | First choice, whenever Kyverno is installed |
 | Kubernetes' own check | The `pod-security.kubernetes.io/…` label on each namespace | Only if you don't want Kyverno |
 
 If the chart is missing, DiamondKube previews what it would refuse, shows the command with the right version for your Kyverno, and puts the chart in the export. If it's there, DiamondKube never installs a second set.
@@ -243,12 +243,12 @@ It works with a provider you choose: Claude, any service with an OpenAI-style AP
 
 ## Exporting to an infrastructure repository
 
-One button, or `diamondkube export <folder>`, writes everything to files:
+One button, or `diamondkube export <folder>`, writes everything to files. `monitoring/` comes with leap 3, and the extra files for Argo CD and Flux come later in leap 1. The rest works:
 
 ```text
 infra/
 ├── diamondkube.yaml        what you chose, and why. The check reads this
-├── tools/                  Kyverno, KubeArmor, Trivy Operator…: exact versions and settings
+├── tools/install.sh        Kyverno, KubeArmor, Trivy Operator: the versions you run
 ├── policies/               one folder per facet
 ├── fixes/                  patches for your apps
 ├── monitoring/             alert rules and the dashboard
@@ -257,9 +257,9 @@ infra/
 
 - **It works with plain `kubectl`, Argo CD or Flux.** Extra files for the last two are added if DiamondKube finds them.
 - **The same choices always give the same files,** so Git shows only real changes.
-- **No secrets.** They're named, with instructions for creating them.
+- **No secrets.** From leap 3 on, some are needed. They'll be named, with instructions for creating them.
 - **It never overwrites your edits.** It shows the differences first.
-- **It's tested by using it:** export, apply to an empty cluster, and `diamondkube check` must find no difference.
+- **It's tested by using it:** export, delete every policy, apply the folder, and `diamondkube check` must find no difference.
 
 DiamondKube doesn't need your Git password. It writes the folder, and you commit it.
 

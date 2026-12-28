@@ -250,33 +250,18 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	if err != nil {
 		return err
 	}
-	chart := map[string]unstructured.Unstructured{}
+	chart, installed, blocking, err := v.c.standardPolicies(ctx)
+	if err != nil {
+		return err
+	}
 	ours, own := map[string]bool{}, 0
 	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
-		switch {
-		case strings.HasPrefix(o.GetAnnotations()["policies.kyverno.io/category"], chartCategory):
-			chart[o.GetName()] = o
-		case o.GetLabels()[managedByLabel] == managedBy:
+		if o.GetLabels()[managedByLabel] == managedBy {
 			own++
 			ours[o.GetName()] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
 		}
 	}); err != nil {
 		return err
-	}
-	// installed and blocking are the highest levels whose policies are all there, and all block.
-	installed, blocking := LevelNone, LevelNone
-	for _, level := range []int{LevelBaseline, LevelIntermediary} {
-		has, deny := true, true
-		for _, n := range chartPolicies[level] {
-			o, ok := chart[n]
-			has, deny = has && ok, deny && ok && blocks(&o)
-		}
-		if has && installed == level-1 {
-			installed = level
-		}
-		if deny && blocking == level-1 {
-			blocking = level
-		}
 	}
 	names := map[int]string{LevelBaseline: "Baseline", LevelIntermediary: "Restricted"}
 	switch {
