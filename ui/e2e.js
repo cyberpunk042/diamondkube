@@ -50,7 +50,9 @@ async function main() {
   await p.click('li [data-do=facet][data-i=network]');
   ok('it sees that apps can reach the internet', /Apps can connect to anything, including the internet, from: batch/.test(await text()), await text());
   await p.click('.btn-main[data-do=step]'); await idle();
-  ok('it finds the four apps', /We found 4 apps in 4 namespaces/.test(await text()), await text());
+  // With a real Calico, its own parts are there too, in two namespaces.
+  const more = await p.evaluate(() => state.overview.namespaces.filter(n => /^(calico|tigera)-/.test(n.name)).reduce((sum, n) => [sum[0] + n.workloads, sum[1] + 1], [0, 0]));
+  ok('it finds the four apps', (await text()).includes(`We found ${4 + more[0]} apps in ${4 + more[1]} namespaces`), await text());
   const armor = await p.evaluate(() => state.overview.kubearmor.ready);
   console.log('      KubeArmor running: ' + armor);
   await shot('1-connect');
@@ -103,7 +105,8 @@ async function main() {
   ok('a blocked app fails to restart, as the preview warned', replicas === '' || replicas === '0', replicas);
 
   await next(); await p.click('[data-do=prove]'); await idle();
-  ok('all 7 unsafe pods are blocked', (await p.locator('.chip:text-is("Blocked")').count()) === 7, await text());
+  const tried = await p.evaluate(() => state.proof);
+  ok('all 7 unsafe pods are blocked', tried.filter(x => !x.name.startsWith('Misuse')).length === 7 && tried.every(x => x.outcome === 'blocked'), JSON.stringify(tried));
   ok('no test pod was left behind', !kc('get pods -A').includes('diamondkube-test'));
   if (armor) {
     await p.click('[data-do=proveRuntime]'); await idle();
@@ -293,10 +296,10 @@ async function excepting(p, { text, idle, next, shot }) {
   await p.check('input[name=profile][value=Production]'); await p.check('input[value=Enforce]'); await p.check('input[name=network][value=Off]');
   await next();
   const blocked = name => p.evaluate(n => state.plan.results.find(r => r.name === n).blocked, name);
-  ok('Longhorn gets its exception by itself', !await blocked('longhorn-manager') && /Exceptions: 1/.test(await text()), await text());
+  ok('Longhorn gets its exception by itself', !await blocked('longhorn-manager') && await p.evaluate(() => state.plan.exceptions.filter(x => x.tool === 'Longhorn').length) === 1, await text());
   await p.click('summary:has-text("Longhorn")');
   ok('it says why, and for which images', /manages the disks of your nodes/.test(await text()) && /docker\.io\/longhornio\/…/.test(await text()) && !/node’s network or processes/.test(await p.innerText('details[open]')), await text());
-  await p.click('[data-do=refuse]'); await idle();
+  await p.click('details[open] [data-do=refuse]'); await idle();
   ok('you can refuse it', await blocked('longhorn-manager') && /You refused the exception for Longhorn/.test(await text()), await text());
   await p.click('[data-do=unrefuse]'); await idle();
   await p.click('[data-do=pick]:has-text("analytics-job")');
@@ -305,13 +308,13 @@ async function excepting(p, { text, idle, next, shot }) {
   await p.fill('[name=exceptionWhy]', 'It measures the load of the node itself.'); await p.selectOption('[name=exceptionDays]', '30');
   await shot('10-exception-form');
   await p.click('[data-do=except]'); await idle();
-  ok('your own exception counts', await p.evaluate(() => state.plan.results.find(r => r.name === 'analytics-job').allowed.length === 1) && /Exceptions: 2/.test(await text()) && /Until 20\d\d-/.test(await text()), await text());
+  ok('your own exception counts', await p.evaluate(() => state.plan.results.find(r => r.name === 'analytics-job').allowed.length === 1) && await p.evaluate(() => state.plan.exceptions.some(x => !x.tool)) && /Until 20\d\d-/.test(await text()), await text());
   await p.click('summary:has-text("Longhorn")');
   await shot('10-exceptions');
   await next(); await p.click('[data-do=apply]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
   await next(); await p.click('[data-do=prove]'); await idle();
   const misuse = await p.evaluate(() => state.proof.filter(x => x.name.startsWith('Misuse')));
-  ok('nobody else can use the exceptions', misuse.length === 2 && misuse.every(x => x.outcome === 'blocked'), JSON.stringify(misuse));
+  ok('nobody else can use the exceptions', misuse.length === await p.evaluate(() => state.plan.exceptions.length) && misuse.every(x => x.outcome === 'blocked'), JSON.stringify(misuse));
   await shot('10-misuse');
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
   ok('Undo removes them', noPolicies(), kc('get validatingpolicies'));
