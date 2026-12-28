@@ -1,0 +1,23 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face { font-family: Inter; src: url(inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; }
+@font-face { font-family: 'JetBrains Mono'; src: url(jetbrains-mono-latin-wght-normal.woff2) format('woff2'); font-weight: 100 800; }
+
+:focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; }
+.glass-card { background: linear-gradient(180deg, rgba(21, 30, 52, .72), rgba(15, 22, 41, .88)); }
+.grid-bg { background: radial-gradient(rgba(56, 189, 248, .08) 1px, transparent 1px) 0 0 / 24px 24px, linear-gradient(180deg, rgba(21, 30, 52, .72), rgba(15, 22, 41, .88)); }
+.step-fade { animation: fade .28s cubic-bezier(.16, 1, .3, 1); }
+@keyframes fade { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+
+@layer components {
+  .panel { @apply rounded-xl bg-obsidian-950/70 border border-slate-800; }
+  .btn { @apply px-4 py-2.5 rounded-xl text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed; }
+  .btn-main { @apply btn font-semibold text-obsidian-950 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400; }
+  .btn-soft { @apply btn text-slate-200 bg-slate-800/80 border border-slate-700 hover:bg-slate-700; }
+  .btn-risk { @apply btn text-rose-300 bg-rose-500/10 border border-rose-500/40 hover:bg-rose-500/20; }
+  .chip { @apply inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-xs font-medium border; }
+  .label { @apply text-xs font-semibold uppercase tracking-wider text-slate-400; }
+}

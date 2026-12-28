@@ -1,0 +1,85 @@
+# A small shop with deliberate weaknesses, for trying the wizard. Don't use it for real.
+apiVersion: v1
+kind: Namespace
+metadata: {name: payments}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: batch}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: data-eng}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: frontend}
+---
+# Writes to its own filesystem
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout-api, namespace: payments}
+spec:
+  selector: {matchLabels: {app: checkout-api}}
+  template:
+    metadata: {labels: {app: checkout-api}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: api
+          image: docker.io/rancher/mirrored-library-busybox:1.38.0
+          command: [sh, -c, "mkdir -p /tmp/cache && while true; do date > /tmp/cache/last; sleep 5; done"]
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false}
+---
+# Runs as root
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: legacy-worker, namespace: batch}
+spec:
+  serviceName: legacy-worker
+  selector: {matchLabels: {app: legacy-worker}}
+  template:
+    metadata: {labels: {app: legacy-worker}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: worker
+          image: docker.io/rancher/mirrored-library-busybox:1.38.0
+          command: [sh, -c, "sleep 1000000"]
+---
+# Uses the node's network and files
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: analytics-job, namespace: data-eng}
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          hostNetwork: true
+          containers:
+            - name: collect
+              image: docker.io/rancher/mirrored-library-busybox:latest
+              command: [sh, -c, "cat /host/proc/loadavg"]
+              volumeMounts: [{name: proc, mountPath: /host/proc, readOnly: true}]
+          volumes: [{name: proc, hostPath: {path: /proc}}]
+---
+# Meets every rule
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storefront, namespace: frontend}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: storefront}}
+  template:
+    metadata: {labels: {app: storefront}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: docker.io/rancher/mirrored-library-busybox:1.38.0
+          command: [sh, -c, "sleep 1000000"]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

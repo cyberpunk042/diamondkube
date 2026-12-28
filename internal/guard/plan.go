@@ -1,0 +1,211 @@
+package guard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
+)
+
+// Profiles and strictness levels.
+const (
+	Dev        = "Dev"
+	Staging    = "Staging"
+	Production = "Production"
+
+	AuditOnly   = "Audit Only"
+	Progressive = "Progressive"
+	Enforce     = "Enforce"
+)
+
+const (
+	managedByLabel = "app.kubernetes.io/managed-by"
+	managedBy      = "kubeguard"
+	policyPrefix   = "kubeguard-"
+)
+
+// systemNamespaces are never checked or covered by a policy.
+var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno"}
+
+// Choices are the answers given in the wizard.
+type Choices struct {
+	Profile         string   `json:"profile"`
+	Strictness      string   `json:"strictness"`
+	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
+}
+
+// Validate rejects unknown answers.
+func (c Choices) Validate() error {
+	if !slices.Contains([]string{Dev, Staging, Production}, c.Profile) {
+		return fmt.Errorf("unknown profile %q", c.Profile)
+	}
+	if !slices.Contains([]string{AuditOnly, Progressive, Enforce}, c.Strictness) {
+		return fmt.Errorf("unknown strictness %q", c.Strictness)
+	}
+	return nil
+}
+
+// Finding is one workload breaking one rule.
+type Finding struct {
+	Rule    string `json:"rule"`
+	Blocked bool   `json:"blocked"`
+}
+
+// WorkloadResult is the preview for one workload.
+type WorkloadResult struct {
+	Namespace string    `json:"namespace"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Findings  []Finding `json:"findings"`
+	Blocked   bool      `json:"blocked"`
+}
+
+// Plan is what would be applied, and its effect on current workloads.
+type Plan struct {
+	Choices  Choices          `json:"choices"`
+	Rules    []Rule           `json:"rules"`
+	Results  []WorkloadResult `json:"results"`
+	Blocked  int              `json:"blocked"`
+	Reported int              `json:"reported"`
+	Clean    int              `json:"clean"`
+	YAML     string           `json:"yaml"`
+	// Digest identifies this exact plan and effect. Apply refuses any other.
+	Digest string `json:"digest"`
+
+	policies []*unstructured.Unstructured
+	// audit[rule] lists namespaces where the rule only reports
+	audit map[string][]string
+}
+
+// BuildPlan works out the policies and their effect. It changes nothing.
+func BuildPlan(ws []Workload, c Choices) (*Plan, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	if c.AuditNamespaces == nil {
+		c.AuditNamespaces = []string{}
+	}
+	sort.Strings(c.AuditNamespaces)
+	p := &Plan{Choices: c, Rules: RulesFor(c.Profile), Results: []WorkloadResult{}, audit: map[string][]string{}}
+
+	broken := make([][]string, len(ws))
+	for _, r := range p.Rules {
+		audit := map[string]bool{}
+		for _, ns := range c.AuditNamespaces {
+			audit[ns] = true
+		}
+		for i, w := range ws {
+			ok, err := r.Passes(w.Pod)
+			if err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", w.Namespace, w.Name, err)
+			}
+			if !ok {
+				broken[i] = append(broken[i], r.ID)
+				if c.Strictness == Progressive {
+					audit[w.Namespace] = true
+				}
+			}
+		}
+		for ns := range audit {
+			p.audit[r.ID] = append(p.audit[r.ID], ns)
+		}
+		sort.Strings(p.audit[r.ID])
+		p.policies = append(p.policies, policiesFor(r, c, p.audit[r.ID])...)
+	}
+
+	for i, w := range ws {
+		res := WorkloadResult{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Findings: []Finding{}}
+		for _, id := range broken[i] {
+			f := Finding{Rule: id, Blocked: p.Denies(id, w.Namespace)}
+			res.Blocked = res.Blocked || f.Blocked
+			res.Findings = append(res.Findings, f)
+		}
+		switch {
+		case res.Blocked:
+			p.Blocked++
+		case len(res.Findings) > 0:
+			p.Reported++
+		default:
+			p.Clean++
+		}
+		p.Results = append(p.Results, res)
+	}
+
+	for i, o := range p.policies {
+		b, err := yaml.Marshal(o.Object)
+		if err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			p.YAML += "---\n"
+		}
+		p.YAML += string(b)
+	}
+	effect, err := json.Marshal(p.Results)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(append([]byte(p.YAML), effect...))
+	p.Digest = hex.EncodeToString(sum[:])
+	return p, nil
+}
+
+// Denies reports whether the rule blocks, rather than only reports, in a namespace.
+func (p *Plan) Denies(rule, ns string) bool {
+	return p.Choices.Strictness != AuditOnly &&
+		!slices.Contains(systemNamespaces, ns) && !slices.Contains(p.audit[rule], ns)
+}
+
+func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured {
+	if c.Strictness == AuditOnly {
+		return []*unstructured.Unstructured{policy(r, c, "", "Audit", "NotIn", systemNamespaces)}
+	}
+	skip := append(slices.Clone(systemNamespaces), audit...)
+	sort.Strings(skip)
+	out := []*unstructured.Unstructured{policy(r, c, "", "Deny", "NotIn", slices.Compact(skip))}
+	if len(audit) > 0 {
+		out = append(out, policy(r, c, "-report", "Audit", "In", audit))
+	}
+	return out
+}
+
+func policy(r Rule, c Choices, suffix, action, op string, namespaces []string) *unstructured.Unstructured {
+	values := make([]any, len(namespaces))
+	for i, n := range namespaces {
+		values[i] = n
+	}
+	failure := "Fail"
+	if c.Profile == Dev || action == "Audit" {
+		failure = "Ignore"
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "policies.kyverno.io/v1",
+		"kind":       "ValidatingPolicy",
+		"metadata": map[string]any{
+			"name":        policyPrefix + r.ID + suffix,
+			"labels":      map[string]any{managedByLabel: managedBy},
+			"annotations": map[string]any{"policies.kyverno.io/title": r.Title, "policies.kyverno.io/description": r.Why},
+		},
+		"spec": map[string]any{
+			"validationActions": []any{action},
+			"failurePolicy":     failure,
+			"evaluation": map[string]any{
+				"admission":  map[string]any{"enabled": true},
+				"background": map[string]any{"enabled": true},
+			},
+			"matchConstraints": map[string]any{
+				"namespaceSelector": map[string]any{"matchExpressions": []any{map[string]any{
+					"key": "kubernetes.io/metadata.name", "operator": op, "values": values}}},
+				"resourceRules": []any{map[string]any{
+					"apiGroups": []any{""}, "apiVersions": []any{"v1"},
+					"operations": []any{"CREATE", "UPDATE"}, "resources": []any{"pods"}}},
+			},
+			"validations": []any{map[string]any{"expression": r.CEL, "message": r.Title + ". " + r.Fix}},
+		},
+	}}
+}

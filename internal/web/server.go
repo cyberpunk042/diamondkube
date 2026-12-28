@@ -1,0 +1,179 @@
+// Package web serves the wizard and its API on this computer only.
+package web
+
+import (
+	"context"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/cyberpunk042/kubeguard/internal/guard"
+)
+
+//go:embed static
+var static embed.FS
+
+// Server connects the browser to one cluster.
+type Server struct {
+	cluster *guard.Cluster
+	token   string
+	host    string
+
+	mu     sync.Mutex // one change at a time
+	before guard.Snapshot
+	undo   bool // before holds a snapshot that can be restored
+}
+
+// New returns the HTTP handler. Every API call needs the token, and the exact host.
+func New(c *guard.Cluster, token, host string) http.Handler {
+	s := &Server{cluster: c, token: token, host: host}
+	files, err := fs.Sub(static, "static")
+	if err != nil {
+		panic(err) // the files are built in, so this can't happen
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(files))
+	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
+	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
+	mux.HandleFunc("POST /api/plan", s.api(s.plan))
+	mux.HandleFunc("POST /api/apply", s.apply)
+	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
+	mux.HandleFunc("POST /api/remove", s.api(s.remove))
+	mux.HandleFunc("POST /api/prove", s.api(func(r *http.Request) (any, error) { return s.cluster.Prove(r.Context()) }))
+	return s.guard(mux)
+}
+
+// guard stops other websites from using this server through the person's browser.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		if r.Host != s.host {
+			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-KubeGuard-Token")), []byte(s.token)) == 1 {
+		return true
+	}
+	fail(w, http.StatusUnauthorized, errors.New("open the full link shown in the terminal"))
+	return false
+}
+
+func fail(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+func (s *Server) api(f func(*http.Request) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.allowed(w, r) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		defer cancel()
+		v, err := f(r.WithContext(ctx))
+		if err != nil {
+			fail(w, http.StatusBadGateway, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(v)
+	}
+}
+
+func decode(r *http.Request, v any) error {
+	d := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
+}
+
+func (s *Server) plan(r *http.Request) (any, error) {
+	var c guard.Choices
+	if err := decode(r, &c); err != nil {
+		return nil, err
+	}
+	ws, err := s.cluster.Workloads(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	return guard.BuildPlan(ws, c)
+}
+
+// apply streams one JSON object per line. It carries on if the browser goes away,
+// so a closed tab can't leave the cluster half changed.
+func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
+	if !s.allowed(w, r) {
+		return
+	}
+	var in struct {
+		Choices guard.Choices `json:"choices"`
+		Digest  string        `json:"digest"`
+	}
+	if err := decode(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	if !s.mu.TryLock() {
+		fail(w, http.StatusConflict, errors.New("another change is still running"))
+		return
+	}
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+	defer cancel()
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	out, flush := json.NewEncoder(w), http.NewResponseController(w)
+	emit := func(e guard.Event) { _ = out.Encode(e); _ = flush.Flush() }
+	before, err := s.cluster.Apply(ctx, in.Choices, in.Digest, emit)
+	if err != nil {
+		_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
+		return
+	}
+	s.before, s.undo = before, true
+	_ = out.Encode(map[string]any{"done": true})
+}
+
+func (s *Server) undoLast(r *http.Request) (any, error) {
+	return s.restore(r, func() (guard.Snapshot, error) {
+		if !s.undo {
+			return nil, errors.New("there is nothing to undo since the wizard started")
+		}
+		return s.before, nil
+	})
+}
+
+func (s *Server) remove(r *http.Request) (any, error) {
+	return s.restore(r, func() (guard.Snapshot, error) { return nil, nil })
+}
+
+func (s *Server) restore(r *http.Request, to func() (guard.Snapshot, error)) (any, error) {
+	if !s.mu.TryLock() {
+		return nil, errors.New("another change is still running")
+	}
+	defer s.mu.Unlock()
+	snap, err := to()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+	defer cancel()
+	if err := s.cluster.Restore(ctx, snap); err != nil {
+		return nil, err
+	}
+	s.before, s.undo = nil, false
+	return map[string]bool{"ok": true}, nil
+}

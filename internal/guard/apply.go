@@ -1,0 +1,286 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// ErrChanged means the cluster no longer matches the preview.
+var ErrChanged = errors.New("the cluster or your choices changed since the preview. Preview again before applying")
+
+// Event is one line of progress.
+type Event struct {
+	Level   string `json:"level"` // info, ok or error
+	Message string `json:"message"`
+	Percent int    `json:"percent"`
+}
+
+// Snapshot remembers the wizard's policies from before a change.
+type Snapshot []*unstructured.Unstructured
+
+func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
+	l, err := c.dyn.Resource(policyGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	if err != nil {
+		return nil, err
+	}
+	out := Snapshot{}
+	for i := range l.Items {
+		out = append(out, &l.Items[i])
+	}
+	return out, nil
+}
+
+// Apply applies exactly the previewed plan. If any step fails, it puts everything back.
+func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (Snapshot, error) {
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := BuildPlan(ws, choices)
+	if err != nil {
+		return nil, err
+	}
+	if p.Digest != digest {
+		return nil, ErrChanged
+	}
+	k, err := c.kyverno(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !k.Ready || !c.policyAPI() {
+		return nil, errors.New("Kyverno isn't ready. See step 2")
+	}
+	emit(Event{"ok", "The cluster still matches your preview.", 10})
+
+	res := c.dyn.Resource(policyGVR)
+	for _, o := range p.policies {
+		cur, err := res.Get(ctx, o.GetName(), metav1.GetOptions{})
+		if err == nil && cur.GetLabels()[managedByLabel] != managedBy {
+			return nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	before, err := c.managed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(cause error) (Snapshot, error) {
+		emit(Event{"error", cause.Error(), 0})
+		emit(Event{"info", "Putting everything back…", 0})
+		if err := c.Restore(ctx, before); err != nil {
+			return before, fmt.Errorf("%w. Undo also failed: %v", cause, err)
+		}
+		return nil, fmt.Errorf("%w. Everything was put back", cause)
+	}
+
+	keep := map[string]bool{}
+	for i, o := range p.policies {
+		keep[o.GetName()] = true
+		if err := c.put(ctx, o); err != nil {
+			return fail(fmt.Errorf("apply %s: %w", o.GetName(), err))
+		}
+		emit(Event{"info", "Applied " + o.GetName(), 10 + 60*(i+1)/len(p.policies)})
+	}
+	for _, old := range before {
+		if !keep[old.GetName()] {
+			if err := res.Delete(ctx, old.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return fail(fmt.Errorf("remove old policy %s: %w", old.GetName(), err))
+			}
+			emit(Event{"info", "Removed " + old.GetName() + ", no longer needed", 72})
+		}
+	}
+	emit(Event{"info", "Waiting for Kyverno to load the policies…", 75})
+	if err := c.waitReady(ctx, p.policies); err != nil {
+		return fail(err)
+	}
+	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", len(p.policies)), 100})
+	return before, nil
+}
+
+func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
+	_, err := c.dyn.Resource(policyGVR).Apply(ctx, o.GetName(), o, metav1.ApplyOptions{FieldManager: managedBy, Force: true})
+	return err
+}
+
+func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	for _, p := range ps {
+		for {
+			o, err := c.dyn.Resource(policyGVR).Get(ctx, p.GetName(), metav1.GetOptions{})
+			if err == nil {
+				if ready, _, _ := unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready"); ready {
+					break
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("Kyverno didn't load %s within a minute", p.GetName())
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+	}
+	return nil
+}
+
+// Restore puts the wizard's policies back to the snapshot. It never touches other policies.
+func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
+	now, err := c.managed(ctx)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, o := range before {
+		keep[o.GetName()] = true
+		clean := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(),
+			"metadata": map[string]any{"name": o.GetName()}, "spec": o.Object["spec"],
+		}}
+		clean.SetLabels(o.GetLabels())
+		clean.SetAnnotations(o.GetAnnotations())
+		if err := c.put(ctx, clean); err != nil {
+			return fmt.Errorf("restore %s: %w", o.GetName(), err)
+		}
+	}
+	for _, o := range now {
+		if !keep[o.GetName()] {
+			if err := c.dyn.Resource(policyGVR).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("remove %s: %w", o.GetName(), err)
+			}
+		}
+	}
+	return nil
+}
+
+// Proof is the result of one test attack.
+type Proof struct {
+	Rule      string `json:"rule"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace"`
+	// Outcome is blocked, blocked-by-other, reported, allowed, invalid or not-tested.
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail"`
+}
+
+// compliantPod meets every rule. Attacks change exactly one thing in it.
+func compliantPod() map[string]any {
+	return map[string]any{"containers": []any{map[string]any{
+		"name": "test", "image": "registry.k8s.io/pause:3.10",
+		"resources": map[string]any{"requests": map[string]any{"cpu": "1m", "memory": "8Mi"}, "limits": map[string]any{"cpu": "10m", "memory": "16Mi"}},
+		"securityContext": map[string]any{
+			"runAsNonRoot": true, "runAsUser": int64(65535), "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
+			"capabilities": map[string]any{"drop": []any{"ALL"}}, "seccompProfile": map[string]any{"type": "RuntimeDefault"},
+		},
+	}}}
+}
+
+func attackPod(r Rule) map[string]any {
+	s := compliantPod()
+	r.violate(s, s["containers"].([]any)[0].(map[string]any))
+	return s
+}
+
+// tryPod asks the real API server, with every admission check, but stores and starts nothing.
+func (c *Cluster) tryPod(ctx context.Context, ns string, spec map[string]any) error {
+	pod := &corev1.Pod{}
+	o := map[string]any{"metadata": map[string]any{"generateName": "kubeguard-test-", "namespace": ns}, "spec": spec}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
+		return err
+	}
+	_, err := c.kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+	return err
+}
+
+// Prove tries one attack per active rule and reports who stopped it.
+func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
+	out := []Proof{}
+	if c.policyAPI() {
+		ps, err := c.managed(ctx)
+		if err != nil {
+			return nil, err
+		}
+		nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, n := range nss.Items {
+			if n.Status.Phase == corev1.NamespaceActive && !slices.Contains(systemNamespaces, n.Name) {
+				names = append(names, n.Name)
+			}
+		}
+		control := map[string]error{}
+		for _, r := range Rules {
+			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID })
+			if i < 0 {
+				continue
+			}
+			pr := Proof{Rule: r.ID, Name: r.Attack}
+			actions, _, _ := unstructured.NestedStringSlice(ps[i].Object, "spec", "validationActions")
+			deny := slices.Contains(actions, "Deny")
+			skip := excluded(ps[i])
+			for _, n := range names {
+				if !slices.Contains(skip, n) {
+					pr.Namespace = n
+					break
+				}
+			}
+			if pr.Namespace == "" {
+				pr.Outcome, pr.Detail = "reported", "Every namespace is set to report only, so nothing would block this."
+				out = append(out, pr)
+				continue
+			}
+			ctl, seen := control[pr.Namespace]
+			if !seen {
+				ctl = c.tryPod(ctx, pr.Namespace, compliantPod())
+				control[pr.Namespace] = ctl
+			}
+			if ctl != nil {
+				pr.Outcome, pr.Detail = "invalid", "A harmless pod was refused too, so this test proves nothing: "+ctl.Error()
+				out = append(out, pr)
+				continue
+			}
+			err := c.tryPod(ctx, pr.Namespace, attackPod(r))
+			switch {
+			case err == nil && deny:
+				pr.Outcome, pr.Detail = "allowed", "The cluster accepted it. This rule isn't working."
+			case err == nil:
+				pr.Outcome, pr.Detail = "reported", "Accepted, because this rule only reports."
+			case strings.Contains(err.Error(), policyPrefix+r.ID):
+				pr.Outcome, pr.Detail = "blocked", "Kyverno refused it with the policy "+policyPrefix+r.ID+"."
+			case apierrors.IsForbidden(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err):
+				pr.Outcome, pr.Detail = "blocked-by-other", err.Error()
+			default:
+				pr.Outcome, pr.Detail = "invalid", "The test couldn't finish: "+err.Error()
+			}
+			out = append(out, pr)
+		}
+	}
+	for _, n := range []string{"Open a shell in a running container", "Read a password file in a running container"} {
+		out = append(out, Proof{Name: n, Outcome: "not-tested", Detail: "Kyverno can't stop what happens inside a running container. KubeArmor can, but the wizard doesn't support it yet."})
+	}
+	return out, nil
+}
+
+// excluded returns the namespaces a "NotIn" policy leaves out.
+func excluded(o *unstructured.Unstructured) []string {
+	ex, _, _ := unstructured.NestedSlice(o.Object, "spec", "matchConstraints", "namespaceSelector", "matchExpressions")
+	if len(ex) == 0 {
+		return nil
+	}
+	m, _ := ex[0].(map[string]any)
+	v, _, _ := unstructured.NestedStringSlice(m, "values")
+	return v
+}
