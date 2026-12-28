@@ -136,6 +136,7 @@ The wizard leaves a namespace alone, and says why, in these cases:
 - Kyverno must already be installed. The wizard shows the command but doesn't run it.
 - **On Alpine and similar images, the shell can't be blocked.** It's part of BusyBox, the same program that runs most other commands. The test in step 6 says so. The other three limits do work there.
 - A signature shows who built an image, not that it's safe. The wizard doesn't look for known weaknesses inside images.
+- cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
 - One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
 - For signatures made with a key, the wizard doesn't require an entry in a public log.
 - Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.

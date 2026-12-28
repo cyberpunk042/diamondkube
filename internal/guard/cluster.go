@@ -72,6 +72,15 @@ type Workload struct {
 // Workloads lists everything that creates pods, outside system namespaces.
 func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	var out []Workload
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list namespaces: %w", err)
+	}
+	// Nothing new can be created in a namespace that is being deleted, so leave its apps out.
+	leaving := map[string]bool{}
+	for _, n := range nss.Items {
+		leaving[n.Name] = n.DeletionTimestamp != nil
+	}
 	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels map[string]string, sel *metav1.LabelSelector) error {
 		// A workload owned by another one is already covered by its owner.
 		owner, operator := metav1.GetControllerOf(&m), ""
@@ -82,7 +91,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 			}
 			operator = owner.Kind // we don't read custom objects, so nothing else covers it
 		}
-		if slices.Contains(systemNamespaces, m.Namespace) || strings.HasPrefix(m.Namespace, testPrefix) || strings.HasPrefix(m.GenerateName, testPrefix) {
+		if leaving[m.Namespace] || slices.Contains(systemNamespaces, m.Namespace) || strings.HasPrefix(m.Namespace, testPrefix) || strings.HasPrefix(m.GenerateName, testPrefix) {
 			return nil
 		}
 		s, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&spec)

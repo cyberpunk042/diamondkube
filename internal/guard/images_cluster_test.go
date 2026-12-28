@@ -125,18 +125,18 @@ func TestImages(t *testing.T) {
 	}
 }
 
-// Kyverno's own release is a public image that GitHub Actions signed.
+// Flux publishes images that GitHub Actions signed.
 func TestGitHubSignature(t *testing.T) {
 	if os.Getenv("IRONKUBE_TEST_GITHUB") == "" {
 		t.Skip("IRONKUBE_TEST_GITHUB is not set. It needs Sigstore's servers")
 	}
 	c, ctx := testCluster(t)
-	const image = "ghcr.io/kyverno/kyverno:v1.20.0"
+	const image = "ghcr.io/fluxcd/source-controller:v1.7.0"
 	spec := compliantPod()
 	spec["containers"].([]any)[0].(map[string]any)["image"] = image
 	ws := []Workload{{Namespace: "frontend", Kind: "Deployment", Name: "x", Pod: map[string]any{"spec": spec}}}
-	for who, ok := range map[string]bool{"kyverno": true, "kyverno/kyverno": true, "kyverno/other": false, "someone-else": false} {
-		ch := Choices{Profile: Dev, Strictness: Enforce, Images: ImagesSigned, SignedPlaces: []string{"ghcr.io/kyverno/"}, SignGitHub: who}
+	for who, ok := range map[string]bool{"fluxcd": true, "fluxcd/source-controller": true, "fluxcd/flux2": false, "someone-else": false} {
+		ch := Choices{Profile: Dev, Strictness: Enforce, Images: ImagesSigned, SignedPlaces: []string{"ghcr.io/fluxcd/"}, SignGitHub: who}
 		f, err := c.Facts(ctx, ws, ch)
 		if err != nil {
 			t.Fatal(err)
