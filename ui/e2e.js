@@ -161,6 +161,7 @@ async function main() {
 
   await fixes(p, { text, idle, next, shot });
   await denying(p, { text, idle, next, shot });
+  await excepting(p, { text, idle, next, shot });
 
   const again = await browser.newPage();
   await again.goto(url); await again.waitForFunction(() => state.diamond && !state.busy);
@@ -248,6 +249,50 @@ async function fixes(p, { text, idle, next, shot }) {
   await p.click('[data-do=retest]'); await idle();
   ok('only the app that needs a person is still weak', await p.evaluate(() => state.plan.results.filter(r => r.findings.length).map(r => r.name).join()) === 'analytics-job', await text());
   kc(`replace -f ${path.join(root, 'demo/shop.yaml')}`); // back to weak, for the next run
+}
+
+// A tool that needs its node, and an app that a person makes an exception for.
+async function excepting(p, { text, idle, next, shot }) {
+  console.log('Exceptions');
+  const at = path.join(fs.mkdtempSync(path.join(require('os').tmpdir(), 'dk-')), 'longhorn.json');
+  const meta = { name: 'longhorn-manager', namespace: 'longhorn-system' };
+  // As Longhorn starts it, but with no pods: this only asks what the rules would do.
+  fs.writeFileSync(at, JSON.stringify({ apiVersion: 'v1', kind: 'List', items: [
+    { apiVersion: 'v1', kind: 'Namespace', metadata: { name: meta.namespace } },
+    { apiVersion: 'v1', kind: 'ServiceAccount', metadata: { name: 'longhorn-service-account', namespace: meta.namespace } },
+    { apiVersion: 'apps/v1', kind: 'Deployment', metadata: meta, spec: { replicas: 0, selector: { matchLabels: { app: meta.name } }, template: { metadata: { labels: { app: meta.name } }, spec: {
+      serviceAccountName: 'longhorn-service-account', volumes: [{ name: 'dev', hostPath: { path: '/dev/' } }],
+      containers: [{ name: meta.name, image: 'docker.io/longhornio/longhorn-manager:v1.13.1', securityContext: { privileged: true }, volumeMounts: [{ name: 'dev', mountPath: '/host/dev/' }] }] } } } }] }));
+  kc(`apply -f ${at}`);
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]');
+  await p.check('input[name=profile][value=Production]'); await p.check('input[value=Enforce]'); await p.check('input[name=network][value=Off]');
+  await next();
+  const blocked = name => p.evaluate(n => state.plan.results.find(r => r.name === n).blocked, name);
+  ok('Longhorn gets its exception by itself', !await blocked('longhorn-manager') && /Exceptions: 1/.test(await text()), await text());
+  await p.click('summary:has-text("Longhorn")');
+  ok('it says why, and for which images', /manages the disks of your nodes/.test(await text()) && /docker\.io\/longhornio\/…/.test(await text()) && !/node’s network or processes/.test(await p.innerText('details[open]')), await text());
+  await p.click('[data-do=refuse]'); await idle();
+  ok('you can refuse it', await blocked('longhorn-manager') && /You refused the exception for Longhorn/.test(await text()), await text());
+  await p.click('[data-do=unrefuse]'); await idle();
+  await p.click('[data-do=pick]:has-text("analytics-job")');
+  await p.click('[data-do=ask][data-ns$="/no-host-access"]'); await p.click('[data-do=except]');
+  ok('an exception needs a reason', /at least 10 characters/.test(await text()), await text());
+  await p.fill('[name=exceptionWhy]', 'It measures the load of the node itself.'); await p.selectOption('[name=exceptionDays]', '30');
+  await shot('10-exception-form');
+  await p.click('[data-do=except]'); await idle();
+  ok('your own exception counts', await p.evaluate(() => state.plan.results.find(r => r.name === 'analytics-job').allowed.length === 1) && /Exceptions: 2/.test(await text()) && /Until 20\d\d-/.test(await text()), await text());
+  await p.click('summary:has-text("Longhorn")');
+  await shot('10-exceptions');
+  await next(); await p.click('[data-do=apply]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  await next(); await p.click('[data-do=prove]'); await idle();
+  const misuse = await p.evaluate(() => state.proof.filter(x => x.name.startsWith('Misuse')));
+  ok('nobody else can use the exceptions', misuse.length === 2 && misuse.every(x => x.outcome === 'blocked'), JSON.stringify(misuse));
+  await shot('10-misuse');
+  await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
+  ok('Undo removes them', noPolicies(), kc('get validatingpolicies'));
+  await p.evaluate(() => { state.choices.exceptions = []; });
+  kc('delete namespace longhorn-system');
 }
 
 async function signing(p, { text, idle, next, shot }) {

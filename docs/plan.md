@@ -32,6 +32,7 @@ The request, word for word, and where this plan answers it.
 | "we do not add a rule to the systems namespace I think only the apps ones no ?" | Right, only the app ones. [System namespaces](#system-namespaces) |
 | "if you tell me that a full zero-trust would also deny system namespace and require the many exceptions such as DNS then we can consider it where appropriated" | A separate step that you choose, at zero trust only. [System namespaces](#system-namespaces) |
 | "definitely we want to cover tools like cert-manager and hashicorp-vault and etc" | They're closed like apps, with what each one needs left open. [Tools](#tools) |
+| "there are also tools like longhorn I think that need special permission / exceptions" | Yes. Each gets the smallest exception that works, never its whole namespace. [Tools](#tools) |
 | "with calico I think we can have a global rule ?" | Yes. [The network](#the-network) |
 | "we have to detect and adjust" | [Detect and adjust](#detect-and-adjust), leap 1 |
 | "there is also istio to cover when present or equivalent which require its own safety rules" | [The service mesh](#the-service-mesh), leap 2 |
@@ -126,6 +127,8 @@ cert-manager signs your certificates, and Vault holds every password. An open do
 Each known tool has its own entry in DiamondKube, because its needs are often in its own kinds of settings, or nowhere. [The list is in the README](../README.md#tools-such-as-cert-manager-and-vault). A tool that isn't on it, and that has permissions in the whole cluster, keeps its way out until it gets an entry.
 
 Still to come: tests with the real version of the other tools, and their other facets, such as Vault's image and permissions.
+
+**Tools that work on the nodes**, such as Longhorn and Calico, also break the rules for starting an app. They get an exception for one service account, only with their own images, and only for the rules they break. Nobody else in that namespace can use it, and step 6 tries. A person can add exceptions too, with a reason and an end date. At zero trust, an exception without an end date counts as a gap, except for these known tools: their need doesn't end.
 
 ### System namespaces
 

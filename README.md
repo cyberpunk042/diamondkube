@@ -78,6 +78,25 @@ Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
 
 Updates that leave a pod's definition alone are never refused. So a job that already runs when you turn the rules on can still finish.
 
+## Tools that need more
+
+Some tools can't follow every rule. Longhorn mounts disks, and Calico changes its node's network. Refusing them would take your volumes or your network down. Leaving out their whole namespace would let anyone in there do the same.
+
+So DiamondKube recognises them and gives each one an exception that's as small as possible:
+
+- **For one service account, and only with the images of that tool.** A pod with any other image is refused, even in the same namespace.
+- **Only the rules it breaks.** Longhorn may use the disks, but not its node's network.
+- **You see each one in the preview**, with its reason, and you can refuse it. If the images come from an unusual registry, it says so.
+- **Step 6 tries to misuse them:** the same namespace and service account, but another image.
+
+It knows Longhorn, Rook, OpenEBS, Calico, Cilium, MetalLB, Falco, node exporter, Datadog, Velero, NVIDIA's operator, Kured, the node parts of Istio and Linkerd, and common log collectors. CI takes what the makers of ten of these publish, and checks that none of it is refused. For Longhorn, Calico, MetalLB and Rook it also asks a real cluster. It doesn't run them.
+
+**You can make your own exceptions**, from any problem in the preview. Each one needs a reason, and can have an end date. After that date the check says that it should have ended. It doesn't end by itself, because that could stop your app without warning.
+
+An exception trusts whoever may create pods in that namespace: they could start the tool's own image with another command. Keep those rights to a few people.
+
+Kyverno's standard policies refuse these tools too. The command that DiamondKube shows for them leaves out the namespaces of the tools it found.
+
 ## Fixing the weak apps
 
 In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `diamondkube-fixes` and decide what happens with them: list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
@@ -312,6 +331,8 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
 - Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
 - The Nirmata agent isn't supported yet.
+- A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
+- KubeArmor only watches the tools that work on nodes. Blocking part of what they do could stop your other apps.
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
 - Fixes can only be based on what an app did since its container last started. The wizard can't look inside apps that aren't running, such as scheduled jobs, or images without tools like `find`. Then it says so.

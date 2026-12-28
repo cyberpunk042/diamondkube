@@ -201,6 +201,8 @@ func guardsFor(w Workload, c Choices, seen Seen) ([]GuardResult, []*unstructured
 		r := GuardResult{Guard: g.ID, Mode: RuntimeBlock}
 		if used := seen[w.Namespace+"/"+name]; used != "" {
 			r.Mode, r.Why = RuntimeWatch, "KubeArmor saw the app do this: "+used
+		} else if t := nodeToolOf(w); t != nil {
+			r.Mode, r.Why = RuntimeWatch, t.why+" Blocking part of that could stop your other apps too."
 		} else if r.Why = g.conflict(w.Pod); r.Why != "" {
 			r.Mode = RuntimeWatch
 		} else if slices.Contains(c.AuditNamespaces, w.Namespace) {

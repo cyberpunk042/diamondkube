@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -49,6 +50,10 @@ type Choices struct {
 	SignedPlaces    []string `json:"signedPlaces"`      // whose images must be signed, such as ghcr.io/acme/
 	SignKey         string   `json:"signKey"`           // the signer's public key, or
 	SignGitHub      string   `json:"signGitHub"`        // the GitHub account or repository that builds them
+	// Exceptions are the ones a person asked for. Tools that need one get it by themselves, except
+	// for those in Refused, as namespace/tool.
+	Exceptions []Exception `json:"exceptions,omitempty"`
+	Refused    []string    `json:"refused,omitempty"`
 }
 
 // Validate rejects unknown answers.
@@ -64,6 +69,11 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
+	}
+	for _, x := range c.Exceptions {
+		if err := x.validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -84,6 +94,11 @@ type WorkloadResult struct {
 	Blocked   bool      `json:"blocked"`
 	// Runtime is what KubeArmor would do for this app once it runs.
 	Runtime []GuardResult `json:"runtime,omitempty"`
+	// Allowed lists the rules it breaks with an exception.
+	Allowed []Allowed `json:"allowed,omitempty"`
+	// Account and Images are what an exception for it would name.
+	Account string   `json:"account"`
+	Images  []string `json:"images"`
 }
 
 // Plan is what would be applied, and its effect on current workloads.
@@ -93,6 +108,9 @@ type Plan struct {
 	Guards  []Guard            `json:"guards"`
 	Results []WorkloadResult   `json:"results"`
 	Network []NamespaceNetwork `json:"network"`
+	// Exceptions are those that are valid now. Expired ones no longer count.
+	Exceptions []Exception `json:"exceptions"`
+	Expired    []Exception `json:"expired,omitempty"`
 	// Future means that namespaces created later deny connections by default too.
 	Future    bool   `json:"future"`
 	FutureWhy string `json:"futureWhy,omitempty"`
@@ -136,10 +154,6 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	broken := make([][]string, len(ws))
 	details := map[string]string{}
 	for _, r := range p.Rules {
-		audit := map[string]bool{}
-		for _, ns := range c.AuditNamespaces {
-			audit[ns] = true
-		}
 		for i, w := range ws {
 			var ok bool
 			if r.check != nil {
@@ -150,20 +164,55 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 			}
 			if !ok {
 				broken[i] = append(broken[i], r.ID)
-				if c.Strictness == Progressive {
-					audit[w.Namespace] = true
+			}
+		}
+	}
+	if p.Exceptions = toolExceptions(ws, broken, c); f.Held != nil {
+		p.Exceptions = append([]Exception{}, *f.Held...)
+	}
+	for _, x := range c.Exceptions {
+		if x.over(time.Now()) {
+			p.Expired = append(p.Expired, x)
+		} else if f.Held == nil {
+			p.Exceptions = append(p.Exceptions, x)
+		}
+	}
+	allowed := make([][]Allowed, len(ws))
+	for i, w := range ws {
+		broken[i] = slices.DeleteFunc(broken[i], func(rule string) bool {
+			for _, x := range p.Exceptions {
+				if slices.Contains(x.Rules, rule) && x.match(w) {
+					allowed[i] = append(allowed[i], Allowed{Rule: rule, Why: x.Why, Until: x.Until, Tool: x.Tool})
+					return true
 				}
+			}
+			return false
+		})
+	}
+	for _, r := range p.Rules {
+		audit := map[string]bool{}
+		for _, ns := range c.AuditNamespaces {
+			audit[ns] = true
+		}
+		for i, w := range ws {
+			if c.Strictness == Progressive && slices.Contains(broken[i], r.ID) {
+				audit[w.Namespace] = true
 			}
 		}
 		for ns := range audit {
 			p.audit[r.ID] = append(p.audit[r.ID], ns)
 		}
 		sort.Strings(p.audit[r.ID])
-		p.policies = append(p.policies, policiesFor(r, c, p.audit[r.ID])...)
+		for _, o := range policiesFor(r, c, p.audit[r.ID]) {
+			if r.check == nil {
+				exempt(o, r.ID, p.Exceptions)
+			}
+			p.policies = append(p.policies, o)
+		}
 	}
 
 	for i, w := range ws {
-		res := WorkloadResult{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Findings: []Finding{}}
+		res := WorkloadResult{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Findings: []Finding{}, Account: account(w), Images: repositories(w)}
 		for _, id := range broken[i] {
 			b := p.Denies(id, w.Namespace)
 			res.Blocked = res.Blocked || b
@@ -187,7 +236,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	// The policies already hold each guard's mode. The reasons may change without changing the effect.
 	for i, w := range ws {
 		guards, ps := guardsFor(w, c, f.Seen)
-		p.Results[i].Runtime = guards
+		p.Results[i].Runtime, p.Results[i].Allowed = guards, allowed[i]
 		for j, x := range p.Results[i].Findings {
 			p.Results[i].Findings[j].Detail = details[fmt.Sprint(i, x.Rule)]
 		}

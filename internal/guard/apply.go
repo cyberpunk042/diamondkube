@@ -471,6 +471,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 			out = append(out, pr)
 		}
+		out = append(out, c.proveExceptions(ctx, ps, names)...)
 		pr, err := c.proveSigned(ctx, ps, names)
 		if err != nil {
 			return nil, err

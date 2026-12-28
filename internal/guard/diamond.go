@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -245,6 +247,68 @@ func standards(ws []Workload, level psa.Level) (breaks []Workload, why map[strin
 	return breaks, why, nil
 }
 
+// nodeToolSpaces finds the namespaces where only tools of the nodes themselves break the Baseline
+// standard, and names those tools.
+func nodeToolSpaces(ws []Workload) (map[string][]string, error) {
+	bad, _, err := standards(ws, psa.LevelBaseline)
+	if err != nil {
+		return nil, err
+	}
+	out, mixed := map[string][]string{}, map[string]bool{}
+	for _, w := range bad {
+		if t := nodeToolOf(w); t == nil {
+			mixed[w.Namespace] = true
+		} else if !slices.Contains(out[w.Namespace], t.name) {
+			out[w.Namespace] = append(out[w.Namespace], t.name)
+		}
+	}
+	for ns := range mixed {
+		delete(out, ns)
+	}
+	return out, nil
+}
+
+var skippedSpaces = regexp.MustCompile(`request\.namespace in \[([^\]]*)\]`)
+
+// leftOut lists the namespaces that the standard policies skip.
+func leftOut(chart map[string]unstructured.Unstructured) map[string]bool {
+	out := map[string]bool{}
+	for _, o := range chart {
+		l, _, _ := unstructured.NestedSlice(o.Object, "spec", "matchConditions")
+		for _, x := range l {
+			m, _ := x.(map[string]any)
+			e, _ := m["expression"].(string)
+			if found := skippedSpaces.FindStringSubmatch(e); found != nil && str(m, "name") == "exclude-namespaces" {
+				for _, ns := range strings.Split(found[1], ",") {
+					out[strings.Trim(ns, ` "'`)] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func leaveOut(atNode map[string][]string, already map[string]bool) string {
+	all := maps.Clone(already)
+	for ns := range atNode {
+		all[ns] = true
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	return " --set 'vpolExclude.excludeNamespaces={" + strings.Join(slices.Sorted(maps.Keys(all)), ",") + "}'"
+}
+
+// limitsTools reports whether the wizard's rules block in a namespace, apart from their exceptions.
+func limitsTools(rules map[string]*unstructured.Unstructured, ns string) bool {
+	for _, id := range []string{"no-privileged", "no-host-access", "no-host-files"} {
+		if o := rules[policyPrefix+id]; o == nil || !blocks(o) || slices.Contains(excluded(o), ns) {
+			return false
+		}
+	}
+	return true
+}
+
 func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	k, err := v.c.kyverno(ctx)
 	if err != nil {
@@ -255,10 +319,12 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 		return err
 	}
 	ours, own := map[string]bool{}, 0
+	rules := map[string]*unstructured.Unstructured{}
 	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
 		if o.GetLabels()[managedByLabel] == managedBy {
 			own++
 			ours[o.GetName()] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
+			rules[o.GetName()] = &o
 		}
 	}); err != nil {
 		return err
@@ -282,18 +348,43 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	// Kubernetes' own check works for each namespace, with or without Kyverno.
 	f.Level = LevelIntermediary
 	labelled := 0
+	atNode, err := nodeToolSpaces(v.ws)
+	if err != nil {
+		return err
+	}
+	skipped := leftOut(chart)
+	var refused []string
 	for _, ns := range v.spaces {
 		own := map[string]int{"baseline": LevelBaseline, "restricted": LevelIntermediary}[v.ns[ns].Labels[psa.EnforceLevelLabel]]
 		if own > LevelNone {
 			labelled++
 		}
-		f.Level = min(f.Level, max(own, blocking))
+		here := blocking
+		if skipped[ns] {
+			here = LevelNone
+			if len(atNode[ns]) > 0 && limitsTools(rules, ns) {
+				here = LevelIntermediary // every other pod there still has to follow our rules
+				f.say(Info, "%s can't follow the standard, so it has exceptions for exactly what it needs. The wizard's rules hold for everything else in %s.", few3(atNode[ns]), ns)
+			} else {
+				f.say(Gap, "Kyverno's standard policies leave out %s.", ns)
+			}
+		} else if blocking > LevelNone && len(atNode[ns]) > 0 {
+			refused = append(refused, atNode[ns]...)
+			f.say(Gap, "%s can't restart or update in %s, because the standard policies refuse it.", few3(atNode[ns]), ns)
+		}
+		f.Level = min(f.Level, max(own, here))
 	}
 	if len(v.spaces) == 0 {
 		f.Level = blocking
 	}
 	if labelled > 0 {
 		f.say(Good, "Kubernetes' own check blocks in %d of %s.", labelled, plural(len(v.spaces), "namespace", "namespaces"))
+	}
+	if len(refused) > 0 {
+		f.Level = LevelNone
+		f.Next = &Step{Text: "Leave these tools out of the standard policies, before a node restarts: " + few3(refused) + ". Then let the wizard allow exactly what they need.",
+			Command: policiesCommand("upgrade", k.Version, " --reuse-values"+leaveOut(atNode, skipped))}
+		return nil
 	}
 	if own > 0 {
 		f.say(Info, "The wizard's rules are on (%d). They don't cover the whole standard set.", own)
@@ -308,6 +399,17 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 			return err
 		}
 		title := names[target]
+		var toolsToo []Workload
+		bad = slices.DeleteFunc(bad, func(w Workload) bool {
+			if nodeToolOf(w) == nil || len(atNode[w.Namespace]) == 0 {
+				return false
+			}
+			toolsToo = append(toolsToo, w)
+			return true
+		})
+		if len(toolsToo) > 0 {
+			f.say(Info, "The %s standard doesn't fit tools that work on the nodes: %s. The command below leaves them out, and the wizard then allows exactly what they need.", title, appNames(toolsToo))
+		}
 		if len(bad) == 0 {
 			f.say(Good, "All your apps already meet the %s standard.", title)
 		} else {
@@ -319,11 +421,17 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 		if len(bad) > 0 {
 			risk = "Fix " + appNames(bad) + " first. Otherwise " + map[bool]string{true: "it", false: "they"}[len(bad) == 1] + " can't restart or update."
 		}
-		profile := " --set podSecurityStandard=" + string(next)
+		profile := " --set podSecurityStandard=" + string(next) + leaveOut(atNode, skipped)
+		var spaces []string // where Kubernetes' own check fits
+		for _, ns := range v.spaces {
+			if len(atNode[ns]) == 0 {
+				spaces = append(spaces, ns)
+			}
+		}
 		switch {
 		case !k.Installed:
 			f.Next = &Step{Text: "Turn on Kubernetes' own check. It needs nothing installed.", Risk: risk,
-				Command: "kubectl label --overwrite namespace " + strings.Join(v.spaces, " ") + " " + psa.EnforceLevelLabel + "=" + string(next)}
+				Command: "kubectl label --overwrite namespace " + strings.Join(spaces, " ") + " " + psa.EnforceLevelLabel + "=" + string(next)}
 		case installed <= f.Level:
 			verb, more := "install", profile
 			if len(chart) > 0 {
@@ -348,12 +456,23 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	if exceptions > 0 {
 		f.say(Gap, "%s to Kyverno's rules.", there(exceptions, "exception", "exceptions"))
 	}
-	if ours[policyPrefix+"read-only-files"] && exceptions == 0 {
+	endless := map[string]bool{}
+	for _, o := range rules {
+		for _, x := range noted(o) {
+			if x.Tool == "" && (x.Until == "" || x.over(time.Now())) {
+				endless[x.Account+" in "+x.Namespace] = true
+			}
+		}
+	}
+	if len(endless) > 0 {
+		f.say(Gap, "These exceptions have no end date, or it has passed: %s.", few3(slices.Sorted(maps.Keys(endless))))
+	}
+	if ours[policyPrefix+"read-only-files"] && exceptions+len(endless) == 0 {
 		f.Level = LevelZeroTrust
 		f.say(Good, "Apps can't change their own files.")
 		return nil
 	}
-	f.Next = &Step{Text: "Turn on read-only files for every app, and remove exceptions.", Wizard: true}
+	f.Next = &Step{Text: "Turn on read-only files for every app. Remove exceptions, or give each one an end date.", Wizard: true}
 	return nil
 }
 
@@ -564,7 +683,7 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		by[p.Namespace] = append(by[p.Namespace], p)
 	}
 	var in, out []string // still open
-	var opened, tools, free []string
+	var opened, tools, free, onPurpose []string
 	spaces := 0
 	for _, ns := range v.spaces {
 		if clusterSpace(ns) {
@@ -572,7 +691,15 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 			continue
 		}
 		spaces++
-		free = append(free, onNode(v.ws, ns)...)
+		for _, w := range v.ws {
+			if w.Namespace == ns && len(onNode([]Workload{w}, ns)) > 0 {
+				if t := nodeToolOf(w); t != nil {
+					onPurpose = append(onPurpose, w.Name)
+				} else {
+					free = append(free, w.Name)
+				}
+			}
+		}
 		// What you opened on purpose isn't a hole.
 		i, o := denied(slices.DeleteFunc(slices.Clone(by[ns]), func(p networkingv1.NetworkPolicy) bool {
 			if p.Name != outPolicy || !ours(&p) {
@@ -602,6 +729,9 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 
 	if len(free) > 0 {
 		f.say(Gap, "No network rule applies to %s, because it uses its node's network. Turn that off in the app's settings.", few3(free))
+	}
+	if len(onPurpose) > 0 {
+		f.say(Info, "No network rule applies to these tools, because their work is on the node's own network: %s.", few3(onPurpose))
 	}
 	if len(opened) > 0 {
 		f.say(Info, "These may connect outside the cluster, because you or a tool's settings said so: %s.", few3(opened))

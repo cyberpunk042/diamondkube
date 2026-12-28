@@ -196,6 +196,53 @@ function connections() {
       ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>`;
 }
 
+// Who may break a rule, which one, and why.
+const IMAGE_RULES = ['signed-images', 'known-images'];
+function exceptions() {
+  const p = state.plan, refused = state.choices.refused || [];
+  if (!p.exceptions.length && !refused.length && !p.expired) return '';
+  const names = x => x.rules.map(id => esc(rule(id)?.title.toLowerCase() || id)).join(', ');
+  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Exceptions: ${p.exceptions.length}</h3>
+    <p class="text-sm text-slate-400 mt-1">Some tools can’t work without rights that others must not have. Each exception covers one service account, and only with the images listed. Any other pod there still follows the rules.</p>
+    <div class="mt-3 divide-y divide-slate-800">${p.exceptions.map((x, i) => `<details class="py-3"><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="min-w-0"><span class="font-semibold text-sm">${esc(x.tool || 'Your own')}</span> <span class="font-mono text-xs text-cyan-300 break-all">${esc(x.namespace)}/${esc(x.account)}</span></span>
+        <span class="flex flex-wrap gap-2">${x.mirror ? chip('amber', 'Unusual registry') : ''}${chip(x.tool || x.until ? 'grey' : 'amber', x.until ? 'Until ' + x.until : x.tool ? 'Known tool' : 'No end date')}</span></summary>
+      <p class="text-sm text-slate-200 mt-3 break-words">${esc(x.why)}</p>
+      <p class="text-sm text-slate-400 mt-2"><span class="text-slate-200">May break:</span> ${names(x)}.</p>
+      <p class="text-sm text-slate-400 mt-2 break-words"><span class="text-slate-200">Only with these images:</span> <span class="font-mono text-xs">${x.images.map(i => esc(i) + (/[/-]$/.test(i) ? '…' : '')).join(', ')}</span></p>
+      ${x.mirror ? `<p class="text-sm text-amber-200 mt-2 break-words">These images come from ${esc(x.mirror)}, not from where ${esc(x.tool)} is published. Is that your own copy? If not, refuse this.</p>` : ''}
+      <button data-do="${x.tool ? 'refuse' : 'unexcept'}" data-i="${i}" class="btn-soft mt-3">${x.tool ? 'Refuse this exception' : 'Remove this exception'}</button></details>`).join('')}
+    ${refused.map(r => `<div class="py-3 flex flex-wrap items-center justify-between gap-2"><p class="text-sm text-amber-200">You refused the exception for ${esc(r.split('/')[1])} in ${esc(r.split('/')[0])}. Its pods may not be able to restart.</p><button data-do="unrefuse" data-ns="${esc(r)}" class="btn-soft !py-1.5">Allow it</button></div>`).join('')}
+    ${(p.expired || []).map(x => `<p class="py-3 text-sm text-amber-200 break-words">The exception for ${esc(x.account)} in ${esc(x.namespace)} ended on ${esc(x.until)}, so it no longer counts.</p>`).join('')}</div></div>`;
+}
+
+// A short form under one problem, for allowing it with a reason.
+function askException(w, f) {
+  if (IMAGE_RULES.includes(f.rule)) return '';
+  const key = `${w.namespace}/${w.kind}/${w.name}/${f.rule}`;
+  if (state.asking?.key !== key) return `<button data-do="ask" data-ns="${esc(key)}" class="text-sm text-cyan-300 hover:underline mt-3">Make an exception…</button>`;
+  return `<div class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800"><label class="block text-xs text-slate-400">Why does it need this? Whoever reads this next year should understand it.
+      <input name="exceptionWhy" value="${esc(state.asking.why)}" maxlength="500" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm text-slate-100"></label>
+    ${state.asking.problem ? `<p role="alert" class="text-sm text-rose-200 mt-2">${esc(state.asking.problem)}</p>` : ''}
+    <label class="block text-xs text-slate-400 mt-3">How long?
+      <select name="exceptionDays" class="mt-1 block p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm text-slate-100">${[['30', '30 days'], ['90', '90 days'], ['365', 'One year'], ['', 'No end date']].map(([v, t]) => `<option value="${v}" ${v === state.asking.days ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <div class="flex gap-2 mt-3"><button data-do="except" class="btn-main !py-2">Allow it</button><button data-do="unask" class="btn-soft !py-2">Cancel</button></div></div>`;
+}
+
+function allowed(w) {
+  if (!w.allowed?.length) return '';
+  return `<h4 class="label mt-5">Allowed by an exception</h4><ul class="mt-2 space-y-2 text-sm">${w.allowed.map(a => `<li><span class="text-slate-200">${esc(rule(a.rule).title)}.</span> <span class="text-slate-400 break-words">${esc(a.why)}${a.until ? ` Until ${esc(a.until)}.` : ''}</span></li>`).join('')}</ul>`;
+}
+
+// Loads the preview again after a changed answer, and keeps the same app open.
+function replan() {
+  const w = state.plan.results[state.picked];
+  return run('Updating the preview…', async () => {
+    await loadPlan();
+    const i = state.plan.results.findIndex(r => w && r.namespace === w.namespace && r.kind === w.kind && r.name === w.name);
+    if (i >= 0) state.picked = i;
+  });
+}
+
 const fixFor = w => state.fixes?.find(f => f.namespace === w.namespace && f.kind === w.kind && f.name === w.name);
 const FIX = { ready: ['green', 'Ready'], check: ['amber', 'Check first'], yours: ['grey', 'Left for you'] };
 const fixLine = c => `<div class="flex items-start gap-2 mt-2.5"><span class="shrink-0">${chip(...FIX[c.level])}</span><p class="text-sm text-slate-200 min-w-0 break-words">${esc(c.text)}</p></div>`;
@@ -235,14 +282,14 @@ function preview() {
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + (state.choices.network === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
-    + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
+    + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
         <span class="block text-xs text-slate-400 mt-1">${esc(r.namespace)} · ${esc(r.kind)}</span></button>`).join('')}</div>
     <div class="md:col-span-7 panel p-5"><h3 class="font-mono font-bold break-all">${esc(w.name)}</h3>
       <div>${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
-        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words ${fix ? 'hidden' : ''}"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p>${fix ? fix.changes.filter(c => c.rule === f.rule).map(fixLine).join('') : ''}</div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
+        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words ${fix ? 'hidden' : ''}"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p>${fix ? fix.changes.filter(c => c.rule === f.rule).map(fixLine).join('') : ''}${askException(w, f)}</div>`; }).join('') || `<p class="text-sm text-slate-400 mt-3">${w.allowed?.length ? 'This app meets every other rule you chose.' : 'This app meets every rule you chose.'}</p>`}</div>${allowed(w)}
       ${fix ? patchView(fix) : ''}${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
@@ -448,6 +495,24 @@ const ACTIONS = {
     const keep = state.picked;
     run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
   },
+  ask: d => { state.asking = { key: d.ns, why: '', days: '90' }; render(); document.querySelector('[name=exceptionWhy]')?.focus(); },
+  unask: () => { state.asking = null; render(); },
+  except: () => {
+    const a = state.asking, w = state.plan.results[state.picked];
+    if (a.why.trim().length < 10) { a.problem = 'Write a reason of at least 10 characters.'; render(); return document.querySelector('[name=exceptionWhy]').focus(); }
+    const x = { namespace: w.namespace, account: w.account, images: w.images, rules: [a.key.split('/').pop()], why: a.why.trim() };
+    if (a.days) x.until = new Date(Date.now() + a.days * 864e5).toISOString().slice(0, 10);
+    state.choices.exceptions = [...(state.choices.exceptions || []), x];
+    state.asking = null;
+    replan();
+  },
+  unexcept: d => {
+    const x = JSON.stringify(state.plan.exceptions[d.i]);
+    state.choices.exceptions = state.plan.choices.exceptions.filter(y => JSON.stringify(y) !== x);
+    replan();
+  },
+  refuse: d => { const x = state.plan.exceptions[d.i]; state.choices.refused = [...new Set([...(state.choices.refused || []), `${x.namespace}/${x.tool}`])]; replan(); },
+  unrefuse: d => { state.choices.refused = state.choices.refused.filter(r => r !== d.ns); replan(); },
   outside: d => {
     const a = state.choices.outside || [];
     state.space = d.ns; // stays open while the preview changes
@@ -488,6 +553,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name) return;
+  if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
   else if (name === 'signer') state.signer = value;

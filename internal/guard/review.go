@@ -98,9 +98,17 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 		return v, nil
 	}
 	f.Images.Places = r.Places // places that appeared since then aren't known ones
+	held := []Exception{}
+	for _, o := range saved {
+		held = append(held, noted(o)...)
+	}
+	f.Held = &held
 	p, err := BuildPlan(ws, r.Answers, f)
 	if err != nil {
 		return nil, err
+	}
+	for _, x := range p.Expired {
+		v.add(Broken, "An exception in "+x.Namespace+" should have ended", "It was meant to last until "+x.Until+": \""+x.Why+"\" It's still in force. Run the wizard again to end it, or to give it a new date.")
 	}
 	reviewApps(v, p, ws, saved, live, broken)
 	if f.Network != nil {
@@ -546,7 +554,11 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			why = append(why, "it breaks the rule \""+p.Rules[at].Title+"\"")
 		}
 		if len(why) > 0 {
-			v.add(Warning, res.Name+" in "+res.Namespace+" can't restart", "It would be refused: "+strings.Join(why, "; ")+".")
+			more := ""
+			if t := nodeToolOf(ws[i]); t != nil {
+				more = " DiamondKube knows " + t.name + ". Run the wizard again to give it the exception it needs."
+			}
+			v.add(Warning, res.Name+" in "+res.Namespace+" can't restart", "It would be refused: "+strings.Join(why, "; ")+"."+more)
 		}
 		for _, g := range res.Runtime {
 			at := slices.IndexFunc(Guards, func(x Guard) bool { return x.ID == g.Guard })

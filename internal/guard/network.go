@@ -113,6 +113,8 @@ type Facts struct {
 	Seen    Seen
 	Network *Network
 	Images  ImageFacts
+	// Held are the exceptions that saved policies hold. The check uses those, not new ones.
+	Held *[]Exception
 }
 
 // Facts reads the evidence the choices need. It changes nothing.
