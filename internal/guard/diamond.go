@@ -145,7 +145,7 @@ var facets = []struct {
 	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
 		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
 	{Facet{ID: "network", Title: "Network", Limit: LevelBaseline, Why: "A hacked app can't reach the others, or send your data away.",
-		Goals: [3]string{"Every namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
+		Goals: [3]string{"Every app namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
 	{Facet{ID: "identity", Title: "Service identity", Limit: LevelZeroTrust, Why: "Services prove who they are, instead of trusting an address.",
 		Goals: [3]string{"Your apps are in a service mesh", "Calls must be encrypted", "Calls are denied unless allowed"}}, judgeIdentity},
 	{Facet{ID: "permissions", Title: "Permissions and secrets", Limit: LevelIntermediary, Why: "An app that is cluster admin can switch off everything else.",
@@ -523,6 +523,12 @@ func judgeRunning(ctx context.Context, v *view, f *Facet) error {
 
 var generatingGVR = schema.GroupVersionResource{Group: "policies.kyverno.io", Version: "v1", Resource: "generatingpolicies"}
 
+func letsEverythingOut(p networkingv1.NetworkPolicy) bool {
+	return slices.ContainsFunc(p.Spec.Egress, func(r networkingv1.NetworkPolicyEgressRule) bool {
+		return len(r.Ports) == 0 && slices.ContainsFunc(r.To, func(x networkingv1.NetworkPolicyPeer) bool { return x.IPBlock != nil && x.IPBlock.CIDR == "0.0.0.0/0" })
+	})
+}
+
 // denied tells whether a namespace refuses everything it doesn't list, coming in and going out.
 func denied(ps []networkingv1.NetworkPolicy) (in, out bool) {
 	everywhere := func(peers []networkingv1.NetworkPolicyPeer, ports []networkingv1.NetworkPolicyPort) bool {
@@ -555,8 +561,25 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		by[p.Namespace] = append(by[p.Namespace], p)
 	}
 	var in, out []string // still open
+	var opened, tools, free []string
+	spaces := 0
 	for _, ns := range v.spaces {
-		i, o := denied(by[ns])
+		if clusterSpace(ns) {
+			tools = append(tools, ns)
+			continue
+		}
+		spaces++
+		free = append(free, onNode(v.ws, ns)...)
+		// What you opened on purpose isn't a hole.
+		i, o := denied(slices.DeleteFunc(slices.Clone(by[ns]), func(p networkingv1.NetworkPolicy) bool {
+			if p.Name != outPolicy || !ours(&p) {
+				return false
+			}
+			if letsEverythingOut(p) {
+				opened = append(opened, ns)
+			}
+			return true
+		}))
 		if !i {
 			in = append(in, ns)
 		}
@@ -573,6 +596,16 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 	say(in, "Every namespace with apps refuses incoming connections by default.", "Anything in the cluster can connect to: %s.")
 	say(out, "Every namespace with apps refuses outgoing connections by default.", "Apps can connect to anything, including the internet, from: %s.")
+
+	if len(free) > 0 {
+		f.say(Gap, "No network rule applies to %s, because it uses its node's network. Turn that off in the app's settings.", few3(free))
+	}
+	if len(opened) > 0 {
+		f.say(Info, "You allowed connections to everything outside the cluster from: %s.", few3(opened))
+	}
+	if len(tools) > 0 {
+		f.say(Info, "The cluster's own tools have no network limits: %s.", few3(tools))
+	}
 
 	plugins, own := []string{}, 0
 	for _, x := range []struct {
@@ -608,14 +641,16 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		f.say(Gap, "A namespace you create tomorrow starts wide open.")
 	}
 	f.say(Info, "Not every cluster follows network rules. The wizard's last test tries real connections.")
-	if len(in)+len(out) == 0 && len(v.spaces) > 0 && future {
+	if len(in)+len(out)+len(free) == 0 && spaces > 0 && future {
 		f.Level = LevelBaseline
 		return nil
 	}
-	if len(in) > 0 {
-		f.Next = &Step{Text: "Stop namespaces from connecting to each other. The wizard doesn't limit outgoing connections yet.", Wizard: true,
-			Risk: "Network rules work at once, also on running apps. Undo is one click."}
+	if len(in)+len(out) == 0 && future {
+		f.Next = &Step{Text: "Take these apps off their node's network: " + few3(free) + ". The wizard can write the fix.", Wizard: true}
+		return nil
 	}
+	f.Next = &Step{Text: "Choose \"Deny by default\" for the network. It opens only what your apps need.", Wizard: true,
+		Risk: "Network rules work at once, also on running apps. The wizard watches them, and puts everything back if one breaks."}
 	return nil
 }
 

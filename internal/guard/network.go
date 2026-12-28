@@ -27,11 +27,12 @@ var meshes = []struct {
 	{"Linkerd", schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}},
 }
 
-// Network protection levels. Separate includes Cloud.
+// Network protection levels. Separate includes Cloud, and Deny includes both.
 const (
 	NetworkOff      = "Off"
 	NetworkCloud    = "Cloud"
 	NetworkSeparate = "Separate"
+	NetworkDeny     = "Deny"
 )
 
 const (
@@ -60,6 +61,13 @@ type NamespaceNetwork struct {
 	Cloud       bool      `json:"cloud"`
 	CloudWhy    string    `json:"cloudWhy,omitempty"` // why cloud credentials aren't blocked
 	Open        []Opening `json:"open"`
+	OnNode      []string  `json:"onNode,omitempty"` // apps that use their node's network, where no rule applies
+
+	Deny    bool     `json:"deny"` // refuses every outgoing connection that isn't listed
+	DenyWhy string   `json:"denyWhy,omitempty"`
+	Exits   []Exit   `json:"exits,omitempty"`
+	Outside bool     `json:"outside,omitempty"` // may connect to anything outside the cluster
+	Sites   []string `json:"sites,omitempty"`   // web addresses that its settings mention
 }
 
 type use struct{ from, why string } // from "" means everyone
@@ -72,10 +80,24 @@ type Network struct {
 	standard map[string]bool           // the ones in foreign that are ordinary Kubernetes rules
 	shared   map[string]string         // namespaces that something we can't pin down connects to
 	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
+
+	// The rest is only read for "deny by default".
+	spaces   []string            // every namespace
+	dns      []string            // the services that answer name lookups
+	dnsCache bool                // each node has its own DNS cache
+	api      []address           // where Kubernetes answers
+	onNode   map[string]bool     // services whose pods use their node's network
+	talks    map[string]string   // namespaces that use Kubernetes
+	wide     map[string]string   // namespaces that work with the whole cluster
+	mesh     string              // why a mesh stops us
+	future   bool                // Kyverno can add rules to new namespaces
+	outside  map[string][]string // web addresses that a namespace's settings mention
 }
 
 func newNetwork() *Network {
-	return &Network{map[string]corev1.Service{}, map[string][]use{}, map[string]string{}, map[string]bool{}, map[string]string{}, map[string]string{}}
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
+		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, talks: map[string]string{}, wide: map[string]string{},
+		outside: map[string][]string{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -92,8 +114,8 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 		return Facts{}, err
 	}
 	f := Facts{Seen: seen}
-	if ch.Network == NetworkCloud || ch.Network == NetworkSeparate {
-		if f.Network, err = c.network(ctx, ws); err != nil {
+	if ch.Network != NetworkOff && ch.Network != "" {
+		if f.Network, err = c.network(ctx, ws, ch.Network == NetworkDeny); err != nil {
 			return f, err
 		}
 	}
@@ -106,6 +128,13 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 	}
 	f.Images, err = c.imageFacts(ctx, ws, ch)
 	return f, err
+}
+
+func mentionedIn(ns string) string {
+	if ns == "" {
+		return " mentions it, and connects as its node."
+	}
+	return " in " + ns + " mentions it."
 }
 
 func (n *Network) use(ns, name, from, why string) {
@@ -123,7 +152,7 @@ func (n *Network) mentions(text, from, source string) {
 		parts := strings.Split(h, ".")
 		for i := range len(parts) - 1 {
 			if _, ok := n.services[parts[i+1]+"/"+parts[i]]; ok {
-				n.use(parts[i+1], parts[i], from, source+" in "+from+" mentions it.")
+				n.use(parts[i+1], parts[i], from, source+mentionedIn(from))
 			}
 		}
 	}
@@ -149,7 +178,7 @@ func str(o map[string]any, path ...string) string {
 	return s
 }
 
-func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) {
+func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Network, error) {
 	n := newNetwork()
 	all := metav1.ListOptions{}
 	// each lists an optional kind of object. A cluster without that kind has none.
@@ -190,7 +219,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 
 	// Network policies add up, so ours could loosen stricter ones. Leave those namespaces alone.
 	own := func(o unstructured.Unstructured) {
-		if o.GetLabels()[managedByLabel] != managedBy {
+		if !ours(&o) {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
@@ -266,7 +295,8 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 	// A mesh can carry connections over a port of its own, which our openings wouldn't include.
 	for _, m := range meshes {
 		if c.serves(m.gvr) {
-			n.shared[""] = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
+			n.mesh = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
+			n.shared[""] = n.mesh
 		}
 	}
 
@@ -324,7 +354,12 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 		if err != nil {
 			return nil, err
 		}
-		n.mentions(string(b), w.Namespace, w.Name)
+		from := w.Namespace
+		if host, _, _ := unstructured.NestedBool(w.Pod, "spec", "hostNetwork"); host {
+			from = "" // it connects as its node, which no rule can name
+		}
+		n.mentions(string(b), from, w.Name)
+		n.sites(string(b), w.Namespace)
 	}
 	cms, err := c.kube.CoreV1().ConfigMaps("").List(ctx, all)
 	if err != nil {
@@ -333,9 +368,26 @@ func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) 
 	for _, m := range cms.Items {
 		for _, k := range slices.Sorted(maps.Keys(m.Data)) {
 			n.mentions(m.Data[k], m.Namespace, "The settings "+m.Name)
+			n.sites(m.Data[k], m.Namespace)
+		}
+	}
+	if deny {
+		n.future = c.serves(generatingGVR)
+		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
+			return nil, err
 		}
 	}
 	return n, nil
+}
+
+// onNode names the apps of a namespace that use their node's network. Network policies skip those.
+func onNode(ws []Workload, ns string) (out []string) {
+	for _, w := range ws {
+		if host, _, _ := unstructured.NestedBool(w.Pod, "spec", "hostNetwork"); host && w.Namespace == ns {
+			out = append(out, w.Name)
+		}
+	}
+	return out
 }
 
 // networkFor works out the network limits for every namespace that has apps.
@@ -358,15 +410,35 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		return ""
 	}
-	last := ""
-	for _, w := range ws { // sorted by namespace
-		ns := w.Namespace
-		if ns == last {
+	var spaces []string
+	for _, w := range ws {
+		spaces = append(spaces, w.Namespace)
+	}
+	if c.Network == NetworkDeny {
+		spaces = append(spaces, n.spaces...) // the empty ones too, so that nothing starts open there
+	}
+	slices.Sort(spaces)
+	for _, ns := range slices.Compact(spaces) {
+		if clusterSpace(ns) {
 			continue
 		}
-		last = ns
-		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}}
-		if r.CloudWhy = reason(ns, n.foreign, n.cloud); r.CloudWhy == "" {
+		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns)}
+		if c.Network == NetworkDeny {
+			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, n.wide)
+			if r.DenyWhy == "" && len(n.dns) == 0 {
+				r.DenyWhy = "We couldn't find the service that looks up names, so every app would be cut off."
+			}
+			r.Sites = n.outside[ns]
+			if r.Deny = r.DenyWhy == ""; r.Deny {
+				r.Outside = slices.Contains(c.Outside, ns)
+				exits, o := n.exits(ns, r.Outside)
+				r.Exits = exits
+				ps = append(ps, o)
+			}
+		}
+		if r.CloudWhy = reason(ns, n.foreign, n.cloud); r.Deny {
+			r.Cloud = r.CloudWhy == ""
+		} else if r.CloudWhy == "" {
 			r.Cloud = true
 			ps = append(ps, networkPolicy(ns, cloudPolicy, map[string]any{
 				"podSelector": map[string]any{}, "policyTypes": []any{"Egress"},
@@ -377,18 +449,18 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				}}},
 			}))
 		}
-		if c.Network == NetworkSeparate {
+		if c.Network == NetworkSeparate || c.Network == NetworkDeny {
 			if r.SeparateWhy = reason(ns, n.foreign, n.shared); r.SeparateWhy == "" {
 				r.Separate = true
 				open, exceptions := n.openings(ns)
 				r.Open = open
 				// Exceptions go first, so that nothing is cut off in between.
 				ps = append(ps, exceptions...)
-				ps = append(ps, networkPolicy(ns, separatePolicy, map[string]any{
-					"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"},
-					"ingress": []any{map[string]any{"from": []any{map[string]any{"podSelector": map[string]any{}}}}},
-				}))
+				ps = append(ps, sameNamespace(ns))
 			}
+		}
+		if r.Deny {
+			ps = append(ps, denyAll(ns, r.Separate))
 		}
 		out = append(out, r)
 	}
@@ -423,15 +495,7 @@ func (n *Network) openings(ns string) ([]Opening, []*unstructured.Unstructured) 
 			rule["from"] = []any{map[string]any{"namespaceSelector": map[string]any{"matchExpressions": []any{
 				map[string]any{"key": "kubernetes.io/metadata.name", "operator": "In", "values": values}}}}}
 		}
-		var ports []any
-		for _, p := range s.Spec.Ports {
-			var target any = int64(p.TargetPort.IntVal)
-			if p.TargetPort.StrVal != "" {
-				target = p.TargetPort.StrVal
-			}
-			ports = append(ports, map[string]any{"port": target, "protocol": string(p.Protocol)})
-		}
-		if ports != nil {
+		if ports := podPorts(s); ports != nil {
 			rule["ports"] = ports
 		}
 		labels := map[string]any{}

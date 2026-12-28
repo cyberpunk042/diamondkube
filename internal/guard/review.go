@@ -104,7 +104,7 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 	}
 	reviewApps(v, p, ws, saved, live, broken)
 	if f.Network != nil {
-		for _, ns := range spacesWith(saved, separatePolicy, cloudPolicy) {
+		for _, ns := range spacesWith(saved, separatePolicy, cloudPolicy, denyPolicy) {
 			for _, k := range []string{"", ns} {
 				if why := f.Network.foreign[k]; why != "" && !f.Network.standard[k] {
 					v.add(Warning, ns+" has other network rules now", why+" Check that they are at least as strict.")
@@ -228,7 +228,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 	}
 	extra := 0
 	for k := range live {
-		if saved[k] == nil {
+		if saved[k] == nil && live[k].GetLabels()[generatedBy] != newSpaces && live[k].GetName() != pausePolicy {
 			extra++
 		}
 	}
@@ -259,12 +259,19 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			switch name {
 			case separatePolicy:
 				return ns + ": other namespaces can't connect", spaces[ns]
+			case denyPolicy:
+				return ns + ": connections are denied by default", spaces[ns]
+			case outPolicy:
+				return ns + ": apps can reach what they need", spaces[ns]
 			case cloudPolicy:
 				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
 			}
 			return ns + ": " + strings.TrimPrefix(name, openPrefix) + " can be reached from outside", spaces[ns]
 		}
 		title := o.GetAnnotations()["policies.kyverno.io/title"]
+		if o.GetKind() == "GeneratingPolicy" {
+			return title, true
+		}
 		if title == "" {
 			title = name
 		}
@@ -287,7 +294,7 @@ func lower(s string) string {
 // reviewNetwork looks for rules that undo ours. Kubernetes adds network rules together, so one
 // loose rule is enough.
 func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string]*unstructured.Unstructured) error {
-	spaces := spacesWith(saved, separatePolicy, cloudPolicy)
+	spaces := spacesWith(saved, separatePolicy, cloudPolicy, denyPolicy)
 	if len(spaces) == 0 {
 		return nil
 	}
@@ -301,6 +308,9 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 			continue
 		}
 		in, cloud := loosens(p)
+		if saved[k+denyPolicy] != nil && letsOut(p) {
+			v.add(Broken, p.Namespace+": outgoing connections are denied by default", "The network policy "+p.Name+" allows more of them again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
+		}
 		if in && saved[k+separatePolicy] != nil {
 			v.add(Broken, p.Namespace+": other namespaces can't connect", "The network policy "+p.Name+" lets them in again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
 		}
@@ -309,6 +319,23 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 		}
 	}
 	return nil
+}
+
+// missesRules reports whether a policy lacks an outgoing connection that the other one allows.
+func missesRules(want, have *unstructured.Unstructured) bool {
+	a, _, _ := unstructured.NestedSlice(want.Object, "spec", "egress")
+	b, _, _ := unstructured.NestedSlice(have.Object, "spec", "egress")
+	return slices.ContainsFunc(a, func(x any) bool { return !slices.ContainsFunc(b, func(y any) bool { return same(x, y) }) })
+}
+
+// letsOut reports whether a network policy allows connections to anything but its own namespace.
+func letsOut(p networkingv1.NetworkPolicy) bool {
+	if len(p.Spec.PolicyTypes) > 0 && !slices.Contains(p.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) {
+		return false
+	}
+	return slices.ContainsFunc(p.Spec.Egress, func(r networkingv1.NetworkPolicyEgressRule) bool {
+		return len(r.To) == 0 || slices.ContainsFunc(r.To, func(x networkingv1.NetworkPolicyPeer) bool { return x.IPBlock != nil || x.NamespaceSelector != nil })
+	})
 }
 
 func spacesWith(saved map[string]*unstructured.Unstructured, names ...string) []string {
@@ -458,11 +485,19 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		opening := strings.HasPrefix(name, openPrefix) && o.GetKind() == "NetworkPolicy"
 		switch {
 		case broken[k]:
+		case name == outPolicy && o.GetKind() == "NetworkPolicy" && (was != nil || live[k] != nil):
+			now := was
+			if now == nil {
+				now = live[k]
+			}
+			if missesRules(o, now) {
+				once(k, Warning, "Apps in "+ns+" may be cut off from something", "What they connect to, or the address of Kubernetes or of name lookups, isn't the same as when the limits were set. Run the wizard again.")
+			}
 		case was == nil && live[k] != nil: // counted as extra
 		case was == nil && o.GetKind() == "KubeArmorPolicy":
 			once("app "+app, Warning, app+" isn't limited while it runs", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && opening:
-			if saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil {
+			if at := "NetworkPolicy/" + ns + "/" + separatePolicy; saved[at] != nil || live[at] != nil {
 				service := strings.TrimPrefix(name, openPrefix)
 				once(k, Warning, service+" in "+ns+" may be out of reach", openingWhy(p, ns, service)+" That's new since you saved, so other namespaces are still refused.")
 			}

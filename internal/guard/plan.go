@@ -32,7 +32,7 @@ const (
 
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
-	"ImageValidatingPolicy": imagePolicyGVR}
+	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -41,13 +41,14 @@ var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system",
 type Choices struct {
 	Profile         string   `json:"profile"`
 	Strictness      string   `json:"strictness"`
-	Runtime         string   `json:"runtime"`         // KubeArmor: Off, Watch or Block. Empty means Off.
-	Network         string   `json:"network"`         // Off, Cloud or Separate. Empty means Off.
-	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
-	Images          string   `json:"images"`          // Off, Signed or Known. Empty means Off.
-	SignedPlaces    []string `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
-	SignKey         string   `json:"signKey"`         // the signer's public key, or
-	SignGitHub      string   `json:"signGitHub"`      // the GitHub account or repository that builds them
+	Runtime         string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
+	Network         string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
+	Outside         []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
+	AuditNamespaces []string `json:"auditNamespaces"`   // only report, never block, here
+	Images          string   `json:"images"`            // Off, Signed or Known. Empty means Off.
+	SignedPlaces    []string `json:"signedPlaces"`      // whose images must be signed, such as ghcr.io/acme/
+	SignKey         string   `json:"signKey"`           // the signer's public key, or
+	SignGitHub      string   `json:"signGitHub"`        // the GitHub account or repository that builds them
 }
 
 // Validate rejects unknown answers.
@@ -61,7 +62,7 @@ func (c Choices) Validate() error {
 	if !slices.Contains([]string{"", RuntimeOff, RuntimeWatch, RuntimeBlock}, c.Runtime) {
 		return fmt.Errorf("unknown runtime protection %q", c.Runtime)
 	}
-	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate}, c.Network) {
+	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
 	}
 	return nil
@@ -87,15 +88,18 @@ type WorkloadResult struct {
 
 // Plan is what would be applied, and its effect on current workloads.
 type Plan struct {
-	Choices  Choices            `json:"choices"`
-	Rules    []Rule             `json:"rules"`
-	Guards   []Guard            `json:"guards"`
-	Results  []WorkloadResult   `json:"results"`
-	Network  []NamespaceNetwork `json:"network"`
-	Blocked  int                `json:"blocked"`
-	Reported int                `json:"reported"`
-	Clean    int                `json:"clean"`
-	YAML     string             `json:"yaml"`
+	Choices Choices            `json:"choices"`
+	Rules   []Rule             `json:"rules"`
+	Guards  []Guard            `json:"guards"`
+	Results []WorkloadResult   `json:"results"`
+	Network []NamespaceNetwork `json:"network"`
+	// Future means that namespaces created later deny connections by default too.
+	Future    bool   `json:"future"`
+	FutureWhy string `json:"futureWhy,omitempty"`
+	Blocked   int    `json:"blocked"`
+	Reported  int    `json:"reported"`
+	Clean     int    `json:"clean"`
+	YAML      string `json:"yaml"`
 	// Digest identifies this exact plan and effect. Apply refuses any other.
 	Digest string `json:"digest"`
 
@@ -124,6 +128,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		return nil, err
 	}
 	sort.Strings(c.AuditNamespaces)
+	if slices.Sort(c.Outside); c.Network != NetworkDeny {
+		c.Outside = nil
+	}
 	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, places: f.Images.Places, audit: map[string][]string{}}
 
 	broken := make([][]string, len(ws))
@@ -188,6 +195,16 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	}
 	network, ps := networkFor(ws, c, f.Network)
 	p.Network, p.policies = network, append(p.policies, ps...)
+	if c.Network == NetworkDeny && f.Network != nil && slices.ContainsFunc(network, func(n NamespaceNetwork) bool { return n.Deny }) {
+		p.FutureWhy = "This version of Kyverno can't add rules to new namespaces."
+		if f.Network.future {
+			o, err := f.Network.forNewNamespaces()
+			if err != nil {
+				return nil, err
+			}
+			p.Future, p.FutureWhy, p.policies = true, "", append(p.policies, o)
+		}
+	}
 
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)

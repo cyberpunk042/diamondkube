@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. The global rules of Calico and Cilium, and the service mesh, don't yet. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -28,6 +28,9 @@ The request, word for word, and where this plan answers it.
 | In your words | Answer |
 |---|---|
 | "the default is to have a default-deny-all on every namespaces" | [The network](#the-network), leap 2 |
+| "All at once" | All app namespaces close in one step. [The network](#the-network) |
+| "we do not add a rule to the systems namespace I think only the apps ones no ?" | Right, only the app ones. [System namespaces](#system-namespaces) |
+| "if you tell me that a full zero-trust would also deny system namespace and require the many exceptions such as DNS then we can consider it where appropriated" | A separate step that you choose, at zero trust only. [System namespaces](#system-namespaces) |
 | "with calico I think we can have a global rule ?" | Yes. [The network](#the-network) |
 | "we have to detect and adjust" | [Detect and adjust](#detect-and-adjust), leap 1 |
 | "there is also istio to cover when present or equivalent which require its own safety rules" | [The service mesh](#the-service-mesh), leap 2 |
@@ -54,7 +57,7 @@ So DiamondKube shows eight facets, and one level for each. **The level of your c
 | **2. Images** (Kyverno) | Fixed versions | Only from places you know | Only signed by you |
 | **3. Vulnerabilities** (Trivy Operator or Kubescape) | You know what's in your running pods | Alerts on those being exploited now | Images with one of those can't start |
 | **4. Running apps** (KubeArmor) | Watch | Block stolen credentials and dropped tools | Also block shells and package managers |
-| **5. Network** (your network plugin) | Every app namespace, today's and tomorrow's, denies everything by default, in and out. You open what each namespace needs | Opened for each app and port, and only to the internet addresses it needs | System namespaces too, one at a time |
+| **5. Network** (your network plugin) | Every app namespace, today's and tomorrow's, denies everything by default, in and out. You open what each namespace needs | Opened for each app and port, and only to the internet addresses it needs | System namespaces too, if you choose to, with exceptions such as DNS |
 | **6. Service identity** (Istio, Linkerd) | Services can encrypt | They must encrypt | Every call is denied unless that service is allowed |
 | **7. Permissions and secrets** (Kubernetes) | No app is cluster admin | Apps get no Kubernetes token unless they use it | Each app has only the permissions it uses. Secrets are encrypted at rest |
 | **8. Watching** (Prometheus, Grafana, Slack, Resend) | A saved setup and a check you run | A check that runs by itself, and alerts | Also an alert when the watching stops |
@@ -91,13 +94,14 @@ Every facet follows the same steps:
 
 ## The network
 
-### Three gaps today
+### What works now
 
-Planning this showed what the wizard doesn't do yet:
+With **Deny by default**, the wizard closes every app namespace in one step, in and out, and opens what the apps need. Kyverno does the same for namespaces created later. It uses ordinary network rules, so it works with every plugin that obeys them.
 
-1. It limits **incoming** traffic between namespaces. Outgoing traffic is open, except to the cloud's credentials address.
-2. It covers the namespaces that have apps **on the day you run it**. A namespace created tomorrow has no protection.
-3. It doesn't look for a service mesh. In Istio's ambient mode, traffic arrives on port 15008, and the wizard's rules wouldn't let it in from other namespaces. **Until leap 2, the wizard doesn't separate namespaces on a cluster with a mesh.** It says so in the preview.
+Two gaps are left:
+
+1. **Calico, Cilium and the cluster-wide standard aren't used yet.** On Calico, ordinary rules work, but there's no global rule and no way to see first what would be blocked. On Cilium, the wizard leaves things open, because ordinary rules there can cut apps off from Kubernetes.
+2. **A service mesh needs its own rules.** In Istio's ambient mode, traffic arrives on port 15008, and the wizard's rules wouldn't let it in from other namespaces. **Until leap 2, the wizard doesn't separate namespaces on a cluster with a mesh.** It says so in the preview.
 
 ### One goal, a different way for each cluster
 
@@ -112,9 +116,19 @@ Planning this showed what the wizard doesn't do yet:
 So yes, Calico has a global rule. Two warnings from its own documentation shape this design:
 
 - **Don't apply it to everything at once.** Calico gives a policy that selects every pod as an example of what *not* to do, because it can break the cluster. Its recommended version leaves out the system namespaces.
-- **Allow first, test second, deny last.**
+- **Allow first, test second, deny last.** This is also how the wizard turns its rules on.
 
-"Every namespaces" is still the goal. App namespaces come first. System namespaces are the last step of zero trust, one at a time, each with its own preview and undo. Until then the diamond shows them as open, and doesn't hide them.
+### System namespaces
+
+**No network rules go there.** `kube-system` answers the name lookups of every app. One missing exception could stop the whole cluster.
+
+Full zero trust does include them, so it becomes a separate step that you choose, never part of the normal setup:
+
+- Only at the zero trust level, one namespace at a time, each with its own preview and undo.
+- With the exceptions each part needs, such as DNS, the Kubernetes API, metrics and Kyverno's own webhooks.
+- **It can't cover everything.** Many system parts use their node's own network, and network rules don't apply there. The diamond will say which ones.
+
+Until then the diamond shows them as open, and doesn't hide them.
 
 The new cluster-wide standard is in beta (`v1beta1`). DiamondKube will use it only when you choose it, and use Calico's or Cilium's own policies by default.
 
@@ -312,10 +326,9 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 
 The plan assumes these. Each can still change.
 
-1. **System namespaces are denied last,** not on day one, because Calico warns that it can break the cluster.
-2. **The watcher is optional.** Without it, DiamondKube puts no program of its own in your cluster.
-3. **Trivy Operator is the scanner it offers** when there's none.
-4. **The three levels replace Development, Staging and Production** as the main question. Those names mix up where a cluster is used with how strict it should be.
+1. **The watcher is optional.** Without it, DiamondKube puts no program of its own in your cluster.
+2. **Trivy Operator is the scanner it offers** when there's none.
+3. **The three levels replace Development, Staging and Production** as the main question. Those names mix up where a cluster is used with how strict it should be.
 
 ## Sources
 

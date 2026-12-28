@@ -11,7 +11,7 @@ const state = {
   diamond: null, facet: null,
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', outside: [] },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   file: null, savedTo: '', exported: null, // the file with your setup
   signer: 'key', // how images are signed: key or github
@@ -24,7 +24,7 @@ history.replaceState(null, '', location.pathname); // keep the token out of the 
 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
 
-const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces' };
+const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces', Deny: 'Deny by default' };
 
 const IMAGES = { Off: 'Any image', Signed: 'Check signatures', Known: 'Only known places' };
 
@@ -118,7 +118,8 @@ function choose() {
     + group('network', 'Who may apps talk to?', [
       ['Off', 'Off', 'Adds no limits.'],
       ['Cloud', NETWORK.Cloud, 'Apps can’t ask your cloud provider for the node’s credentials.'],
-      ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.']])
+      ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.'],
+      ['Deny', NETWORK.Deny, 'Refuses every connection, in and out, and opens only what your apps need. Every app namespace at once, and new ones too.']])
     + group('images', 'Which images may run?', [
       ['Off', IMAGES.Off, 'Doesn’t check who made an image.'],
       ['Signed', IMAGES.Signed, 'Your own images must carry your signature. You pick which ones are yours.'],
@@ -171,9 +172,27 @@ function networking(w) {
   const line = (title, on, text) => `<div class="py-3 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
     <h4 class="font-semibold text-sm">${title}</h4>${on ? chip('green', 'Enforced') : chip('grey', 'Off here')}</div><p class="text-sm text-slate-400 mt-1">${text}</p></div>`;
   const open = n.open.map(o => `<span class="block mt-1"><span class="font-mono text-cyan-300">${esc(o.service)}</span> stays open to ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}. ${esc(o.why)}</span>`).join('');
+  if (n.onNode?.includes(w.name)) return '<h3 class="label mt-6 pt-5 border-t border-slate-800">Network</h3><p class="text-sm text-amber-200 mt-3">This app uses its node’s network, so no network rule can limit it. Remove <span class="font-mono">hostNetwork</span> first.</p>';
   return `<h3 class="label mt-6 pt-5 border-t border-slate-800">Network, for all of ${esc(n.namespace)}</h3>`
-    + '<div>' + (state.choices.network === 'Separate' ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
+    + '<div>' + (['Separate', 'Deny'].includes(state.choices.network) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
+    + (state.choices.network === 'Deny' ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed under “Connections” above.' : esc(n.denyWhy)) : '')
     + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
+}
+
+// Deny by default: what stays open for each namespace, and whether it may leave the cluster.
+function connections() {
+  const p = state.plan;
+  if (state.choices.network !== 'Deny') return '';
+  const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
+  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
+    <p class="text-sm text-slate-400 mt-1">Below is what stays open. The cluster’s own namespaces, such as kube-system, get no network rules. ${p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')}</p>
+    <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
+        <span class="flex flex-wrap gap-2">${n.sites?.length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
+      ${n.onNode ? `<p class="text-sm text-amber-200 mt-3">These use their node’s network, so no rule can limit them: ${esc(n.onNode.join(', '))}.</p>` : ''}
+      ${n.deny ? `<h4 class="label mt-4">May connect to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.exits.map(x => `<li><span class="text-slate-100">${esc(x.to)}.</span> <span class="text-slate-400">${esc(x.why)}</span></li>`).join('')}</ul>` : `<p class="text-sm text-slate-300 mt-3">Outgoing stays open. ${esc(n.denyWhy)}</p>`}
+      ${n.separate ? `<h4 class="label mt-4">Accepts connections to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.open.map(o => `<li><span class="text-slate-100">${esc(o.service)}, from ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('') || '<li>Nothing from other namespaces</li>'}</ul>` : `<p class="text-sm text-slate-300 mt-3">Incoming stays open. ${esc(n.separateWhy)}</p>`}
+      ${n.deny ? `${n.sites?.length ? `<p class="text-sm text-amber-200 mt-4 break-words">Its settings mention ${esc(n.sites.slice(0, 5).join(', '))}${n.sites.length > 5 ? ` and ${n.sites.length - 5} more` : ''}. If an app really connects there, allow it.</p>` : ''}
+      <button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}</details>`).join('')}</div></div>`;
 }
 
 const fixFor = w => state.fixes?.find(f => f.namespace === w.namespace && f.kind === w.kind && f.name === w.name);
@@ -213,7 +232,7 @@ function preview() {
   return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar()
     + (p.blocked ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
-    + (state.choices.network === 'Off' ? '' : '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. If something stops working, use Undo.</p>')
+    + (state.choices.network === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
@@ -332,7 +351,7 @@ function exportIt() {
           : `<button data-do="exportNow" class="btn-main mt-4">Write ${count(todo.length, 'file', 'files')}</button><p class="text-xs text-slate-400 mt-2 break-words">To ${esc(x.path)}</p>`}`}</div>`;
 }
 
-const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
 
 function reportText() {
   const p = state.plan, t = tally();
@@ -425,6 +444,13 @@ const ACTIONS = {
   audit: d => {
     const a = state.choices.auditNamespaces;
     state.choices.auditNamespaces = a.includes(d.ns) ? a.filter(n => n !== d.ns) : [...a, d.ns];
+    const keep = state.picked;
+    run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
+  },
+  outside: d => {
+    const a = state.choices.outside || [];
+    state.space = d.ns; // stays open while the preview changes
+    state.choices.outside = a.includes(d.ns) ? a.filter(n => n !== d.ns) : [...a, d.ns];
     const keep = state.picked;
     run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
   },

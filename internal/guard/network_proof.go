@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -20,6 +21,7 @@ import (
 
 const (
 	testPrefix = "diamondkube-test-"
+	testLabel  = "diamondkube-test" // on a test namespace that must look like anyone's
 	// The digest matters: the image rules make an exception for exactly this image.
 	proberImage     = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 	maxTestedSpaces = 10
@@ -38,6 +40,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		return nil, err
 	}
 	separate, cloud, public := map[string]bool{}, map[string]bool{}, map[string][]labels.Selector{}
+	deny, opened := map[string]bool{}, map[string]bool{}
 	var spaces []string
 	for _, p := range l.Items {
 		if !slices.Contains(spaces, p.Namespace) {
@@ -46,6 +49,10 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		switch {
 		case p.Name == separatePolicy:
 			separate[p.Namespace] = true
+		case p.Name == denyPolicy:
+			deny[p.Namespace] = true
+		case p.Name == outPolicy: // an opening to everything outside covers our test pod's address too
+			opened[p.Namespace] = letsEverythingOut(p)
 		case p.Name == cloudPolicy:
 			cloud[p.Namespace] = true
 		case len(p.Spec.Ingress) == 1 && len(p.Spec.Ingress[0].From) == 0:
@@ -65,8 +72,10 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 	}
 	clean()
 	defer clean()
-	ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
+	testSpace := func(labels map[string]string) (*corev1.Namespace, error) {
+		return c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: labels}}, metav1.CreateOptions{})
+	}
+	ns, err := testSpace(map[string]string{managedByLabel: managedBy})
 	if err != nil {
 		return nil, fmt.Errorf("create a test namespace: %w", err)
 	}
@@ -83,6 +92,18 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		return nil, fmt.Errorf("the test pod has no working network, so a test would prove nothing: %w", err)
 	}
 	hasCloud, _ := c.connects(ctx, outside, cloudAddress, 80)
+	// Something that answers, for the namespaces that may not connect out. Another pod shows that it does.
+	var answers *target
+	if len(deny) > 0 {
+		s, err := c.listener(ctx, ns.Name)
+		if err != nil {
+			return nil, fmt.Errorf("the test pod that answers didn't start: %w", err)
+		}
+		answers = &target{"", s.Status.PodIP, testPort}
+		if ok, err := c.connects(ctx, outside, answers.ip, answers.port); !ok {
+			return nil, fmt.Errorf("the test pod doesn't answer, so a test would prove nothing: %w", err)
+		}
+	}
 
 	var wg sync.WaitGroup
 	results := make([][]Proof, len(spaces))
@@ -98,10 +119,85 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 				return
 			}
 			results[i] = c.attackNetwork(ctx, base, outside, api.Spec.ClusterIP, separate[ns], cloud[ns], hasCloud, public[ns])
+			if deny[ns] {
+				results[i] = append(results[i], c.attackOut(ctx, ns, *answers, opened[ns]))
+			}
 		})
+	}
+	if len(deny) > 0 {
+		p, err := c.tryNewNamespace(ctx, outside, *answers, testSpace)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, p)
 	}
 	wg.Wait()
 	return slices.Concat(results...), nil
+}
+
+const testPort = 8080
+
+// listener starts a pod that accepts connections and says nothing.
+func (c *Cluster) listener(ctx context.Context, ns string) (*corev1.Pod, error) {
+	return c.testPod(ctx, ns, "nc", "-lk", "-p", strconv.Itoa(testPort), "-e", "true")
+}
+
+// connectsOut tells whether a pod still gets out, after giving a new rule time to reach its node.
+func (c *Cluster) connectsOut(ctx context.Context, p Proof, from *corev1.Pod, to target) Proof {
+	for try := range 6 {
+		if try > 0 {
+			time.Sleep(2 * time.Second)
+		}
+		ok, err := c.connects(ctx, from, to.ip, to.port)
+		switch {
+		case ok:
+			continue
+		case isRefusal(err):
+			p.Outcome, p.Detail = "blocked", "A pod without our rules can connect there. A pod in this namespace can't."
+		default:
+			p.Outcome, p.Detail = "invalid", "The test couldn't finish: "+shorten(err.Error())
+		}
+		return p
+	}
+	p.Outcome, p.Detail = "allowed", "It connected. Either another network policy allows it, or your cluster's network doesn't support them."
+	return p
+}
+
+func (c *Cluster) attackOut(ctx context.Context, ns string, to target, opened bool) Proof {
+	p := Proof{Namespace: ns, Rule: "out", Name: "Send data out of the namespace"}
+	if opened {
+		p.Outcome, p.Detail = "not-tested", "You allowed connections to everything outside the cluster here."
+		return p
+	}
+	from, err := c.prober(ctx, ns)
+	if err != nil {
+		p.Outcome, p.Detail = "invalid", "The test pod didn't start: "+shorten(err.Error())
+		return p
+	}
+	return c.connectsOut(ctx, p, from, to)
+}
+
+// tryNewNamespace makes a namespace the way anyone would, and sees whether it starts closed.
+func (c *Cluster) tryNewNamespace(ctx context.Context, outside *corev1.Pod, to target, create func(map[string]string) (*corev1.Namespace, error)) ([]Proof, error) {
+	if !c.serves(generatingGVR) {
+		return nil, nil
+	}
+	if _, err := c.dyn.Resource(generatingGVR).Get(ctx, newSpaces, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	p := Proof{Namespace: "a new namespace", Rule: "new", Name: "Send data out of a namespace created just now"}
+	ns, err := create(map[string]string{testLabel: "yes"})
+	if err != nil {
+		return nil, fmt.Errorf("create a test namespace: %w", err)
+	}
+	from, err := c.prober(ctx, ns.Name)
+	if err != nil {
+		p.Outcome, p.Detail = "invalid", "The test pod didn't start: "+shorten(err.Error())
+		return []Proof{p}, nil
+	}
+	return []Proof{c.connectsOut(ctx, p, from, to)}, nil
 }
 
 func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1.Pod, api string, separate, cloud, hasCloud bool, public []labels.Selector) (out []Proof) {
@@ -240,9 +336,13 @@ func ready(p *corev1.Pod) bool {
 
 // prober starts a small pod that can try connections. It meets every rule and stops by itself.
 func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
+	return c.testPod(ctx, ns, "sleep", "240")
+}
+
+func (c *Cluster) testPod(ctx context.Context, ns string, command ...any) (*corev1.Pod, error) {
 	spec := compliantPod()
 	ct := spec["containers"].([]any)[0].(map[string]any)
-	ct["image"], ct["command"] = proberImage, []any{"sleep", "240"}
+	ct["image"], ct["command"] = proberImage, command
 	// With too little processor time, a slow start could look like a refused connection.
 	ct["resources"].(map[string]any)["limits"] = map[string]any{"cpu": "500m", "memory": "32Mi"}
 	spec["automountServiceAccountToken"] = false
@@ -304,12 +404,12 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 			errs = append(errs, c.kube.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
 		}
 	}
-	nss, err := c.kube.CoreV1().Namespaces().List(ctx, o)
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
 	}
 	for _, n := range nss.Items {
-		if strings.HasPrefix(n.Name, testPrefix) {
+		if strings.HasPrefix(n.Name, testPrefix) && (n.Labels[managedByLabel] == managedBy || n.Labels[testLabel] != "") {
 			errs = append(errs, c.kube.CoreV1().Namespaces().Delete(ctx, n.Name, metav1.DeleteOptions{}))
 		}
 	}

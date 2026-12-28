@@ -151,6 +151,7 @@ These use standard Kubernetes network policies, so they need no extra tool. Your
 |---|---|
 | Protect cloud keys | Apps can't reach `169.254.169.254`, where cloud providers hand out the node's credentials |
 | Separate namespaces | Also refuses connections from other namespaces |
+| Deny by default | Refuses every connection of every app namespace, in and out. Then opens what the apps need. New namespaces start closed too |
 
 A connection from outside a namespace stays open if the wizard finds evidence for it:
 
@@ -167,6 +168,29 @@ The wizard leaves a namespace alone, and says why, in these cases:
 - **Prometheus collects metrics from it**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
 - **The cluster has Istio or Linkerd.** A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [The plan](docs/plan.md#the-service-mesh) covers this.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
+
+### Deny by default
+
+All app namespaces close in one step. Before anything changes, the preview lists for each namespace what stays open, and why:
+
+| An app may connect to | When |
+|---|---|
+| Its own namespace | Always |
+| Name lookups | Always, but only to the cluster's own DNS service |
+| An app in another namespace | Its settings, or a config map in its namespace, mention that address |
+| Kubernetes itself | Its service account has permissions there |
+| Everything outside the cluster | Only if you allow it for that namespace. If its settings mention a website, the preview says so |
+
+**Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
+
+**New namespaces close by themselves,** a few seconds after they're created. Kyverno adds the rules. This needs a Kyverno version with `GeneratingPolicy`. If yours doesn't have it, the preview says so.
+
+These stay open, and the preview or the home screen says so:
+
+- **The cluster's own namespaces,** such as `kube-system`, and those of well-known tools, such as `cert-manager` and `ingress-nginx`. Rules there could break the whole cluster.
+- **Outgoing connections of apps with permissions in the whole cluster,** and of namespaces that already have network policies.
+- **Apps that use their node's network.** No network policy applies to those.
+- **Everything, on clusters with Istio, Linkerd or Cilium.** They need their own kind of rule, which is still to come.
 
 **There's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
@@ -261,8 +285,11 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - KubeArmor can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
-- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's or Istio's own route types. "Separate namespaces" would cut those off.
-- Network limits cover connections into a namespace and to the cloud's credentials. Apps can still connect to each other inside a namespace, and out to the internet.
+- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's or Istio's own route types. "Separate namespaces" and "Deny by default" would cut those off.
+- Apps can always connect to each other inside a namespace. Outgoing connections are only limited with "Deny by default".
+- "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind.
+- The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.
+- An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
 - On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
 - Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
 - The Nirmata agent isn't supported yet.

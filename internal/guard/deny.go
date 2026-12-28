@@ -1,0 +1,413 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+)
+
+// "Deny by default": every app namespace refuses all connections, in and out, and then a second
+// set of rules opens what the apps need. The cluster's own namespaces get no network rules,
+// because cutting off name lookups or metrics there would break every app at once.
+
+const (
+	denyPolicy  = policyPrefix + "deny-all"
+	outPolicy   = policyPrefix + "allow-out"
+	newSpaces   = policyPrefix + "new-namespaces"
+	pausePolicy = policyPrefix + "while-applying"
+
+	// Kyverno puts its own mark on what it generates, and the generating policy's name here.
+	generatedBy = "generate.kyverno.io/policy-name"
+
+	localDNS = "169.254.20.10" // the usual address of a DNS cache on each node
+)
+
+// Exit is somewhere that a namespace may connect to.
+type Exit struct {
+	To  string `json:"to"`
+	Why string `json:"why"`
+}
+
+// Namespaces of the cluster's own parts, and of tools that work for the whole cluster.
+var (
+	clusterSpaces = append(slices.Clone(systemNamespaces), "argocd", "cert-manager", "external-dns", "external-secrets", "flux-system",
+		"gatekeeper-system", "ingress-nginx", "istio-system", "keda", "longhorn-system", "metallb-system", "nirmata", "rook-ceph",
+		"tigera-operator", "traefik", "trivy-system")
+	clusterPrefixes = []string{"calico-", "cilium", "gke-", "gmp-", "kube-", "linkerd", "openshift-"}
+)
+
+func clusterSpace(ns string) bool {
+	return slices.Contains(clusterSpaces, ns) || ns == "openshift" || slices.ContainsFunc(clusterPrefixes, func(p string) bool { return strings.HasPrefix(ns, p) })
+}
+
+func ours(o interface{ GetLabels() map[string]string }) bool {
+	l := o.GetLabels()
+	return l[managedByLabel] == managedBy || l[generatedBy] == newSpaces
+}
+
+var website = regexp.MustCompile(`https?://([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.([a-zA-Z]{2,}))`)
+
+// sites finds web addresses outside the cluster in some text.
+func (n *Network) sites(text, ns string) {
+	for _, m := range website.FindAllStringSubmatch(text, -1) {
+		host := strings.ToLower(m[1])
+		parts := strings.Split(host, ".")
+		if _, inside := n.services[parts[1]+"/"+parts[0]]; inside || slices.Contains([]string{"local", "svc", "internal", "localhost", "test", "example"}, strings.ToLower(m[2])) {
+			continue
+		}
+		if !slices.Contains(n.outside[ns], host) {
+			n.outside[ns] = append(n.outside[ns], host)
+		}
+	}
+}
+
+// denyFacts reads what only "deny by default" needs.
+func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods []corev1.Pod) error {
+	all := metav1.ListOptions{}
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, all)
+	if err != nil {
+		return fmt.Errorf("list namespaces: %w", err)
+	}
+	for _, x := range nss.Items {
+		if x.DeletionTimestamp == nil && !strings.HasPrefix(x.Name, testPrefix) {
+			n.spaces = append(n.spaces, x.Name)
+		}
+	}
+
+	for _, k := range slices.Sorted(maps.Keys(n.services)) {
+		s := n.services[k]
+		if len(s.Spec.Selector) > 0 && slices.ContainsFunc(s.Spec.Ports, func(p corev1.ServicePort) bool { return p.Port == 53 && p.Protocol == corev1.ProtocolUDP }) {
+			n.dns = append(n.dns, k)
+		}
+		sel := labels.SelectorFromSet(s.Spec.Selector)
+		n.onNode[k] = len(s.Spec.Selector) > 0 && slices.ContainsFunc(pods, func(p corev1.Pod) bool {
+			return p.Namespace == s.Namespace && p.Spec.HostNetwork && sel.Matches(labels.Set(p.Labels))
+		})
+	}
+	n.dnsCache = slices.ContainsFunc(pods, func(p corev1.Pod) bool { return p.Labels["k8s-app"] == "node-local-dns" })
+
+	// Where Kubernetes itself answers. The rules see the real address on most clusters, and the
+	// service's address on some.
+	es, err := c.kube.DiscoveryV1().EndpointSlices("default").List(ctx, metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=kubernetes"})
+	if err != nil {
+		return fmt.Errorf("find the Kubernetes API: %w", err)
+	}
+	add := func(ip string, port int32) {
+		if a := (address{ip, port}); ip != "" && ip != corev1.ClusterIPNone && !slices.Contains(n.api, a) {
+			n.api = append(n.api, a)
+		}
+	}
+	if s, ok := n.services["default/kubernetes"]; ok {
+		for _, p := range s.Spec.Ports {
+			add(s.Spec.ClusterIP, p.Port)
+		}
+	}
+	for _, e := range es.Items {
+		for _, p := range e.Ports {
+			for _, x := range e.Endpoints {
+				for _, ip := range x.Addresses {
+					add(ip, *p.Port)
+				}
+			}
+		}
+	}
+	slices.SortFunc(n.api, func(a, b address) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+
+	crbs, err := c.kube.RbacV1().ClusterRoleBindings().List(ctx, all)
+	if err != nil {
+		return fmt.Errorf("list cluster role bindings: %w", err)
+	}
+	rbs, err := c.kube.RbacV1().RoleBindings("").List(ctx, all)
+	if err != nil {
+		return fmt.Errorf("list role bindings: %w", err)
+	}
+	account := func(s rbacv1.Subject, ns string) string {
+		if s.Kind == rbacv1.ServiceAccountKind {
+			if s.Namespace != "" {
+				ns = s.Namespace
+			}
+			return ns + "/" + s.Name
+		}
+		if s.Kind == rbacv1.GroupKind {
+			if g, ok := strings.CutPrefix(s.Name, "system:serviceaccounts:"); ok {
+				return g + "/*"
+			}
+		}
+		return ""
+	}
+	some, everywhere := map[string]bool{}, map[string]bool{}
+	for _, b := range crbs.Items {
+		for _, s := range b.Subjects {
+			everywhere[account(s, "")] = true
+		}
+	}
+	for _, b := range rbs.Items {
+		for _, s := range b.Subjects {
+			some[account(s, b.Namespace)] = true
+		}
+	}
+	for _, w := range ws {
+		name := str(w.Pod, "spec", "serviceAccountName")
+		if name == "" {
+			name = "default"
+		}
+		me, group := w.Namespace+"/"+name, w.Namespace+"/*"
+		if everywhere[me] || everywhere[group] {
+			n.wide[w.Namespace] = w.Name + " has permissions in the whole cluster, so it may connect to anything in it."
+		} else if some[me] || some[group] {
+			n.talks[w.Namespace] = w.Name + " has permission to use Kubernetes."
+		}
+	}
+	return nil
+}
+
+type address struct {
+	ip   string
+	port int32
+}
+
+func (a address) cidr() string {
+	if strings.Contains(a.ip, ":") {
+		return a.ip + "/128"
+	}
+	return a.ip + "/32"
+}
+
+func block(cidr string, except ...any) map[string]any {
+	b := map[string]any{"cidr": cidr}
+	if len(except) > 0 {
+		b["except"] = except
+	}
+	return map[string]any{"ipBlock": b}
+}
+
+func port(p any, protocol string) map[string]any {
+	return map[string]any{"port": p, "protocol": protocol}
+}
+
+// podPorts returns the ports of a service as its pods see them.
+func podPorts(s corev1.Service) []any {
+	var out []any
+	for _, p := range s.Spec.Ports {
+		var target any = int64(p.TargetPort.IntVal)
+		if p.TargetPort.StrVal != "" {
+			target = p.TargetPort.StrVal
+		}
+		out = append(out, port(target, string(p.Protocol)))
+	}
+	return out
+}
+
+// reach allows connections to the pods behind a service.
+func (n *Network) reach(k string) map[string]any {
+	s := n.services[k]
+	labels := map[string]any{}
+	for k, v := range s.Spec.Selector {
+		labels[k] = v
+	}
+	to := []any{map[string]any{
+		"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": s.Namespace}},
+		"podSelector":       map[string]any{"matchLabels": labels}}}
+	if n.onNode[k] { // no rule can name a pod that uses its node's network
+		to = append(to, block("0.0.0.0/0"), block("::/0"))
+	}
+	r := map[string]any{"to": to}
+	if ports := podPorts(s); ports != nil {
+		r["ports"] = ports
+	}
+	return r
+}
+
+// basics are what every app needs: its own namespace, name lookups, and Kubernetes if api is set.
+func (n *Network) basics(api bool) []any {
+	rules := []any{map[string]any{"to": []any{map[string]any{"podSelector": map[string]any{}}}}}
+	var direct []any
+	for _, k := range n.dns {
+		rules = append(rules, n.reach(k))
+		if ip := n.services[k].Spec.ClusterIP; ip != "" && ip != corev1.ClusterIPNone {
+			direct = append(direct, block(address{ip: ip}.cidr()))
+		}
+	}
+	if n.dnsCache {
+		direct = append(direct, block(localDNS+"/32"))
+	}
+	if direct != nil {
+		rules = append(rules, map[string]any{"to": direct, "ports": []any{port(int64(53), "UDP"), port(int64(53), "TCP")}})
+	}
+	if api {
+		for _, a := range n.api {
+			rules = append(rules, map[string]any{"to": []any{block(a.cidr())}, "ports": []any{port(int64(a.port), "TCP")}})
+		}
+	}
+	return rules
+}
+
+// exits returns the rules for what a namespace may connect to, and the same in words.
+func (n *Network) exits(ns string, open bool) ([]Exit, *unstructured.Unstructured) {
+	out := []Exit{{"Its own namespace", "Apps in one namespace usually belong together."}, {"Name lookups", "Every connection starts with one. Only the cluster's own service is allowed."}}
+	api := n.talks[ns] != "" && len(n.api) > 0
+	if api {
+		out = append(out, Exit{"Kubernetes", n.talks[ns]})
+	}
+	rules := n.basics(api)
+	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
+		s, ok := n.services[k]
+		if !ok || len(s.Spec.Selector) == 0 || s.Namespace == ns {
+			continue
+		}
+		for _, u := range n.uses[k] {
+			if u.from == ns {
+				out = append(out, Exit{s.Name + " in " + s.Namespace, u.why})
+				rules = append(rules, n.reach(k))
+			}
+		}
+	}
+	if why := n.cloud[ns]; why != "" {
+		out = append(out, Exit{"The cloud's credentials", why})
+		rules = append(rules, map[string]any{"to": []any{block(cloudAddress + "/32"), block("169.254.169.252/32")}})
+	}
+	if open {
+		out = append(out, Exit{"Everything outside the cluster", "You allowed it. Only the cloud's credentials stay out of reach."})
+		rules = append(rules, map[string]any{"to": []any{block("0.0.0.0/0", cloudAddress+"/32"), block("::/0", cloudAddress6+"/128")}})
+	}
+	return out, networkPolicy(ns, outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules})
+}
+
+// pause allows everything in a namespace while other rules come or go.
+func pause(ns string) *unstructured.Unstructured {
+	return networkPolicy(ns, pausePolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"},
+		"ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
+}
+
+func denyAll(ns string, in bool) *unstructured.Unstructured {
+	types := []any{"Ingress", "Egress"}
+	if !in {
+		types = types[1:]
+	}
+	return networkPolicy(ns, denyPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": types})
+}
+
+func sameNamespace(ns string) *unstructured.Unstructured {
+	return networkPolicy(ns, separatePolicy, map[string]any{
+		"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"},
+		"ingress": []any{map[string]any{"from": []any{map[string]any{"podSelector": map[string]any{}}}}},
+	})
+}
+
+// forNewNamespaces has Kyverno give each namespace created from now on the same start.
+func (n *Network) forNewNamespaces() (*unstructured.Unstructured, error) {
+	var rules []string
+	for _, o := range []*unstructured.Unstructured{
+		sameNamespace(""),
+		networkPolicy("", outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": n.basics(true)}),
+		denyAll("", true),
+	} {
+		name, spec := o.GetName(), o.Object["spec"]
+		b, err := json.Marshal(spec)
+		if err != nil {
+			return nil, err
+		}
+		// JSON is also how CEL writes maps and lists. Values of different types need dyn.
+		rules = append(rules, fmt.Sprintf(`{"apiVersion": dyn("networking.k8s.io/v1"), "kind": dyn("NetworkPolicy"), "metadata": dyn({"name": %q, "namespace": string(object.metadata.name)}), "spec": dyn(json.unmarshal(%s))}`, name, celString(string(b))))
+	}
+	names, err := json.Marshal(clusterSpaces)
+	if err != nil {
+		return nil, err
+	}
+	skip := []string{"object.metadata.name in " + string(names), "object.metadata.name == 'openshift'",
+		fmt.Sprintf("(object.metadata.name.startsWith('%s') && has(object.metadata.labels) && '%s' in object.metadata.labels && object.metadata.labels['%s'] == '%s')", testPrefix, managedByLabel, managedByLabel, managedBy)}
+	for _, p := range clusterPrefixes {
+		skip = append(skip, "object.metadata.name.startsWith('"+p+"')")
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": generatingGVR.GroupVersion().String(), "kind": "GeneratingPolicy",
+		"metadata": map[string]any{"name": newSpaces, "labels": map[string]any{managedByLabel: managedBy},
+			"annotations": map[string]any{"policies.kyverno.io/title": "New namespaces deny connections by default"}},
+		"spec": map[string]any{
+			"matchConstraints": map[string]any{"resourceRules": []any{map[string]any{
+				"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": []any{"CREATE"}, "resources": []any{"namespaces"}}}},
+			"matchConditions": []any{map[string]any{"name": "app-namespace", "expression": "!(" + strings.Join(skip, " || ") + ")"}},
+			"variables":       []any{map[string]any{"name": "rules", "expression": "[" + strings.Join(rules, ", ") + "]"}},
+			"generate":        []any{map[string]any{"expression": "generator.apply(object.metadata.name, variables.rules)"}},
+		},
+	}}, nil
+}
+
+func celString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// running lists the apps that work now, and how often each of their pods restarted.
+func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts map[string]int32, err error) {
+	apps, restarts = map[string]bool{}, map[string]int32{}
+	o := metav1.ListOptions{}
+	deps, err := c.kube.AppsV1().Deployments("").List(ctx, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range deps.Items {
+		apps[d.Namespace+"/"+d.Name] = d.Status.ReadyReplicas > 0 && d.Status.ReadyReplicas >= d.Status.Replicas
+	}
+	sets, err := c.kube.AppsV1().StatefulSets("").List(ctx, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range sets.Items {
+		apps[s.Namespace+"/"+s.Name] = s.Status.ReadyReplicas > 0 && s.Status.ReadyReplicas >= s.Status.Replicas
+	}
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range pods.Items {
+		if !ready(&p) {
+			continue
+		}
+		for _, s := range p.Status.ContainerStatuses {
+			restarts[p.Namespace+"/"+p.Name] += s.RestartCount
+		}
+	}
+	return apps, restarts, nil
+}
+
+// watchFor is long enough for three failed health checks at Kubernetes' usual pace.
+const watchFor = 40 * time.Second
+
+// stillWorks watches the apps after a change, and names the first one that breaks.
+func (c *Cluster) stillWorks(ctx context.Context, before map[string]bool, restarts map[string]int32) error {
+	for end := time.Now().Add(watchFor); time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(4 * time.Second):
+		}
+		now, again, err := c.running(ctx)
+		if err != nil {
+			return fmt.Errorf("we couldn't see whether your apps still work: %w", err)
+		}
+		for _, k := range slices.Sorted(maps.Keys(before)) {
+			if ok, exists := now[k]; before[k] && exists && !ok {
+				return fmt.Errorf("%s stopped working after the change", k)
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(again)) {
+			if was, known := restarts[k]; known && again[k] > was {
+				return fmt.Errorf("%s restarted after the change", k)
+			}
+		}
+	}
+	return nil
+}

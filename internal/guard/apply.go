@@ -46,6 +46,24 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 			out = append(out, &l.Items[i])
 		}
 	}
+	// What Kyverno made for new namespaces, on our behalf. Then the policy behind it, which has to
+	// go first when everything is removed.
+	l, err := c.dyn.Resource(networkGVR).List(ctx, metav1.ListOptions{LabelSelector: generatedBy + "=" + newSpaces})
+	if err != nil {
+		return nil, err
+	}
+	for i := range l.Items {
+		out = append(out, &l.Items[i])
+	}
+	if c.serves(generatingGVR) {
+		l, err := c.dyn.Resource(generatingGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+		if err != nil {
+			return nil, err
+		}
+		for i := range l.Items {
+			out = append(out, &l.Items[i])
+		}
+	}
 	return out, nil
 }
 
@@ -103,7 +121,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 
 	for _, o := range p.policies {
 		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
-		if err == nil && cur.GetLabels()[managedByLabel] != managedBy {
+		if err == nil && !ours(cur) {
 			return nil, nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
@@ -121,6 +139,27 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
 		return nil, nil, fmt.Errorf("%w. Everything was put back", cause)
+	}
+
+	// A rule works the moment it arrives. So while they arrive one by one, a temporary rule allows
+	// everything. Taking it away turns all namespaces on together.
+	before = slices.DeleteFunc(before, func(o *unstructured.Unstructured) bool { return o.GetName() == pausePolicy })
+	var pauses []*unstructured.Unstructured
+	var apps map[string]bool
+	var restarts map[string]int32
+	if p.Choices.Network == NetworkDeny {
+		if apps, restarts, err = c.running(ctx); err != nil {
+			return nil, nil, err
+		}
+		for _, n := range p.Network {
+			if n.Deny {
+				o := pause(n.Namespace)
+				if err := c.put(ctx, o); err != nil {
+					return fail(fmt.Errorf("prepare %s: %w", n.Namespace, err))
+				}
+				pauses = append(pauses, o)
+			}
+		}
 	}
 
 	keep := map[string]bool{}
@@ -148,11 +187,23 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return fail(err)
 	}
+	if len(pauses) > 0 {
+		for _, o := range pauses {
+			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return fail(fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err))
+			}
+		}
+		emit(Event{"info", fmt.Sprintf("%d namespaces now deny connections by default. Watching your apps for %d seconds…", len(pauses), int(watchFor.Seconds())), 85})
+		if err := c.stillWorks(ctx, apps, restarts); err != nil {
+			return fail(err)
+		}
+		emit(Event{"ok", "Every app that was running still is.", 99})
+	}
 	n := map[string]int{}
 	for _, o := range p.policies {
 		n[o.GetKind()]++
 	}
-	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]), 100})
+	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]+n["GeneratingPolicy"]), 100})
 	if g := n["KubeArmorPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
 	}
@@ -174,7 +225,7 @@ func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
 		if err != nil {
 			return err
 		}
-		if cur.GetLabels()[managedByLabel] != managedBy {
+		if !ours(cur) {
 			return errors.New("a policy with this name exists without the wizard's mark, so we left it alone. Delete it first")
 		}
 		next := o.DeepCopy()
@@ -194,7 +245,7 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 	want := map[string]string{} // policy name to its failurePolicy
 	for _, p := range ps {
 		// KubeArmor doesn't report when it has loaded a policy.
-		if k := p.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
+		if k := p.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" {
 			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
 		}
 	}
@@ -247,7 +298,7 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 				if w.ClientConfig.Service == nil || w.ClientConfig.Service.Path == nil {
 					continue
 				}
-				if at := *w.ClientConfig.Service.Path; !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") {
+				if at := *w.ClientConfig.Service.Path; !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
 					continue
 				}
 				for _, name := range strings.Split(*w.ClientConfig.Service.Path, "/") {
@@ -260,7 +311,7 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
-		if !ready[name] || (!forbidden && (len(inForce[name]) != 1 || !inForce[name][want[name]])) {
+		if !ready[name] || (!forbidden && (len(inForce[name]) != 1 || (want[name] != "" && !inForce[name][want[name]]))) {
 			return name, nil
 		}
 	}
@@ -272,6 +323,16 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	now, err := c.managed(ctx)
 	if err != nil {
 		return err
+	}
+	// Rules go one by one, and half of them would cut apps off. So allow everything until it's done.
+	pauses := map[string]*unstructured.Unstructured{}
+	for _, o := range now {
+		if o.GetName() == denyPolicy && pauses[o.GetNamespace()] == nil {
+			pauses[o.GetNamespace()] = pause(o.GetNamespace())
+			if err := c.put(ctx, pauses[o.GetNamespace()]); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
+				return fmt.Errorf("prepare %s: %w", o.GetNamespace(), err)
+			}
+		}
 	}
 	keep := map[string]bool{}
 	for _, o := range before {
@@ -288,10 +349,15 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		}
 	}
 	for _, o := range slices.Backward(now) {
-		if !keep[key(o)] {
+		if !keep[key(o)] && o.GetName() != pausePolicy || o.GetName() == pausePolicy && pauses[o.GetNamespace()] == nil {
 			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("remove %s: %w", o.GetName(), err)
 			}
+		}
+	}
+	for _, o := range pauses {
+		if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("remove %s: %w", o.GetName(), err)
 		}
 	}
 	return nil

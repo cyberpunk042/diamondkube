@@ -35,7 +35,7 @@ jobs:
   # Kyverno only
   kyverno:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -70,7 +70,7 @@ jobs:
         run: |
           helm template kyverno-policies oci://ghcr.io/kyverno/charts/kyverno-policies --version 3.10.0 -n kyverno --kube-version 1.36.0 \
             --set podSecurityStandard=restricted --set validationFailureAction=Enforce > "$RUNNER_TEMP/chart.yaml"
-          DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
+          DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Run the exported install script

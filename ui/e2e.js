@@ -160,6 +160,7 @@ async function main() {
   if (process.env.DIAMONDKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
 
   await fixes(p, { text, idle, next, shot });
+  await denying(p, { text, idle, next, shot });
 
   const again = await browser.newPage();
   await again.goto(url); await again.waitForFunction(() => state.diamond && !state.busy);
@@ -183,6 +184,42 @@ async function main() {
 }
 // Needs a registry filled by demo/sign.sh, and the folder with its keys. No image is started.
 // The wizard writes patches. We run the commands it shows, and the apps must come up fixed.
+// Every app namespace refuses everything by default, all at once.
+async function denying(p, { text, idle, next, shot }) {
+  console.log('Deny by default');
+  kc('create configmap payment-settings -n payments --from-literal=url=https://api.stripe.com/v1');
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]');
+  await p.check('input[value=Progressive]'); await p.check('input[name=network][value=Deny]');
+  await next();
+  ok('every app namespace gets the rules', await p.evaluate(() => state.plan.network.every(n => n.deny && n.separate)), await text());
+  ok('it doesn’t count the one with an app on its node’s network', await p.evaluate(() => document.body.innerText.includes(`Connections: ${state.plan.network.length - 1} of ${state.plan.network.length} app namespaces would refuse everything`)), await text());
+  ok('the cluster’s own namespaces are left alone', await p.evaluate(() => !state.plan.network.some(n => ['kube-system', 'kyverno', 'kubearmor'].includes(n.namespace))));
+  await p.click('summary:has-text("payments")');
+  ok('it saw a website in the settings', /Its settings mention api\.stripe\.com/.test(await text()), await text());
+  await shot('8-connections');
+  await p.click('[data-do=outside][data-ns=payments]'); await idle();
+  ok('one namespace can be opened to the outside', await p.evaluate(() => state.plan.network.find(n => n.namespace === 'payments').outside) && /Don’t allow connections outside/.test(await text()), await text());
+  await p.click('[data-do=outside][data-ns=payments]'); await idle();
+  await next(); await p.click('[data-do=apply]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  ok('it watched the apps, and they still work', /Every app that was running still is/.test(await text()), await text());
+  const byName = kc('exec -n frontend deployment/storefront -- nc -z -w 3 checkout-api.payments 8080');
+  ok('the storefront still finds checkout by name', !byName.startsWith('FAILED'), byName);
+  await next(); await p.click('[data-do=proveNetwork]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  const net = await p.evaluate(() => ({ error: state.error, proofs: state.networkProof }));
+  const found = (ns, rule) => net.proofs?.find(x => x.namespace === ns && x.rule === rule)?.outcome;
+  ok('data can’t leave payments', found('payments', 'out') === 'blocked', JSON.stringify(net));
+  ok('a new namespace starts closed', found('a new namespace', 'new') === 'blocked', JSON.stringify(net));
+  ok('no connection test failed', net.proofs?.every(x => ['blocked', 'absent', 'not-tested'].includes(x.outcome)), JSON.stringify(net));
+  await p.click('h1 [data-do=home]'); await idle(); await p.click('li [data-do=facet][data-i=network]');
+  ok('the diamond names the one app that no rule can limit', /No network rule applies to analytics-job/.test(await text()) && !/Apps can connect to anything/.test(await text()), await text());
+  await shot('9-home-denied');
+  await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="5"]');
+  await p.click('[data-do=undo]'); await idle();
+  ok('Undo opens everything again', !kc('get networkpolicy -A').includes('diamondkube-deny-all'), kc('get networkpolicy -A'));
+  kc('delete configmap payment-settings -n payments');
+}
+
 async function fixes(p, { text, idle, next, shot }) {
   console.log('Fixes');
   await p.click('[data-do=step][data-i="1"]'); await idle();
