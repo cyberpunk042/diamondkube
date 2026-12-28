@@ -31,7 +31,7 @@ const (
 )
 
 // gvrs lists every kind of policy the wizard writes.
-var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR}
+var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -41,6 +41,7 @@ type Choices struct {
 	Profile         string   `json:"profile"`
 	Strictness      string   `json:"strictness"`
 	Runtime         string   `json:"runtime"`         // KubeArmor: Off, Watch or Block. Empty means Off.
+	Network         string   `json:"network"`         // Off, Cloud or Separate. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
 }
 
@@ -54,6 +55,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", RuntimeOff, RuntimeWatch, RuntimeBlock}, c.Runtime) {
 		return fmt.Errorf("unknown runtime protection %q", c.Runtime)
+	}
+	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate}, c.Network) {
+		return fmt.Errorf("unknown network protection %q", c.Network)
 	}
 	return nil
 }
@@ -77,14 +81,15 @@ type WorkloadResult struct {
 
 // Plan is what would be applied, and its effect on current workloads.
 type Plan struct {
-	Choices  Choices          `json:"choices"`
-	Rules    []Rule           `json:"rules"`
-	Guards   []Guard          `json:"guards"`
-	Results  []WorkloadResult `json:"results"`
-	Blocked  int              `json:"blocked"`
-	Reported int              `json:"reported"`
-	Clean    int              `json:"clean"`
-	YAML     string           `json:"yaml"`
+	Choices  Choices            `json:"choices"`
+	Rules    []Rule             `json:"rules"`
+	Guards   []Guard            `json:"guards"`
+	Results  []WorkloadResult   `json:"results"`
+	Network  []NamespaceNetwork `json:"network"`
+	Blocked  int                `json:"blocked"`
+	Reported int                `json:"reported"`
+	Clean    int                `json:"clean"`
+	YAML     string             `json:"yaml"`
 	// Digest identifies this exact plan and effect. Apply refuses any other.
 	Digest string `json:"digest"`
 
@@ -94,8 +99,8 @@ type Plan struct {
 }
 
 // BuildPlan works out the policies and their effect. It changes nothing.
-// seen is what KubeArmor saw apps do. It can be nil.
-func BuildPlan(ws []Workload, c Choices, seen Seen) (*Plan, error) {
+// f comes from Cluster.Facts.
+func BuildPlan(ws []Workload, c Choices, f Facts) (*Plan, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -104,6 +109,9 @@ func BuildPlan(ws []Workload, c Choices, seen Seen) (*Plan, error) {
 	}
 	if c.Runtime == "" {
 		c.Runtime = RuntimeOff
+	}
+	if c.Network == "" {
+		c.Network = NetworkOff
 	}
 	sort.Strings(c.AuditNamespaces)
 	p := &Plan{Choices: c, Rules: RulesFor(c.Profile), Guards: Guards, Results: []WorkloadResult{}, audit: map[string][]string{}}
@@ -136,9 +144,9 @@ func BuildPlan(ws []Workload, c Choices, seen Seen) (*Plan, error) {
 	for i, w := range ws {
 		res := WorkloadResult{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Findings: []Finding{}}
 		for _, id := range broken[i] {
-			f := Finding{Rule: id, Blocked: p.Denies(id, w.Namespace)}
-			res.Blocked = res.Blocked || f.Blocked
-			res.Findings = append(res.Findings, f)
+			b := p.Denies(id, w.Namespace)
+			res.Blocked = res.Blocked || b
+			res.Findings = append(res.Findings, Finding{Rule: id, Blocked: b})
 		}
 		switch {
 		case res.Blocked:
@@ -157,10 +165,12 @@ func BuildPlan(ws []Workload, c Choices, seen Seen) (*Plan, error) {
 	}
 	// The policies already hold each guard's mode. The reasons may change without changing the effect.
 	for i, w := range ws {
-		guards, ps := guardsFor(w, c, seen)
+		guards, ps := guardsFor(w, c, f.Seen)
 		p.Results[i].Runtime = guards
 		p.policies = append(p.policies, ps...)
 	}
+	network, ps := networkFor(ws, c, f.Network)
+	p.Network, p.policies = network, append(p.policies, ps...)
 
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)

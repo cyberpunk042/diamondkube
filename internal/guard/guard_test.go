@@ -102,7 +102,7 @@ func TestStrictness(t *testing.T) {
 		{Choices{Profile: Dev, Strictness: Enforce}, 0, 0, 3, 3, false, false},
 	}
 	for _, tt := range tests {
-		p, err := BuildPlan(workloads(), tt.c, nil)
+		p, err := BuildPlan(workloads(), tt.c, Facts{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,17 +122,17 @@ func TestStrictness(t *testing.T) {
 
 func TestDigestCoversEffect(t *testing.T) {
 	c := Choices{Profile: Staging, Strictness: Enforce}
-	a, _ := BuildPlan(workloads(), c, nil)
-	b, _ := BuildPlan(workloads(), c, nil)
+	a, _ := BuildPlan(workloads(), c, Facts{})
+	b, _ := BuildPlan(workloads(), c, Facts{})
 	if a.Digest != b.Digest {
 		t.Error("same input gave a different digest")
 	}
 	// Same policies, but one more workload would be affected.
-	more, _ := BuildPlan(append(workloads(), Workload{Namespace: "new", Kind: "Pod", Name: "x", Pod: pod(nil)}), c, nil)
+	more, _ := BuildPlan(append(workloads(), Workload{Namespace: "new", Kind: "Pod", Name: "x", Pod: pod(nil)}), c, Facts{})
 	if a.YAML != more.YAML || a.Digest == more.Digest {
 		t.Error("digest must change when the effect changes")
 	}
-	if _, err := BuildPlan(nil, Choices{Profile: "x", Strictness: Enforce}, nil); err == nil || !strings.Contains(err.Error(), "profile") {
+	if _, err := BuildPlan(nil, Choices{Profile: "x", Strictness: Enforce}, Facts{}); err == nil || !strings.Contains(err.Error(), "profile") {
 		t.Error("unknown profile accepted")
 	}
 }

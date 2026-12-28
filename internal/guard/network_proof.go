@@ -1,0 +1,309 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/exec"
+)
+
+const (
+	testPrefix      = "ironkube-test-"
+	proberImage     = "docker.io/library/busybox:1.38.0"
+	maxTestedSpaces = 10
+	maxTestedPerNS  = 3
+)
+
+type target struct {
+	service, ip string
+	port        int32
+}
+
+// ProveNetwork makes real connections between temporary pods and the apps. It cleans up after itself.
+func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
+	l, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	if err != nil {
+		return nil, err
+	}
+	separate, cloud, public := map[string]bool{}, map[string]bool{}, map[string][]labels.Selector{}
+	var spaces []string
+	for _, p := range l.Items {
+		if !slices.Contains(spaces, p.Namespace) {
+			spaces = append(spaces, p.Namespace)
+		}
+		switch {
+		case p.Name == separatePolicy:
+			separate[p.Namespace] = true
+		case p.Name == cloudPolicy:
+			cloud[p.Namespace] = true
+		case len(p.Spec.Ingress) == 1 && len(p.Spec.Ingress[0].From) == 0:
+			public[p.Namespace] = append(public[p.Namespace], labels.SelectorFromSet(p.Spec.PodSelector.MatchLabels))
+		}
+	}
+	out := []Proof{}
+	if len(spaces) == 0 {
+		return out, nil
+	}
+
+	// Remove what an interrupted run may have left behind, then what this one makes.
+	clean := func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_ = c.removeTests(ctx)
+	}
+	clean()
+	defer clean()
+	ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("create a test namespace: %w", err)
+	}
+	outside, err := c.prober(ctx, ns.Name)
+	if err != nil {
+		return nil, fmt.Errorf("the test pod didn't start: %w", err)
+	}
+	if ok, err := c.connects(ctx, outside, "kubernetes.default.svc", 443); !ok {
+		return nil, fmt.Errorf("the test pod has no working network, so a test would prove nothing: %w", err)
+	}
+	hasCloud, _ := c.connects(ctx, outside, cloudAddress, 80)
+
+	var wg sync.WaitGroup
+	results := make([][]Proof, len(spaces))
+	slots := make(chan struct{}, 4)
+	for i, ns := range spaces {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			base := Proof{Namespace: ns, Rule: "separate", Name: "Connect from another namespace"}
+			if i >= maxTestedSpaces {
+				base.Outcome, base.Detail = "not-tested", fmt.Sprintf("We test %d namespaces at a time.", maxTestedSpaces)
+				results[i] = []Proof{base}
+				return
+			}
+			results[i] = c.attackNetwork(ctx, base, outside, separate[ns], cloud[ns], hasCloud, public[ns])
+		})
+	}
+	wg.Wait()
+	return slices.Concat(results...), nil
+}
+
+func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1.Pod, separate, cloud, hasCloud bool, public []labels.Selector) (out []Proof) {
+	add := func(p Proof, outcome, detail string) {
+		p.Outcome, p.Detail = outcome, detail
+		out = append(out, p)
+	}
+	creds := base
+	creds.Rule, creds.Name = "cloud", "Ask the cloud for the node's credentials"
+	if cloud && !hasCloud {
+		add(creds, "absent", "Nothing answers at the cloud's credentials address here, even without our rules.")
+		cloud = false
+	}
+	var targets []target
+	if separate {
+		var err error
+		if targets, err = c.targets(ctx, base.Namespace, public); err != nil {
+			add(base, "invalid", "We couldn't find its apps: "+err.Error())
+		} else if len(targets) == 0 {
+			add(base, "not-tested", "It has no running app with a private TCP service to connect to.")
+		}
+	}
+	if len(targets) == 0 && !cloud {
+		return out
+	}
+	inside, err := c.prober(ctx, base.Namespace)
+	if err != nil {
+		detail := "The test pod didn't start: " + shorten(err.Error())
+		for _, t := range targets {
+			p := base
+			p.App = t.service
+			add(p, "invalid", detail)
+		}
+		if cloud {
+			add(creds, "invalid", detail)
+		}
+		return out
+	}
+	// A new rule can take a moment to reach every node.
+	refused := func(from *corev1.Pod, host string, port int32) (bool, error) {
+		for try := range 6 {
+			if try > 0 {
+				time.Sleep(2 * time.Second)
+			}
+			if ok, err := c.connects(ctx, from, host, port); !ok {
+				return isRefusal(err), err
+			}
+		}
+		return false, nil
+	}
+	report := func(p Proof, from *corev1.Pod, host string, port int32, good string) {
+		stopped, err := refused(from, host, port)
+		switch {
+		case stopped:
+			add(p, "blocked", good)
+		case err != nil:
+			add(p, "invalid", "The test couldn't finish: "+shorten(err.Error()))
+		default:
+			add(p, "allowed", "It connected. Your cluster's network may not support network policies.")
+		}
+	}
+	for _, t := range targets {
+		p := base
+		p.App = t.service
+		if ok, _ := c.connects(ctx, inside, t.ip, t.port); !ok {
+			add(p, "invalid", "It didn't answer its own namespace either, so this test proves nothing.")
+			continue
+		}
+		report(p, outside, t.ip, t.port, "Its own namespace can connect. A pod in another namespace can't.")
+	}
+	if cloud {
+		if ok, _ := c.connects(ctx, inside, "kubernetes.default.svc", 443); !ok {
+			add(creds, "invalid", "The test pod couldn't reach Kubernetes either, so this test proves nothing.")
+		} else {
+			report(creds, inside, cloudAddress, 80, "A pod without our rules can connect. A pod in this namespace can't.")
+		}
+	}
+	return out
+}
+
+// targets picks running pods behind private TCP services.
+func (c *Cluster) targets(ctx context.Context, ns string, public []labels.Selector) ([]target, error) {
+	svcs, err := c.kube.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	pods, err := c.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var out []target
+	for _, s := range svcs.Items {
+		if len(s.Spec.Selector) == 0 || len(out) == maxTestedPerNS {
+			continue
+		}
+		sel := labels.SelectorFromSet(s.Spec.Selector)
+		for _, p := range pods.Items {
+			set := labels.Set(p.Labels)
+			if !sel.Matches(set) || !ready(&p) || p.Spec.HostNetwork ||
+				slices.ContainsFunc(public, func(x labels.Selector) bool { return x.Matches(set) }) {
+				continue
+			}
+			if port := tcpPort(s, p); port != 0 {
+				out = append(out, target{s.Name, p.Status.PodIP, port})
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func tcpPort(s corev1.Service, p corev1.Pod) int32 {
+	for _, sp := range s.Spec.Ports {
+		if sp.Protocol != corev1.ProtocolTCP {
+			continue
+		}
+		if sp.TargetPort.StrVal == "" {
+			return sp.TargetPort.IntVal
+		}
+		for _, ct := range p.Spec.Containers {
+			for _, cp := range ct.Ports {
+				if cp.Name == sp.TargetPort.StrVal {
+					return cp.ContainerPort
+				}
+			}
+		}
+	}
+	return 0
+}
+
+func ready(p *corev1.Pod) bool {
+	return p.DeletionTimestamp == nil && slices.ContainsFunc(p.Status.Conditions, func(x corev1.PodCondition) bool {
+		return x.Type == corev1.PodReady && x.Status == corev1.ConditionTrue
+	})
+}
+
+// prober starts a small pod that can try connections. It meets every rule and stops by itself.
+func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
+	spec := compliantPod()
+	ct := spec["containers"].([]any)[0].(map[string]any)
+	ct["image"], ct["command"] = proberImage, []any{"sleep", "240"}
+	spec["automountServiceAccountToken"] = false
+	spec["restartPolicy"] = "Never"
+	spec["activeDeadlineSeconds"] = int64(240)
+	spec["terminationGracePeriodSeconds"] = int64(0)
+	o := map[string]any{"spec": spec, "metadata": map[string]any{
+		"generateName": testPrefix, "namespace": ns, "labels": map[string]any{managedByLabel: managedBy}}}
+	pod := &corev1.Pod{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
+		return nil, err
+	}
+	pod, err := c.kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{})
+	if err != nil {
+		return nil, err
+	}
+	name, why := pod.Name, "it's still waiting"
+	for range 60 {
+		time.Sleep(time.Second)
+		if pod, err = c.kube.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{}); err != nil {
+			return nil, err
+		}
+		if ready(pod) {
+			return pod, nil
+		}
+		for _, s := range pod.Status.ContainerStatuses {
+			if s.State.Waiting != nil {
+				why = s.State.Waiting.Reason + " " + s.State.Waiting.Message
+			}
+		}
+	}
+	return nil, errors.New(why)
+}
+
+// connects opens a TCP connection and closes it again. It sends nothing.
+func (c *Cluster) connects(ctx context.Context, from *corev1.Pod, host string, port int32) (bool, error) {
+	if ip := net.ParseIP(host); host == "" || (ip == nil && !strings.Contains(host, ".")) {
+		return false, fmt.Errorf("%q isn't an address", host)
+	}
+	r := c.exec(ctx, from, "nc", "-z", "-w", "3", host, strconv.Itoa(int(port)))
+	return r.err == nil, r.err
+}
+
+// isRefusal tells a failed connection from a test that couldn't run.
+func isRefusal(err error) bool {
+	var code exec.CodeExitError
+	return errors.As(err, &code) && code.Code == 1
+}
+
+func (c *Cluster) removeTests(ctx context.Context) error {
+	o := metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy}
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, o)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range pods.Items {
+		if strings.HasPrefix(p.Name, testPrefix) {
+			errs = append(errs, c.kube.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
+		}
+	}
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, o)
+	if err != nil {
+		return err
+	}
+	for _, n := range nss.Items {
+		if strings.HasPrefix(n.Name, testPrefix) {
+			errs = append(errs, c.kube.CoreV1().Namespaces().Delete(ctx, n.Name, metav1.DeleteOptions{}))
+		}
+	}
+	return errors.Join(errs...)
+}

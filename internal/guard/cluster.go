@@ -65,6 +65,8 @@ type Workload struct {
 	Pod       map[string]any `json:"-"`
 	// Selector finds its pods. It is empty when nothing identifies them.
 	Selector map[string]string `json:"-"`
+	// Operator is the kind of custom object that manages it, such as a database, if any.
+	Operator string `json:"-"`
 }
 
 // Workloads lists everything that creates pods, outside system namespaces.
@@ -72,7 +74,15 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	var out []Workload
 	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels map[string]string, sel *metav1.LabelSelector) error {
 		// A workload owned by another one is already covered by its owner.
-		if metav1.GetControllerOf(&m) != nil || slices.Contains(systemNamespaces, m.Namespace) {
+		owner, operator := metav1.GetControllerOf(&m), ""
+		if owner != nil {
+			switch group, _, _ := strings.Cut(owner.APIVersion, "/"); group {
+			case "apps", "batch", "v1":
+				return nil
+			}
+			operator = owner.Kind // we don't read custom objects, so nothing else covers it
+		}
+		if slices.Contains(systemNamespaces, m.Namespace) || strings.HasPrefix(m.Namespace, testPrefix) || strings.HasPrefix(m.GenerateName, testPrefix) {
 			return nil
 		}
 		s, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&spec)
@@ -83,7 +93,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
 			podLabels = sel.MatchLabels
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels})
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator})
 		return nil
 	}
 	o := metav1.ListOptions{}
@@ -278,6 +288,11 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 			}
 		}
 	}
+	nps, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	if err != nil {
+		return nil, fmt.Errorf("list network policies: %w", err)
+	}
+	o.Managed += len(nps.Items)
 	by := map[string]*NamespaceSummary{}
 	var names []string
 	for _, w := range ws {
@@ -354,6 +369,18 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 		out = append(out, CheckItem{Title: "Your permissions", Status: "fail", Detail: "You are not allowed to: " + strings.Join(missing, ", ") + "."})
 	}
 
+	net := CheckItem{Title: "Network rules (optional)", Status: "pass", Detail: "You can create them. Not every cluster follows them, so step 6 tests that with real connections."}
+	for _, verb := range []string{"create", "patch", "delete"} {
+		ok, err := c.can(ctx, verb, networkGVR.Group, networkGVR.Resource)
+		if err != nil {
+			return nil, fmt.Errorf("check permissions: %w", err)
+		}
+		if !ok {
+			net.Status, net.Detail = "warn", "You are not allowed to "+verb+" network policies, so leave network protection off."
+			break
+		}
+	}
+
 	k, err := c.kyverno(ctx)
 	if err != nil {
 		return nil, err
@@ -383,7 +410,7 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(out, a...), nil
+	return append(append(out, a...), net), nil
 }
 
 const installKubeArmor = "helm install kubearmor-operator kubearmor-operator --repo https://kubearmor.github.io/charts --namespace kubearmor --create-namespace --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true"

@@ -51,9 +51,14 @@ async function main() {
   await next(); ok('"Step by step" blocks no current app', /Nothing would be blocked/.test(await text()));
   await p.click('#back'); await p.check('input[value=Enforce]');
   if (armor) await p.check('input[name=runtime][value=Block]');
+  await p.check('input[name=network][value=Separate]');
   ok('changing a choice locks the later steps', await p.isDisabled('[data-do=step][data-i="4"]'));
   await next(); ok('"Block now" would block three apps', /3 apps would be blocked/.test(await text()), await text());
   await shot('4-preview');
+  await p.click('[data-do=pick]:has-text("checkout-api")');
+  ok('it sees that the storefront needs checkout', /checkout-api stays open to frontend\. storefront in frontend mentions it/.test(await text()), await text());
+  await shot('4-preview-network');
+  await p.click('[data-do=pick]:has-text("legacy-worker")');
   if (armor) {
     ok('the worker keeps its shell, with a reason', /Nobody opens a shell\s+Watching\s+Its own definition uses sh/.test(await text()), await text());
     await p.click('[data-do=pick]:has-text("storefront")');
@@ -78,6 +83,8 @@ async function main() {
   ok('Kyverno has 7 policies', kc('get validatingpolicies -o name').split('\n').length === 7);
   // Four for each app, except the job, whose pods have no labels
   if (armor) ok('KubeArmor has 12 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 12, kc('get kubearmorpolicies -A'));
+  // One network limit and one cloud rule for each namespace, plus two exceptions
+  ok('there are 10 network policies', kc('get networkpolicies -A -o name').split('\n').length === 10, kc('get networkpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
   ok('kubectl can’t start a privileged pod', /ironkube-no-privileged/.test(bad), bad);
   kc('delete pod legacy-worker-0 -n batch'); await p.waitForTimeout(3000);
@@ -94,6 +101,15 @@ async function main() {
     ok('including a shell in the storefront', await p.evaluate(() => state.runtimeProof.some(x => x.app === 'storefront' && x.rule === 'no-shell' && x.outcome === 'blocked')), await text());
     ok('nothing was left in /tmp', kc('exec -n frontend deployment/storefront -- ls /tmp') === '', kc('exec -n frontend deployment/storefront -- ls /tmp'));
   } else ok('it says that running apps weren’t tested', /Protection for running apps is off/.test(await text()));
+  await p.click('[data-do=proveNetwork]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
+  const net = await p.evaluate(() => ({ error: state.error, proofs: state.networkProof }));
+  const found = (ns, rule) => net.proofs?.find(x => x.namespace === ns && x.rule === rule)?.outcome;
+  ok('strangers can’t reach checkout', found('payments', 'separate') === 'blocked', JSON.stringify(net));
+  ok('no connection test failed', net.proofs?.every(x => ['blocked', 'absent', 'not-tested'].includes(x.outcome)), JSON.stringify(net));
+  console.log('      cloud credentials address: ' + found('payments', 'cloud'));
+  const wget = kc('exec -n frontend deployment/storefront -- nc -z -w 3 checkout-api.payments 8080');
+  ok('the storefront still reaches checkout', !wget.startsWith('FAILED'), wget);
+  ok('no test pod or namespace is left', !/ironkube-test-\S+ +Active/.test(kc('get namespaces')) && !kc('get pods -A --field-selector=metadata.namespace!=kube-system -o name').includes('ironkube-test'), kc('get namespaces,pods -A'));
   await shot('6-prove');
   await next(); ok('the report counts real results', /[1-9]\d* of [1-9]/.test(await text()), await text());
   await shot('7-finish');
@@ -103,7 +119,7 @@ async function main() {
   fs.writeFileSync(yaml, await p.innerText('#yaml-text'));
   await p.keyboard.press('Escape');
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
-  ok('Undo removes every policy', noPolicies() && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
+  ok('Undo removes every policy', noPolicies() && kc('get networkpolicies -A -o name') === '' && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
   const dry = kc(`apply --dry-run=server -f ${yaml}`);
   ok('the exported YAML is accepted by the cluster', !dry.startsWith('FAILED'), dry);
   // Kubernetes waits longer after each refused start, so this can take a while

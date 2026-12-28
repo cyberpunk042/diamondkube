@@ -45,7 +45,8 @@ func New(c *guard.Cluster, token, host string) http.Handler {
 	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
 	mux.HandleFunc("POST /api/remove", s.api(s.remove))
 	mux.HandleFunc("POST /api/prove", s.api(func(r *http.Request) (any, error) { return s.cluster.Prove(r.Context()) }))
-	mux.HandleFunc("POST /api/prove-runtime", s.api(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
+	mux.HandleFunc("POST /api/prove-runtime", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
+	mux.HandleFunc("POST /api/prove-network", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveNetwork(r.Context()) }))
 	return s.guard(mux)
 }
 
@@ -80,11 +81,26 @@ func fail(w http.ResponseWriter, code int, err error) {
 }
 
 func (s *Server) api(f func(*http.Request) (any, error)) http.HandlerFunc {
+	return s.within(time.Minute, f)
+}
+
+// slow is for tests inside the cluster. Nothing may change while one runs.
+func (s *Server) slow(f func(*http.Request) (any, error)) http.HandlerFunc {
+	return s.within(4*time.Minute, func(r *http.Request) (any, error) {
+		if !s.mu.TryLock() {
+			return nil, errors.New("another change or test is still running")
+		}
+		defer s.mu.Unlock()
+		return f(r)
+	})
+}
+
+func (s *Server) within(limit time.Duration, f func(*http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(w, r) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		v, err := f(r.WithContext(ctx))
 		if err != nil {
@@ -111,11 +127,11 @@ func (s *Server) plan(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	seen, err := s.cluster.Seen(r.Context())
+	facts, err := s.cluster.Facts(r.Context(), ws, c)
 	if err != nil {
 		return nil, err
 	}
-	return guard.BuildPlan(ws, c, seen)
+	return guard.BuildPlan(ws, c, facts)
 }
 
 // apply streams one JSON object per line. It carries on if the browser goes away,

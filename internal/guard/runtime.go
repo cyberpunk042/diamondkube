@@ -452,11 +452,7 @@ func (c *Cluster) attackApp(ctx context.Context, w Workload, gs []Guard) []Proof
 	if err != nil {
 		return all("invalid", "We couldn't list its pods: "+err.Error())
 	}
-	i := slices.IndexFunc(pods.Items, func(p corev1.Pod) bool {
-		return p.DeletionTimestamp == nil && slices.ContainsFunc(p.Status.Conditions, func(x corev1.PodCondition) bool {
-			return x.Type == corev1.PodReady && x.Status == corev1.ConditionTrue
-		})
-	})
+	i := slices.IndexFunc(pods.Items, func(p corev1.Pod) bool { return ready(&p) })
 	if i < 0 {
 		return all("not-tested", "It has no running pod right now.")
 	}

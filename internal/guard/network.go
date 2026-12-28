@@ -1,0 +1,412 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+var networkGVR = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
+
+// Network protection levels. Separate includes Cloud.
+const (
+	NetworkOff      = "Off"
+	NetworkCloud    = "Cloud"
+	NetworkSeparate = "Separate"
+)
+
+const (
+	cloudPolicy    = policyPrefix + "no-cloud-credentials"
+	separatePolicy = policyPrefix + "same-namespace-only"
+	openPrefix     = policyPrefix + "open-"
+
+	// Cloud providers hand out a node's credentials here, to anything that asks.
+	cloudAddress  = "169.254.169.254"
+	cloudAddress6 = "fd00:ec2::254"
+)
+
+// Opening is a service that must stay reachable from other namespaces.
+type Opening struct {
+	Service string `json:"service"`
+	// From lists the namespaces that may connect. Empty means everyone.
+	From []string `json:"from"`
+	Why  string   `json:"why"`
+}
+
+// NamespaceNetwork is the preview of the network limits in one namespace.
+type NamespaceNetwork struct {
+	Namespace   string    `json:"namespace"`
+	Separate    bool      `json:"separate"`
+	SeparateWhy string    `json:"separateWhy,omitempty"` // why it isn't separated
+	Cloud       bool      `json:"cloud"`
+	CloudWhy    string    `json:"cloudWhy,omitempty"` // why cloud credentials aren't blocked
+	Open        []Opening `json:"open"`
+}
+
+type use struct{ from, why string } // from "" means everyone
+
+// Network is what the cluster shows about who connects to whom.
+type Network struct {
+	services map[string]corev1.Service // by namespace/name
+	uses     map[string][]use          // by namespace/name of the service
+	foreign  map[string]string         // namespaces with network rules of their own. "" is the whole cluster
+	shared   map[string]string         // namespaces that something we can't pin down connects to
+	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
+}
+
+func newNetwork() *Network {
+	return &Network{map[string]corev1.Service{}, map[string][]use{}, map[string]string{}, map[string]string{}, map[string]string{}}
+}
+
+// Facts is everything a plan needs besides the apps' own definitions.
+type Facts struct {
+	Seen    Seen
+	Network *Network
+}
+
+// Facts reads the evidence the choices need. It changes nothing.
+func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, error) {
+	seen, err := c.Seen(ctx)
+	if err != nil {
+		return Facts{}, err
+	}
+	f := Facts{Seen: seen}
+	if ch.Network == NetworkCloud || ch.Network == NetworkSeparate {
+		f.Network, err = c.network(ctx, ws)
+	}
+	return f, err
+}
+
+func (n *Network) use(ns, name, from, why string) {
+	k := ns + "/" + name
+	if from != ns && !slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == from }) {
+		n.uses[k] = append(n.uses[k], use{from, why})
+	}
+}
+
+var hostname = regexp.MustCompile(`[a-z0-9-]+(\.[a-z0-9-]+)+`)
+
+// mentions records every "service.namespace" address in some text.
+func (n *Network) mentions(text, from, source string) {
+	for _, h := range hostname.FindAllString(text, -1) {
+		parts := strings.Split(h, ".")
+		for i := range len(parts) - 1 {
+			if _, ok := n.services[parts[i+1]+"/"+parts[i]]; ok {
+				n.use(parts[i+1], parts[i], from, source+" in "+from+" mentions it.")
+			}
+		}
+	}
+}
+
+func str(o map[string]any, path ...string) string {
+	s, _, _ := unstructured.NestedString(o, path...)
+	return s
+}
+
+func (c *Cluster) network(ctx context.Context, ws []Workload) (*Network, error) {
+	n := newNetwork()
+	all := metav1.ListOptions{}
+	// each lists an optional kind of object. A cluster without that kind has none.
+	each := func(group, version, resource string, f func(unstructured.Unstructured)) error {
+		gvr := schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
+		if !c.serves(gvr) {
+			return nil
+		}
+		l, err := c.dyn.Resource(gvr).List(ctx, all)
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("list %s: %w", resource, err)
+		}
+		for _, o := range l.Items {
+			f(o)
+		}
+		return nil
+	}
+
+	svcs, err := c.kube.CoreV1().Services("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list services: %w", err)
+	}
+	for _, s := range svcs.Items {
+		n.services[s.Namespace+"/"+s.Name] = s
+	}
+	for _, s := range svcs.Items {
+		if s.Spec.Type == corev1.ServiceTypeLoadBalancer || s.Spec.Type == corev1.ServiceTypeNodePort || len(s.Spec.ExternalIPs) > 0 {
+			n.use(s.Namespace, s.Name, "", "It's open outside the cluster.")
+		}
+		if s.Annotations["prometheus.io/scrape"] == "true" {
+			n.shared[s.Namespace] = "Prometheus collects metrics from " + s.Name + "."
+		}
+		n.mentions(s.Spec.ExternalName, s.Namespace, "The service "+s.Name)
+	}
+
+	// Network policies add up, so ours could loosen stricter ones. Leave those namespaces alone.
+	own := func(o unstructured.Unstructured) {
+		if o.GetLabels()[managedByLabel] != managedBy {
+			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
+		}
+	}
+	const route = "A web route sends visitors to it."
+	const kubernetes = "Kubernetes itself connects to it."
+	service := func(ref map[string]any, ok bool, _ error) {
+		if ok {
+			n.use(str(ref, "namespace"), str(ref, "name"), "", kubernetes)
+		}
+	}
+	hooks := func(o unstructured.Unstructured) {
+		l, _, _ := unstructured.NestedSlice(o.Object, "webhooks")
+		for _, w := range l {
+			service(unstructured.NestedMap(w.(map[string]any), "clientConfig", "service"))
+		}
+	}
+	gateway := func(o unstructured.Unstructured) {
+		rules, _, _ := unstructured.NestedSlice(o.Object, "spec", "rules")
+		for _, r := range rules {
+			refs, _, _ := unstructured.NestedSlice(r.(map[string]any), "backendRefs")
+			for _, b := range refs {
+				ref := b.(map[string]any)
+				ns := str(ref, "namespace")
+				if ns == "" {
+					ns = o.GetNamespace()
+				}
+				n.use(ns, str(ref, "name"), "", route)
+			}
+		}
+	}
+	monitor := func(o unstructured.Unstructured) {
+		why := "Prometheus collects metrics from it (" + o.GetName() + ")."
+		if everywhere, _, _ := unstructured.NestedBool(o.Object, "spec", "namespaceSelector", "any"); everywhere {
+			n.shared[""] = why
+		}
+		names, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "namespaceSelector", "matchNames")
+		for _, ns := range append(names, o.GetNamespace()) {
+			n.shared[ns] = why
+		}
+	}
+	for _, x := range []struct {
+		group, version, resource string
+		f                        func(unstructured.Unstructured)
+	}{
+		{networkGVR.Group, networkGVR.Version, networkGVR.Resource, own},
+		{"cilium.io", "v2", "ciliumnetworkpolicies", own},
+		{"cilium.io", "v2", "ciliumclusterwidenetworkpolicies", own},
+		{"crd.projectcalico.org", "v1", "networkpolicies", own},
+		{"crd.projectcalico.org", "v1", "globalnetworkpolicies", own},
+		{"admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", hooks},
+		{"admissionregistration.k8s.io", "v1", "mutatingwebhookconfigurations", hooks},
+		{"apiregistration.k8s.io", "v1", "apiservices", func(o unstructured.Unstructured) {
+			service(unstructured.NestedMap(o.Object, "spec", "service"))
+		}},
+		{"apiextensions.k8s.io", "v1", "customresourcedefinitions", func(o unstructured.Unstructured) {
+			service(unstructured.NestedMap(o.Object, "spec", "conversion", "webhook", "clientConfig", "service"))
+		}},
+		{"gateway.networking.k8s.io", "v1", "httproutes", gateway},
+		{"gateway.networking.k8s.io", "v1", "grpcroutes", gateway},
+		{"monitoring.coreos.com", "v1", "servicemonitors", monitor},
+		{"monitoring.coreos.com", "v1", "podmonitors", monitor},
+	} {
+		if err := each(x.group, x.version, x.resource, x.f); err != nil {
+			return nil, err
+		}
+	}
+	// On Cilium, a range of addresses never includes the nodes, so ours would cut apps off from Kubernetes.
+	if c.serves(schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}) {
+		n.cloud[""] = "This cluster uses Cilium, which needs a different kind of rule for this."
+	}
+
+	ings, err := c.kube.NetworkingV1().Ingresses("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list ingresses: %w", err)
+	}
+	for _, i := range ings.Items {
+		if b := i.Spec.DefaultBackend; b != nil && b.Service != nil {
+			n.use(i.Namespace, b.Service.Name, "", route)
+		}
+		for _, r := range i.Spec.Rules {
+			if r.HTTP == nil {
+				continue
+			}
+			for _, p := range r.HTTP.Paths {
+				if p.Backend.Service != nil {
+					n.use(i.Namespace, p.Backend.Service.Name, "", route)
+				}
+			}
+		}
+	}
+
+	sas, err := c.kube.CoreV1().ServiceAccounts("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list service accounts: %w", err)
+	}
+	for _, s := range sas.Items {
+		if s.Annotations["iam.gke.io/gcp-service-account"] != "" {
+			n.cloud[s.Namespace] = "The service account " + s.Name + " gets its Google Cloud access from there."
+		}
+	}
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	for _, p := range pods.Items {
+		if p.Annotations["prometheus.io/scrape"] == "true" {
+			n.shared[p.Namespace] = "Prometheus collects metrics from " + p.Name + "."
+		}
+		for _, ct := range p.Spec.Containers {
+			for _, port := range ct.Ports {
+				if port.HostPort != 0 && !p.Spec.HostNetwork {
+					n.shared[p.Namespace] = p.Name + " is reached through a port on its node."
+				}
+			}
+		}
+	}
+
+	for _, w := range ws {
+		if w.Operator != "" {
+			n.shared[w.Namespace] = w.Name + " is run by an operator (" + w.Operator + "), which may connect from another namespace."
+		}
+		b, err := json.Marshal(w.Pod)
+		if err != nil {
+			return nil, err
+		}
+		n.mentions(string(b), w.Namespace, w.Name)
+	}
+	cms, err := c.kube.CoreV1().ConfigMaps("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list config maps: %w", err)
+	}
+	for _, m := range cms.Items {
+		for _, k := range slices.Sorted(maps.Keys(m.Data)) {
+			n.mentions(m.Data[k], m.Namespace, "The settings "+m.Name)
+		}
+	}
+	return n, nil
+}
+
+// networkFor works out the network limits for every namespace that has apps.
+func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*unstructured.Unstructured) {
+	out := []NamespaceNetwork{}
+	if n == nil || c.Network == NetworkOff {
+		return out, nil
+	}
+	var ps []*unstructured.Unstructured
+	reason := func(ns string, ms ...map[string]string) string {
+		if slices.Contains(c.AuditNamespaces, ns) {
+			return "You chose to only report in " + ns + ". Network rules can't only report, so this one is off."
+		}
+		for _, m := range ms {
+			for _, k := range []string{"", ns} {
+				if m[k] != "" {
+					return m[k]
+				}
+			}
+		}
+		return ""
+	}
+	last := ""
+	for _, w := range ws { // sorted by namespace
+		ns := w.Namespace
+		if ns == last {
+			continue
+		}
+		last = ns
+		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}}
+		if r.CloudWhy = reason(ns, n.foreign, n.cloud); r.CloudWhy == "" {
+			r.Cloud = true
+			ps = append(ps, networkPolicy(ns, cloudPolicy, map[string]any{
+				"podSelector": map[string]any{}, "policyTypes": []any{"Egress"},
+				"egress": []any{map[string]any{"to": []any{
+					map[string]any{"namespaceSelector": map[string]any{}},
+					map[string]any{"ipBlock": map[string]any{"cidr": "0.0.0.0/0", "except": []any{cloudAddress + "/32"}}},
+					map[string]any{"ipBlock": map[string]any{"cidr": "::/0", "except": []any{cloudAddress6 + "/128"}}},
+				}}},
+			}))
+		}
+		if c.Network == NetworkSeparate {
+			if r.SeparateWhy = reason(ns, n.foreign, n.shared); r.SeparateWhy == "" {
+				r.Separate = true
+				open, exceptions := n.openings(ns)
+				r.Open = open
+				// Exceptions go first, so that nothing is cut off in between.
+				ps = append(ps, exceptions...)
+				ps = append(ps, networkPolicy(ns, separatePolicy, map[string]any{
+					"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"},
+					"ingress": []any{map[string]any{"from": []any{map[string]any{"podSelector": map[string]any{}}}}},
+				}))
+			}
+		}
+		out = append(out, r)
+	}
+	return out, ps
+}
+
+// openings returns the services of a namespace that others use, and a policy for each.
+func (n *Network) openings(ns string) ([]Opening, []*unstructured.Unstructured) {
+	out := []Opening{}
+	var ps []*unstructured.Unstructured
+	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
+		s, ok := n.services[k]
+		if !ok || s.Namespace != ns || len(s.Spec.Selector) == 0 {
+			continue
+		}
+		o := Opening{Service: s.Name, From: []string{}, Why: n.uses[k][0].why}
+		for _, u := range n.uses[k] {
+			if u.from == "" {
+				o.From, o.Why = []string{}, u.why
+				break
+			}
+			o.From = append(o.From, u.from)
+		}
+		sort.Strings(o.From)
+
+		rule := map[string]any{}
+		if len(o.From) > 0 {
+			var values []any
+			for _, f := range o.From {
+				values = append(values, f)
+			}
+			rule["from"] = []any{map[string]any{"namespaceSelector": map[string]any{"matchExpressions": []any{
+				map[string]any{"key": "kubernetes.io/metadata.name", "operator": "In", "values": values}}}}}
+		}
+		var ports []any
+		for _, p := range s.Spec.Ports {
+			var target any = int64(p.TargetPort.IntVal)
+			if p.TargetPort.StrVal != "" {
+				target = p.TargetPort.StrVal
+			}
+			ports = append(ports, map[string]any{"port": target, "protocol": string(p.Protocol)})
+		}
+		if ports != nil {
+			rule["ports"] = ports
+		}
+		labels := map[string]any{}
+		for k, v := range s.Spec.Selector {
+			labels[k] = v
+		}
+		out = append(out, o)
+		ps = append(ps, networkPolicy(ns, openPrefix+s.Name, map[string]any{
+			"podSelector": map[string]any{"matchLabels": labels}, "policyTypes": []any{"Ingress"}, "ingress": []any{rule},
+		}))
+	}
+	return out, ps
+}
+
+func networkPolicy(ns, name string, spec map[string]any) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": networkGVR.GroupVersion().String(), "kind": "NetworkPolicy",
+		"metadata": map[string]any{"name": name, "namespace": ns, "labels": map[string]any{managedByLabel: managedBy}},
+		"spec":     spec,
+	}}
+}

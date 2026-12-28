@@ -117,7 +117,7 @@ func TestRuntime(t *testing.T) {
 	})
 	ws, _ := c.Workloads(ctx)
 	seen, _ := c.Seen(ctx)
-	p, err := BuildPlan(ws, block, seen)
+	p, err := BuildPlan(ws, block, Facts{Seen: seen})
 	if err != nil {
 		t.Fatal(err)
 	}

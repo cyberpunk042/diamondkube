@@ -33,7 +33,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, guardGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, guardGVR, networkGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -67,11 +67,11 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return nil, err
 	}
-	seen, err := c.Seen(ctx)
+	facts, err := c.Facts(ctx, ws, choices)
 	if err != nil {
 		return nil, err
 	}
-	p, err := BuildPlan(ws, choices, seen)
+	p, err := BuildPlan(ws, choices, facts)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +126,8 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		}
 		emit(Event{"info", "Applied " + o.GetName(), 10 + 60*(i+1)/len(p.policies)})
 	}
-	for _, old := range before {
+	// In reverse, a namespace's network limit goes before the exceptions to it.
+	for _, old := range slices.Backward(before) {
 		if !keep[key(old)] {
 			if err := c.client(old).Delete(ctx, old.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fail(fmt.Errorf("remove old policy %s: %w", old.GetName(), err))
@@ -138,15 +139,16 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.waitReady(ctx, p.policies); err != nil {
 		return fail(err)
 	}
-	guards := 0
+	n := map[string]int{}
 	for _, o := range p.policies {
-		if o.GetKind() == "KubeArmorPolicy" {
-			guards++
-		}
+		n[o.GetKind()]++
 	}
-	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", len(p.policies)-guards), 100})
-	if guards > 0 {
-		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", guards), 100})
+	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]), 100})
+	if g := n["KubeArmorPolicy"]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
+	}
+	if g := n["NetworkPolicy"]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
 	}
 	return before, nil
 }
@@ -252,7 +254,7 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 			return fmt.Errorf("restore %s: %w", o.GetName(), err)
 		}
 	}
-	for _, o := range now {
+	for _, o := range slices.Backward(now) {
 		if !keep[key(o)] {
 			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("remove %s: %w", o.GetName(), err)
