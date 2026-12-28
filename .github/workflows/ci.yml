@@ -1,0 +1,57 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && go vet -tags cluster ./...
+      - run: go test -race ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: The built styles match their source
+        run: npm --prefix ui ci && npm --prefix ui run build && git diff --exit-code internal/web/static
+
+  cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: ironkube}
+      - name: Install Kyverno with the command the wizard shows
+        run: |
+          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          test -n "$command"
+          echo "$command"
+          $command --timeout 5m
+      - name: Start the demo shop
+        run: |
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Test against the cluster
+        run: IRONKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get validatingpolicies -o yaml || true
+          kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
