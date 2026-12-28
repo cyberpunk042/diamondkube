@@ -1,10 +1,12 @@
 # IronKube-Wizard
 
+[![CI](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml)
+
 A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns two answers into Kyverno policies. Before it changes anything, it shows which apps would be affected.
 
 ![The preview step](docs/preview.png)
 
-**Status: first working version.** It has been tested on one single-node k3s cluster (Kubernetes 1.37, Kyverno 1.20). Don't use it on production yet.
+**Status: first working version.** Every change is tested on a fresh single-node kind cluster with Kyverno. It hasn't been tried on a large or multi-node cluster, so don't use it on production yet.
 
 ## The seven steps
 
