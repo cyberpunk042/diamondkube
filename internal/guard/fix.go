@@ -295,6 +295,9 @@ var plainPath = regexp.MustCompile(`^(/[A-Za-z0-9._@+-]+)+$`)
 
 const maxFolders = 10
 
+// notTheApps are files that the cluster puts in containers: Kubernetes the first, and kind the others.
+var notTheApps = []string{"/etc/mtab", "/product_name", "/product_uuid"}
+
 // writtenTo turns the files an app wrote into folders to give it. An empty folder hides what the
 // image has there, so it's only possible where the image has nothing.
 func writtenTo(files, mounts []string, old func(dir string) bool) (folders, stuck []string) {
@@ -308,7 +311,7 @@ func writtenTo(files, mounts []string, old func(dir string) bool) (folders, stuc
 	}
 	for _, f := range files {
 		if slices.ContainsFunc(mounts, func(m string) bool { return under(f, m) }) || strings.Contains(f, "/__pycache__/") || // Python does without
-			f == "/etc/mtab" || slices.ContainsFunc(folders, func(d string) bool { return under(f, d) }) {
+			slices.Contains(notTheApps, f) || slices.ContainsFunc(folders, func(d string) bool { return under(f, d) }) {
 			continue
 		}
 		dir, best := path.Dir(f), ""

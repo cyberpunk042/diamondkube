@@ -38,6 +38,7 @@ func TestWrittenTo(t *testing.T) {
 		{"/app/__pycache__/app.pyc /usr/lib/python/__pycache__/x.pyc", "", ""},
 		{"/run/app.pid", "", "/run/app.pid"}, // the service account is mounted below /run
 		{"/pid", "", "/pid"},
+		{"/product_name /product_uuid /etc/mtab", "", ""}, // from the cluster
 		{"/tmp2/a\x1b[31m/x", "", "/tmp2/a\x1b[31m/x"},
 		{"/odd\x1b[31m/x", "", "/odd\x1b[31m/x"},
 	} {

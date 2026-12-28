@@ -69,7 +69,13 @@ func TestRuntime(t *testing.T) {
 	})
 	eventually(t, "the Alpine app starts", func() (bool, string) {
 		d, err := c.kube.AppsV1().Deployments("frontend").Get(ctx, "alpine", metav1.GetOptions{})
-		return err == nil && d.Status.ReadyReplicas == 1, "not ready"
+		why := "not ready"
+		if es, e := c.kube.CoreV1().Events("frontend").List(ctx, metav1.ListOptions{FieldSelector: "type=Warning"}); e == nil {
+			for _, x := range es.Items {
+				why += "; " + x.InvolvedObject.Name + ": " + x.Message
+			}
+		}
+		return err == nil && d.Status.ReadyReplicas == 1, why
 	})
 
 	apply(t, c, ctx, block)
