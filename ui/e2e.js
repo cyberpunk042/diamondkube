@@ -59,6 +59,8 @@ async function main() {
     await p.click('[data-do=pick]:has-text("storefront")');
     ok('the storefront loses its shell', /Nobody opens a shell\s+Enforced/.test(await text()), await text());
     await shot('4-preview-running');
+    await p.click('[data-do=pick]:has-text("analytics-job")');
+    ok('it admits that KubeArmor can’t protect the job', /pods have no labels/.test(await text()), await text());
     await p.click('[data-do=pick]:has-text("legacy-worker")');
   }
   ok('nothing changed yet', noPolicies());
@@ -74,7 +76,8 @@ async function main() {
   ok('the rules are on', /Your rules are on/.test(await text()), await text());
   await shot('5-apply');
   ok('Kyverno has 7 policies', kc('get validatingpolicies -o name').split('\n').length === 7);
-  if (armor) ok('KubeArmor has 16 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 16, kc('get kubearmorpolicies -A'));
+  // Four for each app, except the job, whose pods have no labels
+  if (armor) ok('KubeArmor has 12 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 12, kc('get kubearmorpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
   ok('kubectl can’t start a privileged pod', /ironkube-no-privileged/.test(bad), bad);
   kc('delete pod legacy-worker-0 -n batch'); await p.waitForTimeout(3000);
@@ -103,8 +106,10 @@ async function main() {
   ok('Undo removes every policy', noPolicies() && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
   const dry = kc(`apply --dry-run=server -f ${yaml}`);
   ok('the exported YAML is accepted by the cluster', !dry.startsWith('FAILED'), dry);
-  const back = kc('wait -n batch --for=condition=Ready pod/legacy-worker-0 --timeout=60s');
-  ok('the blocked app comes back after Undo', /condition met/.test(back) || /condition met/.test(kc('wait -n batch --for=condition=Ready pod/legacy-worker-0 --timeout=60s')), back);
+  // Kubernetes waits longer after each refused start, so this can take a while
+  let back = '';
+  for (let i = 0; i < 90 && back !== '1'; i++) { back = kc('get statefulset legacy-worker -n batch -o jsonpath={.status.readyReplicas}'); await p.waitForTimeout(2000); }
+  ok('the blocked app comes back after Undo', back === '1', back);
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await phone.goto(url); await phone.waitForFunction(() => state.overview && !state.busy);

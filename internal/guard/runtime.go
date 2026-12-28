@@ -47,12 +47,11 @@ type Guard struct {
 	conflict func(pod map[string]any) string
 }
 
-func paths(names ...string) []any {
+// named matches programs by file name, in any folder.
+func named(names ...string) []any {
 	var out []any
 	for _, n := range names {
-		for _, dir := range []string{"/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/"} {
-			out = append(out, map[string]any{"path": dir + n})
-		}
+		out = append(out, map[string]any{"execname": n})
 	}
 	return out
 }
@@ -104,7 +103,7 @@ var Guards = []Guard{
 	{
 		ID: "no-shell", Title: "Nobody opens a shell", Attack: "Open a shell",
 		Why: "A shell is the usual first step after a break-in. This also stops kubectl exec with a shell.", severity: 7,
-		spec: map[string]any{"process": map[string]any{"matchPaths": paths("sh", "bash", "dash", "ash", "zsh", "ksh")}},
+		spec: map[string]any{"process": map[string]any{"matchPaths": named("sh", "bash", "dash", "ash", "zsh", "ksh")}},
 		conflict: func(pod map[string]any) string {
 			for _, c := range commands(pod) {
 				for i, word := range c {
@@ -125,7 +124,7 @@ var Guards = []Guard{
 	{
 		ID: "no-package-managers", Title: "Nobody installs packages", Attack: "Start the package manager",
 		Why: "A running app shouldn't install software. Attackers do.", severity: 6,
-		spec: map[string]any{"process": map[string]any{"matchPaths": paths("apt", "apt-get", "dpkg", "apk", "yum", "dnf", "microdnf", "rpm")}},
+		spec: map[string]any{"process": map[string]any{"matchPaths": named("apt", "apt-get", "dpkg", "apk", "yum", "dnf", "microdnf", "rpm")}},
 		conflict: func(pod map[string]any) string {
 			for _, c := range commands(pod) {
 				if m := packageWord.FindStringSubmatch(strings.Join(c, " ")); m != nil {
@@ -464,7 +463,16 @@ func (c *Cluster) attackApp(ctx context.Context, w Workload, gs []Guard) []Proof
 	pod := pods.Items[i]
 	var out []Proof
 	for _, g := range gs {
-		outcome, detail := c.attack(ctx, &pod, g.ID)
+		var outcome, detail string
+		// KubeArmor doesn't say when it has loaded a policy, so give a new one time to start.
+		for try := range 5 {
+			if try > 0 {
+				time.Sleep(3 * time.Second)
+			}
+			if outcome, detail = c.attack(ctx, &pod, g.ID); outcome != "allowed" {
+				break
+			}
+		}
 		out = append(out, proof(g, w, outcome, detail))
 	}
 	return out
@@ -494,11 +502,11 @@ func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (ou
 		// echo is copied under its own name, because BusyBox tools look at theirs.
 		dir := fmt.Sprintf("/tmp/%s-%d", marker, time.Now().UnixNano())
 		if r := run("mkdir", dir); r.err != nil {
-			return "absent", "Nothing could be saved in /tmp, so this attack isn't possible here."
+			return "absent", "The app can't save anything in /tmp."
 		}
 		defer run("rm", "-r", dir)
 		if r := run("cp", "/bin/echo", dir+"/echo"); r.err != nil {
-			return "absent", "No tool could be copied to /tmp, so this attack isn't possible here."
+			return "absent", "We couldn't copy a tool to /tmp."
 		}
 		tries = [][]string{{dir + "/echo", marker}}
 	}
@@ -508,7 +516,7 @@ func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (ou
 		switch {
 		case r.err == nil && strings.Contains(r.out, want):
 			if guard == "no-shell" {
-				return "allowed", cmd[0] + " started. In small images it can be part of a bigger program, such as BusyBox, which this guard can't recognise."
+				return "allowed", cmd[0] + " started. In Alpine and similar images, the shell is part of BusyBox, which also runs most other commands. KubeArmor can't block one without the other."
 			}
 			return "allowed", "It worked. This guard isn't stopping it."
 		case r.denied():

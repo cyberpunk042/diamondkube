@@ -3,11 +3,14 @@
 package guard
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -45,11 +48,37 @@ func TestRuntime(t *testing.T) {
 	}
 
 	block := Choices{Profile: Production, Strictness: AuditOnly, Runtime: RuntimeBlock}
+	// On Alpine the shell is part of BusyBox. The wizard must admit that it can't stop it.
+	alpine := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "alpine", Namespace: "frontend"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "alpine"}},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "alpine"}},
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{
+					Name: "app", Image: "public.ecr.aws/docker/library/alpine:3.22", Command: []string{"sleep", "1000000"},
+				}}},
+			},
+		},
+	}
+	if _, err := c.kube.AppsV1().Deployments("frontend").Create(ctx, alpine, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = c.kube.AppsV1().Deployments("frontend").Delete(context.Background(), "alpine", metav1.DeleteOptions{})
+	})
+	eventually(t, "the Alpine app starts", func() (bool, string) {
+		d, err := c.kube.AppsV1().Deployments("frontend").Get(ctx, "alpine", metav1.GetOptions{})
+		return err == nil && d.Status.ReadyReplicas == 1, "not ready"
+	})
+
 	apply(t, c, ctx, block)
 	eventually(t, "storefront is protected", func() (bool, string) {
 		o := outcomes()
 		ok := o["storefront no-credentials"] == "blocked" && o["storefront no-dropped-tools"] == "blocked" &&
-			o["storefront no-shell"] == "blocked" && o["storefront no-package-managers"] == "absent"
+			o["storefront no-shell"] == "blocked" && o["storefront no-package-managers"] == "absent" &&
+			o["alpine no-credentials"] == "blocked" && o["alpine no-dropped-tools"] == "blocked" &&
+			o["alpine no-shell"] == "allowed" && o["alpine no-package-managers"] == "blocked"
 		// These start with a shell, so that guard must only watch.
 		_, a := o["checkout-api no-shell"]
 		_, b := o["legacy-worker no-shell"]
