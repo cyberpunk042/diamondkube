@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -158,25 +159,77 @@ func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
 func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	want := map[string]string{} // policy name to its failurePolicy
 	for _, p := range ps {
-		if p.GetKind() != "ValidatingPolicy" {
-			continue // KubeArmor doesn't report when it has loaded a policy
+		// KubeArmor doesn't report when it has loaded a policy.
+		if p.GetKind() == "ValidatingPolicy" {
+			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
 		}
-		for {
-			o, err := c.dyn.Resource(policyGVR).Get(ctx, p.GetName(), metav1.GetOptions{})
-			if err == nil {
-				if ready, _, _ := unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready"); ready {
-					break
-				}
-			}
+	}
+	for {
+		slow, err := c.notLoaded(ctx, want)
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		if err == nil && slow == "" {
+			// The API server needs a moment to pick up new webhook settings.
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("Kyverno didn't load %s within a minute", p.GetName())
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(settle):
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("Kyverno didn't load %s within a minute", slow)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
+// settle is well above the 1.5 seconds we measured on a small cluster.
+const settle = 4 * time.Second
+
+// notLoaded returns a policy that isn't in force yet, or "".
+//
+// Kyverno's ready mark can be left over from a policy's previous version. So this also checks
+// that the cluster sends pods to Kyverno for each policy, with the right behaviour on failure.
+func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string, error) {
+	l, err := c.dyn.Resource(policyGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	if err != nil {
+		return "", err
+	}
+	ready := map[string]bool{}
+	for _, o := range l.Items {
+		ready[o.GetName()], _, _ = unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
+	}
+	hooks, err := c.kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+	if err != nil && !apierrors.IsForbidden(err) {
+		return "", err
+	}
+	forbidden := err != nil
+	inForce := map[string]map[string]bool{}
+	if !forbidden {
+		for _, h := range hooks.Items {
+			for _, w := range h.Webhooks {
+				if w.ClientConfig.Service == nil || w.ClientConfig.Service.Path == nil || !strings.HasPrefix(*w.ClientConfig.Service.Path, "/vpol/") {
+					continue
+				}
+				for _, name := range strings.Split(*w.ClientConfig.Service.Path, "/") {
+					if inForce[name] == nil {
+						inForce[name] = map[string]bool{}
+					}
+					inForce[name][string(*w.FailurePolicy)] = true
+				}
 			}
 		}
 	}
-	return nil
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if !ready[name] || (!forbidden && (len(inForce[name]) != 1 || !inForce[name][want[name]])) {
+			return name, nil
+		}
+	}
+	return "", nil
 }
 
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
