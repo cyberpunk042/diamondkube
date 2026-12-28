@@ -69,7 +69,7 @@ spec:
           hostNetwork: true
           containers:
             - name: collect
-              image: public.ecr.aws/docker/library/busybox:latest
+              image: docker.io/library/busybox:latest
               command: [sh, -c, "cat /host/proc/loadavg"]
               volumeMounts: [{name: proc, mountPath: /host/proc, readOnly: true}]
           volumes: [{name: proc, hostPath: {path: /proc}}]

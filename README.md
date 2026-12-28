@@ -236,7 +236,7 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 IRONKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from `public.ecr.aws`, set `IRONKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. If your cluster can't download from Docker Hub, set `IRONKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys

@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-const publicLatest = "public.ecr.aws/docker/library/busybox:latest"
+const publicLatest = "docker.io/library/busybox:latest"
 
 // weakApps run as root, on a port below 1024, from "latest". Web stops if it can't write.
 const weakApps = `{"apiVersion": "v1", "kind": "List", "items": [
 {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "fix-me"}},
 {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "web", "namespace": "fix-me"}, "spec": {
   "selector": {"matchLabels": {"app": "web"}}, "template": {"metadata": {"labels": {"app": "web"}}, "spec": {"terminationGracePeriodSeconds": 0,
-    "containers": [{"name": "web", "image": "public.ecr.aws/docker/library/busybox:latest", "imagePullPolicy": "IfNotPresent",
+    "containers": [{"name": "web", "image": "docker.io/library/busybox:latest", "imagePullPolicy": "IfNotPresent",
       "command": ["sh", "-c", "set -e; mkdir -p /var/cache/web/pages; echo hello > /var/cache/web/pages/index.html; echo 1 > /tmp/web.pid; exec httpd -f -p 80 -h /var/cache/web/pages"],
       "readinessProbe": {"httpGet": {"path": "/", "port": 80}, "periodSeconds": 1}}]}}}},
 {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "stuck", "namespace": "fix-me"}, "spec": {

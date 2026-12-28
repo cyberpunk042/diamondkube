@@ -56,7 +56,7 @@ func TestRuntime(t *testing.T) {
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "alpine"}},
 				Spec: corev1.PodSpec{Containers: []corev1.Container{{
-					Name: "app", Image: "public.ecr.aws/docker/library/alpine:3.22", Command: []string{"sleep", "1000000"},
+					Name: "app", Image: "docker.io/library/alpine:3.22", Command: []string{"sleep", "1000000"},
 				}}},
 			},
 		},
