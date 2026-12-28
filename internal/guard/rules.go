@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/google/cel-go/cel"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // Rule is one check on a pod. The same CEL expression is used for the preview
@@ -20,6 +21,13 @@ type Rule struct {
 	profiles []string
 	// violate turns a compliant pod spec into one that breaks only this rule
 	violate func(spec, container map[string]any)
+	// check replaces the CEL preview, for rules that need more than the pod. It returns the
+	// problem, or "".
+	check func(pod map[string]any) string
+	// adjust changes the Kyverno policy, for rules that need more than CEL
+	adjust func(policy *unstructured.Unstructured, action string)
+	// debug also covers containers added to a running pod
+	debug bool
 }
 
 const containers = `(object.spec.containers + object.spec.?initContainers.orValue([]))`

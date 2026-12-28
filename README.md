@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/ironkube-wizard/actions/workflows/ci.yml)
 
-A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns four answers into policies. [Kyverno](https://kyverno.io) decides what may start. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected.
+A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns five answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. Before the wizard changes anything, it shows which apps would be affected.
 
 ![The preview step](docs/preview.png)
 
@@ -14,10 +14,10 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 |---|---|
 | 1. Connect | Reads your apps, namespaces and installed tools |
 | 2. Check | Tests your permissions and whether Kyverno and KubeArmor are ready |
-| 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, and who they may talk to |
-| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, and which connections stay open and why |
+| 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, who they may talk to, and which images may run |
+| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
-| 6. Prove it | Asks the cluster to accept seven kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
+| 6. Prove it | Asks the cluster to accept up to nine kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
 | 7. Finish | Reports the measured results, and what wasn't tested |
 
 ## Try it
@@ -49,6 +49,33 @@ Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
 | Apps can't gain extra privileges | | ✓ | ✓ |
 | Images use a fixed version | | ✓ | ✓ |
 | Apps can't change their own files | | | ✓ |
+
+Updates that leave a pod's definition alone are never refused. So a job that already runs when you turn the rules on can still finish.
+
+## The rules for images
+
+These need nothing beyond Kyverno. It must be able to reach your registry.
+
+| Choice | What it does |
+|---|---|
+| Check signatures | Images from the places you tick must be signed by you. A place is a registry and a folder, such as `ghcr.io/acme/` |
+| Only known places | Also refuses images from any place none of your apps use today |
+
+**Signatures alone are easy to get around:** an attacker can use an image from somewhere else. "Only known places" closes that gap.
+
+You say who signs, in one of two ways:
+
+- **A [cosign](https://docs.sigstore.dev/cosign/signing/overview/) key.** You paste the public one. The page refuses a private key.
+- **GitHub Actions.** You name the account or repository that builds the images. This is for images signed without a key.
+
+What to know before you turn it on:
+
+- **The preview really checks every signature**, with the library Kyverno uses. It also only uses the registry passwords Kyverno has: the `kubernetes.io/dockerconfigjson` secrets in Kyverno's own namespace. Put yours there if your registry is private.
+- **The cluster runs exactly what was checked.** Kyverno adds the image's digest to pods and to things like Deployments. So if someone replaces the image behind a version tag, nothing changes until you deploy again, and then the new image needs a signature too.
+- **Your registry becomes part of starting an app.** While Kyverno can't reach it, apps with images that must be signed can't start or restart.
+- **It covers `kubectl debug` too**, which adds a container to a running pod.
+- **The test in step 6 uses a real unsigned image:** the stored signature itself, which sits in your registry and isn't signed. A signed image must be accepted first.
+- **Two images are always allowed**, because the wizard's tests need them: `registry.k8s.io/pause`, which does nothing, and one exact copy of `busybox:1.38.0`.
 
 ## The limits for running apps
 
@@ -84,6 +111,7 @@ A connection from outside a namespace stays open if the wizard finds evidence fo
 |---|---|
 | The service is a `LoadBalancer` or `NodePort`, or a web route (`Ingress` or Gateway API) uses it | Everyone |
 | Kubernetes calls it, for example as an admission webhook | Everyone |
+| You keep signed images in a registry inside the cluster | Kyverno only |
 | An app or a config map in another namespace mentions its address, such as `checkout-api.payments` | That namespace only |
 
 The wizard leaves a namespace alone, and says why, in these cases:
@@ -101,12 +129,16 @@ The wizard leaves a namespace alone, and says why, in these cases:
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
 - **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
-- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and loads nothing from the internet.
+- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev).
 
 ## Limits
 
 - Kyverno must already be installed. The wizard shows the command but doesn't run it.
 - **On Alpine and similar images, the shell can't be blocked.** It's part of BusyBox, the same program that runs most other commands. The test in step 6 says so. The other three limits do work there.
+- A signature shows who built an image, not that it's safe. The wizard doesn't look for known weaknesses inside images.
+- One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
+- For signatures made with a key, the wizard doesn't require an entry in a public log.
+- Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.
 - KubeArmor covers a list of known attacks, not everything an attacker could do. A program with another name isn't recognised.
 - KubeArmor can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
@@ -133,7 +165,13 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 IRONKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
+Set `IRONKUBE_TEST_KUBEARMOR=1` to include the runtime tests, and `IRONKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed. The other signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+
+```bash
+demo/sign.sh REGISTRY /path/to/keys
+```
+
+Then set `IRONKUBE_TEST_REGISTRY` to the registry and `IRONKUBE_TEST_KEYS` to that folder. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
 
 ```bash
 go build -o ironkube-wizard . && npm --prefix ui ci && npm --prefix ui run e2e

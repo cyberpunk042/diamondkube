@@ -191,6 +191,7 @@ type Overview struct {
 	KubeArmor  Tool               `json:"kubearmor"`
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
+	Places     []Place            `json:"places"`  // where the apps' images come from
 	Managed    int                `json:"managed"` // policies this wizard applied earlier
 }
 
@@ -230,8 +231,10 @@ func (c *Cluster) tool(ctx context.Context, selector string) (Tool, error) {
 }
 
 func (c *Cluster) kyverno(ctx context.Context) (Tool, error) {
-	return c.tool(ctx, "app.kubernetes.io/part-of=kyverno,app.kubernetes.io/component=admission-controller")
+	return c.tool(ctx, kyvernoLabels)
 }
+
+const kyvernoLabels = "app.kubernetes.io/part-of=kyverno,app.kubernetes.io/component=admission-controller"
 
 func (c *Cluster) kubearmor(ctx context.Context) (Tool, error) {
 	return c.tool(ctx, "kubearmor-app=kubearmor")
@@ -258,7 +261,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &Overview{Context: c.Context, Version: v.GitVersion, Workloads: len(ws), Namespaces: []NamespaceSummary{}, Skipped: systemNamespaces}
+	o := &Overview{Context: c.Context, Version: v.GitVersion, Workloads: len(ws), Namespaces: []NamespaceSummary{}, Skipped: systemNamespaces, Places: placesOf(ws)}
 	nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
@@ -273,7 +276,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	for _, x := range []struct {
 		gvr  schema.GroupVersionResource
 		tool *Tool
-	}{{policyGVR, &o.Kyverno}, {guardGVR, &o.KubeArmor}} {
+	}{{policyGVR, &o.Kyverno}, {imagePolicyGVR, &o.Kyverno}, {guardGVR, &o.KubeArmor}} {
 		if !c.serves(x.gvr) {
 			continue
 		}
@@ -281,7 +284,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", x.gvr.Resource, err)
 		}
-		x.tool.Policies = len(l.Items)
+		x.tool.Policies += len(l.Items)
 		for _, p := range l.Items {
 			if p.GetLabels()[managedByLabel] == managedBy {
 				o.Managed++
@@ -395,6 +398,23 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	default:
 		out = append(out, CheckItem{Title: "Kyverno", Status: "pass", Detail: "Version " + k.Version + " is running."})
 	}
+
+	sign := CheckItem{Title: "Image checks (optional)", Status: "pass", Detail: "Kyverno can check where images come from and who signed them. For that, it must be able to reach your registry."}
+	if !c.serves(imagePolicyGVR) {
+		sign.Status, sign.Detail = "unknown", "Kyverno can't check signatures here yet, so leave image checks off."
+	} else {
+		for _, verb := range []string{"create", "patch", "delete"} {
+			ok, err := c.can(ctx, verb, imagePolicyGVR.Group, imagePolicyGVR.Resource)
+			if err != nil {
+				return nil, fmt.Errorf("check permissions: %w", err)
+			}
+			if !ok {
+				sign.Status, sign.Detail = "warn", "You are not allowed to "+verb+" image policies, so leave image checks off."
+				break
+			}
+		}
+	}
+	out = append(out, sign)
 
 	groups, err := c.kube.Discovery().ServerGroups()
 	if err != nil {

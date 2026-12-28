@@ -14,7 +14,7 @@ const kc = args => {
 };
 let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log((pass ? 'ok    ' : 'FAIL  ') + name + (pass ? '' : '\n      ' + detail)); };
-const noPolicies = () => kc('get validatingpolicies -o name') === '';
+const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o name') === '';
 
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
@@ -127,6 +127,8 @@ async function main() {
   for (let i = 0; i < 90 && back !== '1'; i++) { back = kc('get statefulset legacy-worker -n batch -o jsonpath={.status.readyReplicas}'); await p.waitForTimeout(2000); }
   ok('the blocked app comes back after Undo', back === '1', back);
 
+  if (process.env.IRONKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
+
   const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await phone.goto(url); await phone.waitForFunction(() => state.overview && !state.busy);
   for (const n of [1, 2, 3, 4]) {
@@ -138,5 +140,42 @@ async function main() {
   await browser.close();
   console.log(failed ? `\n${failed} checks failed` : '\nEvery check passed');
   process.exit(failed ? 1 : 0);
+}
+// Needs a registry filled by demo/sign.sh, and the folder with its keys. No image is started.
+async function signing(p, { text, idle, next, shot }) {
+  const registry = process.env.IRONKUBE_TEST_REGISTRY, keys = process.env.IRONKUBE_TEST_KEYS;
+  console.log('Image signatures');
+  kc('create namespace orders');
+  for (const n of ['signed', 'unsigned', 'moved']) kc(`create deployment orders-${n} --image=${registry}/shop/${n}:1.0 -n orders --replicas=0`);
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  await p.click('[data-do=step][data-i="3"]');
+  await p.check('input[name=profile][value=Dev]'); await p.check('input[name=network][value=Off]');
+  await p.check('input[name=runtime][value=Off]', { force: true });
+  await p.check('input[name=images][value=Signed]');
+  await p.click('#next'); ok('it asks which images are yours', /tick at least one place/.test(await text()), await text());
+  await p.check('input[name=images][value=Known]');
+  await p.check(`input[name=signedPlaces][value="${registry}/shop/"]`);
+  await p.click('#next'); ok('it asks for the key', /Paste your public key/.test(await text()), await text());
+  await p.fill('textarea[name=signKey]', '-----BEGIN ENCRYPTED SIGSTORE PRIVATE KEY-----'); await p.click('#next');
+  ok('it refuses a private key', /removed it\. It never left this page/.test(await text()) && await p.inputValue('textarea[name=signKey]') === '', await text());
+  await p.fill('textarea[name=signKey]', fs.readFileSync(path.join(keys, 'you.pub'), 'utf8'));
+  await shot('8-signing');
+  await next();
+  await p.click('[data-do=pick]:has-text("orders-moved")');
+  ok('it finds the image that was replaced after signing', /shop\/moved:1\.0 has no signature/.test(await text()), await text());
+  await shot('8-signing-preview');
+  const blocked = await p.evaluate(() => state.plan.results.filter(r => r.findings.some(f => f.rule.endsWith('-images'))).map(r => r.name).join());
+  ok('only the two images without a signature would be refused', blocked === 'orders-moved,orders-unsigned', blocked);
+  await next(); await p.click('[data-do=apply]'); await idle();
+  ok('the image rules are on', /Your rules are on/.test(await text()), await text());
+  await next(); await p.click('[data-do=prove]'); await idle();
+  const proof = await p.evaluate(() => state.proof.map(x => x.rule + ' ' + x.outcome).join());
+  ok('an unsigned image and an unknown place are blocked', /known-images blocked/.test(proof) && /signed-images blocked/.test(proof), proof);
+  await shot('8-signing-prove');
+  const bad = kc('create deployment bad --image=evil.example.com/app:1 -n orders');
+  ok('kubectl can’t use an image from elsewhere', /ironkube-known-images/.test(bad), bad);
+  await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
+  ok('Undo removes the image rules too', noPolicies(), kc('get validatingpolicies,imagevalidatingpolicies'));
+  kc('delete namespace orders --wait=false');
 }
 main().catch(e => { console.error(e); process.exit(1); });

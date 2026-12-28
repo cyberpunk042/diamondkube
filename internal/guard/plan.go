@@ -31,7 +31,8 @@ const (
 )
 
 // gvrs lists every kind of policy the wizard writes.
-var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR}
+var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
+	"ImageValidatingPolicy": imagePolicyGVR}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -43,6 +44,10 @@ type Choices struct {
 	Runtime         string   `json:"runtime"`         // KubeArmor: Off, Watch or Block. Empty means Off.
 	Network         string   `json:"network"`         // Off, Cloud or Separate. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
+	Images          string   `json:"images"`          // Off, Signed or Known. Empty means Off.
+	SignedPlaces    []string `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
+	SignKey         string   `json:"signKey"`         // the signer's public key, or
+	SignGitHub      string   `json:"signGitHub"`      // the GitHub account or repository that builds them
 }
 
 // Validate rejects unknown answers.
@@ -66,6 +71,7 @@ func (c Choices) Validate() error {
 type Finding struct {
 	Rule    string `json:"rule"`
 	Blocked bool   `json:"blocked"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // WorkloadResult is the preview for one workload.
@@ -100,7 +106,7 @@ type Plan struct {
 
 // BuildPlan works out the policies and their effect. It changes nothing.
 // f comes from Cluster.Facts.
-func BuildPlan(ws []Workload, c Choices, f Facts) (*Plan, error) {
+func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -113,18 +119,25 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (*Plan, error) {
 	if c.Network == "" {
 		c.Network = NetworkOff
 	}
+	if err := c.validateImages(); err != nil {
+		return nil, err
+	}
 	sort.Strings(c.AuditNamespaces)
-	p := &Plan{Choices: c, Rules: RulesFor(c.Profile), Guards: Guards, Results: []WorkloadResult{}, audit: map[string][]string{}}
+	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, audit: map[string][]string{}}
 
 	broken := make([][]string, len(ws))
+	details := map[string]string{}
 	for _, r := range p.Rules {
 		audit := map[string]bool{}
 		for _, ns := range c.AuditNamespaces {
 			audit[ns] = true
 		}
 		for i, w := range ws {
-			ok, err := r.Passes(w.Pod)
-			if err != nil {
+			var ok bool
+			if r.check != nil {
+				why := r.check(w.Pod)
+				ok, details[fmt.Sprint(i, r.ID)] = why == "", why
+			} else if ok, err = r.Passes(w.Pod); err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", w.Namespace, w.Name, err)
 			}
 			if !ok {
@@ -167,6 +180,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (*Plan, error) {
 	for i, w := range ws {
 		guards, ps := guardsFor(w, c, f.Seen)
 		p.Results[i].Runtime = guards
+		for j, x := range p.Results[i].Findings {
+			p.Results[i].Findings[j].Detail = details[fmt.Sprint(i, x.Rule)]
+		}
 		p.policies = append(p.policies, ps...)
 	}
 	network, ps := networkFor(ws, c, f.Network)
@@ -200,6 +216,9 @@ func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured
 	skip := append(slices.Clone(systemNamespaces), audit...)
 	sort.Strings(skip)
 	out := []*unstructured.Unstructured{policy(r, c, "", "Deny", "NotIn", slices.Compact(skip))}
+	if r.debug {
+		out = append(out, forDebug(out[0]))
+	}
 	if len(audit) > 0 {
 		out = append(out, policy(r, c, "-report", "Audit", "In", audit))
 	}
@@ -215,7 +234,7 @@ func policy(r Rule, c Choices, suffix, action, op string, namespaces []string) *
 	if c.Profile == Dev || action == "Audit" {
 		failure = "Ignore"
 	}
-	return &unstructured.Unstructured{Object: map[string]any{
+	o := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "policies.kyverno.io/v1",
 		"kind":       "ValidatingPolicy",
 		"metadata": map[string]any{
@@ -237,7 +256,16 @@ func policy(r Rule, c Choices, suffix, action, op string, namespaces []string) *
 					"apiGroups": []any{""}, "apiVersions": []any{"v1"},
 					"operations": []any{"CREATE", "UPDATE"}, "resources": []any{"pods"}}},
 			},
-			"validations": []any{map[string]any{"expression": r.CEL, "message": r.Title + ". " + r.Fix}},
+			"validations": []any{map[string]any{"expression": unchanged + " || (" + r.CEL + ")", "message": r.Title + ". " + r.Fix}},
 		},
 	}}
+	if r.adjust != nil {
+		r.adjust(o, action)
+	}
+	return o
 }
+
+// unchanged is true for updates that leave the pod's definition alone. Kubernetes makes many
+// of those itself. Refusing them would, for example, keep a job that already runs from ever finishing.
+// Kyverno passes {} for the old object of a new pod, and the API server passes null.
+const unchanged = `(oldObject != null && oldObject != {} && object.spec == oldObject.spec)`

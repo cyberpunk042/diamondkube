@@ -73,6 +73,7 @@ func newNetwork() *Network {
 type Facts struct {
 	Seen    Seen
 	Network *Network
+	Images  ImageFacts
 }
 
 // Facts reads the evidence the choices need. It changes nothing.
@@ -83,8 +84,18 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 	}
 	f := Facts{Seen: seen}
 	if ch.Network == NetworkCloud || ch.Network == NetworkSeparate {
-		f.Network, err = c.network(ctx, ws)
+		if f.Network, err = c.network(ctx, ws); err != nil {
+			return f, err
+		}
 	}
+	if f.Network != nil && ch.Images != ImagesOff && len(ch.SignedPlaces) > 0 {
+		ns, err := c.kyvernoNamespace(ctx)
+		if err != nil {
+			return f, err
+		}
+		f.Network.registries(ch.SignedPlaces, ns)
+	}
+	f.Images, err = c.imageFacts(ctx, ws, ch)
 	return f, err
 }
 
@@ -104,6 +115,21 @@ func (n *Network) mentions(text, from, source string) {
 		for i := range len(parts) - 1 {
 			if _, ok := n.services[parts[i+1]+"/"+parts[i]]; ok {
 				n.use(parts[i+1], parts[i], from, source+" in "+from+" mentions it.")
+			}
+		}
+	}
+}
+
+// registries keeps a registry that runs in this cluster open to Kyverno. Without it, Kyverno
+// couldn't read any signature, and would refuse every signed app.
+func (n *Network) registries(places []string, kyverno string) {
+	const why = "Kyverno reads image signatures from it."
+	for _, p := range places {
+		host, _, _ := strings.Cut(p, "/")
+		host, _, _ = strings.Cut(host, ":")
+		for _, s := range n.services {
+			if s.Spec.ClusterIP == host || host == s.Name+"."+s.Namespace || strings.HasPrefix(host, s.Name+"."+s.Namespace+".svc") {
+				n.use(s.Namespace, s.Name, kyverno, why)
 			}
 		}
 	}

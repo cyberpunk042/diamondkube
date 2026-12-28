@@ -9,7 +9,8 @@ const NEXT = ['Check my cluster', 'Choose settings', 'Preview the effect', 'Cont
 const state = {
   step: 1, reached: 1, busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '' },
+  signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
@@ -20,6 +21,8 @@ history.replaceState(null, '', location.pathname); // keep the token out of the 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
 
 const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces' };
+
+const IMAGES = { Off: 'Any image', Signed: 'Check signatures', Known: 'Only known places' };
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -91,7 +94,7 @@ function choose() {
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', 'Answer four questions. We turn them into policies.')
+  return heading('How should we protect it?', 'Answer five questions. We turn them into policies.')
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -109,8 +112,40 @@ function choose() {
       ['Off', 'Off', 'Adds no limits.'],
       ['Cloud', NETWORK.Cloud, 'Apps can’t ask your cloud provider for the node’s credentials.'],
       ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.']])
+    + group('images', 'Which images may run?', [
+      ['Off', IMAGES.Off, 'Doesn’t check who made an image.'],
+      ['Signed', IMAGES.Signed, 'Your own images must carry your signature. You pick which ones are yours.'],
+      ['Known', IMAGES.Known, 'Also refuses images from places none of your apps use today.']])
+    + signing()
     + '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems.</p>';
 }
+
+function signing() {
+  const c = state.choices, strict = c.images === 'Known';
+  if (c.images === 'Off') return '';
+  const field = 'mt-2 w-full p-3 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-200 placeholder:text-slate-500';
+  const pick = (value, title) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="signer" value="${value}" ${state.signer === value ? 'checked' : ''} class="accent-cyan-400 w-4 h-4">${title}</label>`;
+  return `<div class="panel p-5 -mt-3 mb-7"><fieldset><legend class="font-semibold text-sm">Which of these are yours, and signed?</legend>
+    <p class="text-xs text-slate-400 mt-1">These are the places your apps’ images come from. ${strict ? 'You can leave them all unticked. Any other place is refused.' : 'Images from places you don’t tick aren’t checked.'}</p>
+    <div class="mt-3 divide-y divide-slate-800">${state.overview.places.map(p => `<label class="flex items-center justify-between gap-3 py-2.5 cursor-pointer"><span class="flex items-center gap-3 min-w-0">
+      <input type="checkbox" name="signedPlaces" value="${esc(p.name)}" ${c.signedPlaces.includes(p.name) ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 shrink-0"><span class="font-mono text-sm text-cyan-300 break-all">${esc(p.name)}</span></span>
+      <span class="text-xs text-slate-400 shrink-0">${count(p.apps, 'app')}</span></label>`).join('') || '<p class="py-2 text-sm text-slate-400">No app uses an image yet.</p>'}</div></fieldset>
+    ${c.signedPlaces.length ? `<fieldset class="mt-5"><legend class="font-semibold text-sm">Who signs them?</legend><div class="flex flex-wrap gap-x-6 gap-y-2 mt-3">${pick('key', 'I have a cosign key')}${pick('github', 'GitHub Actions')}</div>
+      ${state.signer === 'key' ? `<label class="block mt-4 text-xs text-slate-400">Your public key, usually in cosign.pub. Never paste the private one.<textarea name="signKey" rows="4" spellcheck="false" placeholder="-----BEGIN PUBLIC KEY-----" class="${field}">${esc(c.signKey)}</textarea></label>`
+        : `<label class="block mt-4 text-xs text-slate-400">The GitHub account that builds them, or one repository. This only works for images signed without a key.<input name="signGitHub" value="${esc(c.signGitHub)}" spellcheck="false" placeholder="acme or acme/shop" class="${field}"></label>`}</fieldset>` : ''}</div>`;
+}
+
+// Explains what is missing on step 3, or returns nothing.
+function missing() {
+  const c = state.choices;
+  if (c.images === 'Signed' && !c.signedPlaces.length) return 'Under “Which images may run?”, tick at least one place whose images you sign.';
+  if (c.images !== 'Off' && c.signedPlaces.length && state.signer === 'key' && c.signKey.includes('PRIVATE KEY')) { c.signKey = ''; return 'That was your private key, so we removed it. It never left this page. Paste the public one, usually in cosign.pub.'; }
+  if (c.images !== 'Off' && c.signedPlaces.length && !(state.signer === 'key' ? c.signKey : c.signGitHub).trim()) return state.signer === 'key' ? 'Paste your public key, so we can recognise your signature.' : 'Name the GitHub account that builds your images.';
+  return '';
+}
+
+// What the server gets: only the signer that is chosen.
+const answers = () => ({ ...state.choices, signKey: state.signer === 'key' ? state.choices.signKey : '', signGitHub: state.signer === 'github' ? state.choices.signGitHub : '' });
 
 function running(w) {
   if (state.choices.runtime === 'Off') return '';
@@ -144,6 +179,7 @@ function preview() {
     + (p.blocked ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + (state.choices.network === 'Off' ? '' : '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. If something stops working, use Undo.</p>')
+    + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
@@ -151,7 +187,7 @@ function preview() {
     <div class="md:col-span-7 panel p-5"><h3 class="font-mono font-bold break-all">${esc(w.name)}</h3>
       <div>${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
         <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
-        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p><p class="text-sm text-emerald-300 mt-2"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
+        <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p></div>`; }).join('') || '<p class="text-sm text-slate-400 mt-3">This app meets every rule you chose.</p>'}</div>
       ${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
@@ -226,22 +262,22 @@ function finish() {
       ${tile('Test attacks stopped', t.run ? `${t.stopped} of ${t.tested}` : 'Not run', t.run ? `${t.untested} couldn’t be tested` : 'Go back to step 6', !t.run || t.open ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
       ${tile('Apps to fix', todo.length, p.blocked ? `${p.blocked} would be blocked` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
-      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}`)}</div>
+      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}`)}</div>
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
       ${todo.map(r => `<div class="px-4 py-3"><div class="font-mono text-sm text-cyan-300">${esc(r.namespace)}/${esc(r.name)}</div>
         <ul class="mt-1 text-sm text-slate-400 list-disc pl-5">${r.findings.map(f => `<li>${esc(rule(f.rule).fix)}</li>`).join('')}</ul></div>`).join('') || '<p class="px-4 py-3 text-sm text-slate-400">Nothing. Every app meets the rules you chose.</p>'}</div>
     <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
 }
 
-const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : ['connections inside a namespace, or out to the internet'], 'image signatures'];
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : ['connections inside a namespace, or out to the internet'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures', 'what is inside an image, such as known weaknesses']];
 
 function reportText() {
   const p = state.plan, t = tally();
-  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n`
+  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Images: ${IMAGES[state.choices.images]}\n`
     + `- Test attacks stopped: ${t.run ? `${t.stopped} of ${t.tested} (${t.untested} couldn’t be tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
     + (state.networkProof?.length ? `\n## Test connections\n\n${state.networkProof.map(a => `- ${a.namespace}${a.app ? '/' + a.app : ''}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
     + (state.runtimeProof?.length ? `\n## Test attacks inside running apps\n\n${state.runtimeProof.map(a => `- ${a.namespace}/${a.app}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
-    + `\n## Apps to fix\n\n${p.results.filter(r => r.findings.length).map(r => `- ${r.namespace}/${r.name} (${r.kind})\n${r.findings.map(f => `  - ${rule(f.rule).title}. ${rule(f.rule).fix}`).join('\n')}`).join('\n') || 'None.'}\n`
+    + `\n## Apps to fix\n\n${p.results.filter(r => r.findings.length).map(r => `- ${r.namespace}/${r.name} (${r.kind})\n${r.findings.map(f => `  - ${rule(f.rule).title}. ${f.detail ? f.detail + ' ' : ''}${rule(f.rule).fix}`).join('\n')}`).join('\n') || 'None.'}\n`
     + `\n## Not covered\n\n${uncovered().map(u => `- ${u}`).join('\n')}\n`;
 }
 
@@ -261,7 +297,7 @@ const LOAD = {
 };
 
 async function loadPlan() {
-  state.plan = await call('plan', state.choices);
+  state.plan = await call('plan', answers());
   // Show the worst app first.
   const worst = state.plan.results.findIndex(r => r.blocked);
   if (worst >= 0) state.picked = worst;
@@ -271,6 +307,11 @@ async function loadPlan() {
 
 function go(step) {
   if (state.busy || step > state.reached + 1) return;
+  const gap = state.step === 3 && step > 3 && missing();
+  if (gap) {
+    state.error = gap; render(); scrollTo(0, 0);
+    return;
+  }
   state.step = step; state.reached = Math.max(state.reached, step); state.error = '';
   if (LOAD[step]) run(...LOAD[step]); else render();
   scrollTo(0, 0);
@@ -279,7 +320,7 @@ function go(step) {
 
 async function applyPlan() {
   state.log = []; state.percent = 0;
-  const r = await request('apply', { choices: state.choices, digest: state.plan.digest });
+  const r = await request('apply', { choices: answers(), digest: state.plan.digest });
   if (!r.ok) throw new Error((await r.json()).error);
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = '', end = null;
@@ -335,28 +376,37 @@ document.addEventListener('click', e => {
   if (b && !b.disabled) ACTIONS[b.dataset.do](b.dataset);
 });
 document.addEventListener('change', e => {
-  if (e.target.type !== 'radio') return;
-  state.choices[e.target.name] = e.target.value;
-  state.plan = null;
+  const { name, value, type, checked } = e.target;
+  if (!name) return;
+  const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
+  if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
+  else if (name === 'signer') state.signer = value;
+  else c[name] = value;
+  state.plan = null; state.error = '';
   state.reached = 3; // the old preview no longer applies
+  if (text) return void ($('steps').innerHTML = steps()); // redrawing all would swallow a click on Next
   render();
-  document.querySelector(`input[name="${e.target.name}"]:checked`).focus();
+  [...document.querySelectorAll(`input[name="${name}"]`)].find(i => i.value === value).focus({ preventScroll: true });
 });
 
-function render() {
-  const active = document.activeElement?.dataset?.do && { ...document.activeElement.dataset };
-  $('steps').innerHTML = STEPS.map(([title, text], i) => {
+function steps() {
+  return STEPS.map(([title, text], i) => {
     const n = i + 1, on = n === state.step, done = n < state.step;
     return `<li class="shrink-0"><button data-do="step" data-i="${n}" ${on ? 'aria-current="step"' : ''} ${n > state.reached || state.busy ? 'disabled' : ''}
       class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left border transition disabled:cursor-not-allowed ${on ? 'bg-cyan-500/10 border-cyan-500/40' : 'border-transparent enabled:hover:bg-slate-800/60 text-slate-400'}">
       <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-mono font-semibold shrink-0 ${on ? 'bg-cyan-500 text-obsidian-950' : done ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-800'}">${done ? '✓' : n}</span>
       <span><span class="block text-sm font-medium">${title}</span><span class="hidden lg:block text-xs text-slate-400">${text}</span></span></button></li>`;
   }).join('');
+}
+
+function render() {
+  const active = document.activeElement?.dataset?.do && { ...document.activeElement.dataset };
+  $('steps').innerHTML = steps();
   const here = $('steps').querySelector('[aria-current]');
   $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Images', IMAGES[state.choices.images]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words min-w-0">${esc(state.error)}</span>

@@ -33,7 +33,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, guardGVR, networkGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -84,6 +84,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if !k.Ready || !c.policyAPI() {
 		return nil, errors.New("Kyverno isn't ready. See step 2")
+	}
+	if len(p.Choices.SignedPlaces) > 0 && !c.serves(imagePolicyGVR) {
+		return nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
 	}
 	if p.Choices.Runtime != RuntimeOff {
 		a, err := c.kubearmor(ctx)
@@ -143,7 +146,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	for _, o := range p.policies {
 		n[o.GetKind()]++
 	}
-	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]), 100})
+	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]), 100})
 	if g := n["KubeArmorPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
 	}
@@ -164,7 +167,7 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 	want := map[string]string{} // policy name to its failurePolicy
 	for _, p := range ps {
 		// KubeArmor doesn't report when it has loaded a policy.
-		if p.GetKind() == "ValidatingPolicy" {
+		if k := p.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
 			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
 		}
 	}
@@ -197,12 +200,12 @@ const settle = 4 * time.Second
 // Kyverno's ready mark can be left over from a policy's previous version. So this also checks
 // that the cluster sends pods to Kyverno for each policy, with the right behaviour on failure.
 func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string, error) {
-	l, err := c.dyn.Resource(policyGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	l, err := c.managed(ctx)
 	if err != nil {
 		return "", err
 	}
 	ready := map[string]bool{}
-	for _, o := range l.Items {
+	for _, o := range l {
 		ready[o.GetName()], _, _ = unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
 	}
 	hooks, err := c.kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
@@ -214,7 +217,10 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 	if !forbidden {
 		for _, h := range hooks.Items {
 			for _, w := range h.Webhooks {
-				if w.ClientConfig.Service == nil || w.ClientConfig.Service.Path == nil || !strings.HasPrefix(*w.ClientConfig.Service.Path, "/vpol/") {
+				if w.ClientConfig.Service == nil || w.ClientConfig.Service.Path == nil {
+					continue
+				}
+				if at := *w.ClientConfig.Service.Path; !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") {
 					continue
 				}
 				for _, name := range strings.Split(*w.ClientConfig.Service.Path, "/") {
@@ -326,7 +332,8 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 		}
 		control := map[string]error{}
-		for _, r := range Rules {
+		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}))
+		for _, r := range rules {
 			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID })
 			if i < 0 {
 				continue
@@ -371,6 +378,11 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 			out = append(out, pr)
 		}
+		pr, err := c.proveSigned(ctx, ps, names)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pr...)
 	}
 	return out, nil
 }
