@@ -99,6 +99,32 @@ func TestImages(t *testing.T) {
 		t.Errorf("%s isn't pinned", i)
 	}
 
+	// An app that was there before keeps its tag until its containers change. Its new pods are pinned.
+	old, err := c.kube.AppsV1().Deployments(ns).Get(ctx, "signed", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pinned"}, Spec: old.Spec.Template.Spec}
+	if got, err := c.kube.CoreV1().Pods(ns).Create(ctx, pod, dry); err != nil {
+		t.Error(err)
+	} else if !strings.Contains(got.Spec.Containers[0].Image, "@sha256:") {
+		t.Errorf("the pod's image %s isn't pinned", got.Spec.Containers[0].Image)
+	}
+	change := metav1.UpdateOptions{DryRun: dry.DryRun}
+	for what, pinned := range map[string]bool{"restart": false, "new setting": true} {
+		d := old.DeepCopy()
+		if pinned {
+			d.Spec.Template.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "A", Value: "b"}}
+		} else {
+			d.Spec.Template.Annotations = map[string]string{"kubectl.kubernetes.io/restartedAt": "now"}
+		}
+		if got, err := c.kube.AppsV1().Deployments(ns).Update(ctx, d, change); err != nil {
+			t.Error(err)
+		} else if i := got.Spec.Template.Spec.Containers[0].Image; strings.Contains(i, "@sha256:") != pinned {
+			t.Errorf("after a %s, the image is %s", what, i)
+		}
+	}
+
 	// kubectl debug adds a container to a running pod. It must follow the same rules.
 	running, err := c.kube.CoreV1().Pods("frontend").List(ctx, metav1.ListOptions{LabelSelector: "app=storefront"})
 	if err != nil || len(running.Items) == 0 {

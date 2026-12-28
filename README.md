@@ -71,7 +71,7 @@ You say who signs, in one of two ways:
 What to know before you turn it on:
 
 - **The preview really checks every signature**, with the library Kyverno uses. It also only uses the registry passwords Kyverno has: the `kubernetes.io/dockerconfigjson` secrets in Kyverno's own namespace. Put yours there if your registry is private.
-- **The cluster runs exactly what was checked.** Kyverno adds the image's digest to pods and to things like Deployments. So if someone replaces the image behind a version tag, nothing changes until you deploy again, and then the new image needs a signature too. Apps that were already there are tied to their image the next time you deploy or restart them.
+- **The cluster runs exactly what was checked.** Kyverno adds the image's digest to pods and to things like Deployments. So if someone replaces the image behind a version tag, nothing changes until you deploy again, and then the new image needs a signature too. For apps that were already there, each new pod is checked and tied, but the app's own definition is tied only once you change its containers. If the image behind their tag is replaced before then, their new pods are refused.
 - **Your registry becomes part of starting an app.** While Kyverno can't reach it, apps with images that must be signed can't start or restart.
 - **It covers `kubectl debug` too**, which adds a container to a running pod.
 - **The test in step 6 uses a real unsigned image:** the stored signature itself, which sits in your registry and isn't signed. A signed image must be accepted first.
