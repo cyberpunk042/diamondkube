@@ -5,7 +5,10 @@ package guard
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -97,13 +100,26 @@ func TestCalicoOnTheCluster(t *testing.T) {
 			Policies struct{ Pending []policy }
 		}
 	}
+	// This is the command that the wizard shows.
+	command := strings.Fields(whiskerCommand)
+	page := exec.Command(command[0], append([]string{"--kubeconfig", os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG")}, command[1:]...)...)
+	if err := page.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = page.Process.Kill(); _ = page.Wait() }()
 	var seen string
 	refused := false
 	for end := time.Now().Add(2 * time.Minute); !refused && time.Now().Before(end); time.Sleep(5 * time.Second) {
 		reaches(stranger, checkout, 8080)
-		b, err := c.kube.CoreV1().Services("calico-system").ProxyGet("http", "whisker", "8081", "whisker-backend/flows", nil).DoRaw(ctx)
+		answer, err := http.Get("http://localhost:8081/whisker-backend/flows")
 		if err != nil {
 			seen = err.Error()
+			continue
+		}
+		b, err := io.ReadAll(answer.Body)
+		answer.Body.Close()
+		if err != nil || answer.StatusCode != http.StatusOK {
+			seen = fmt.Sprintf("%s %v %.300s", answer.Status, err, b)
 			continue
 		}
 		if err := json.Unmarshal(b, &flows); err != nil {
