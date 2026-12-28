@@ -2,6 +2,7 @@ package guard
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -20,9 +21,6 @@ import (
 const (
 	refuseIn  = policyPrefix + "refuse-in"
 	refuseOut = policyPrefix + "refuse-out"
-
-	// The page that shows the connections, and what a trial would have refused.
-	whiskerCommand = "kubectl port-forward -n calico-system service/whisker 8081:8081"
 )
 
 var (
@@ -108,6 +106,20 @@ func tryOut(ps []*unstructured.Unstructured) []*unstructured.Unstructured {
 		out = append(out, o)
 	}
 	return out
+}
+
+// whisker tells how to open Calico's page, which shows the connections and what a trial would have
+// refused. Its port differs between versions. Both are empty if the page is off.
+func (n *Network) whisker() (command, address string) {
+	s, ok := n.services["calico-system/whisker"]
+	if !ok || len(s.Spec.Ports) == 0 {
+		return "", ""
+	}
+	at, scheme := s.Spec.Ports[0].Port, "http"
+	if at == 8443 {
+		scheme = "https"
+	}
+	return fmt.Sprintf("kubectl port-forward -n calico-system service/whisker %d:%d", at, at), fmt.Sprintf("%s://localhost:%d", scheme, at)
 }
 
 func (n *Network) mayTryOut() error {

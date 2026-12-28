@@ -120,6 +120,7 @@ type Plan struct {
 	Global    bool   `json:"global,omitempty"`
 	GlobalWhy string `json:"globalWhy,omitempty"`
 	Whisker   string `json:"whisker,omitempty"` // shows what a trial would refuse
+	WhiskerAt string `json:"whiskerAt,omitempty"`
 	CanTry    bool   `json:"canTry,omitempty"`
 	Blocked   int    `json:"blocked"`
 	Reported  int    `json:"reported"`
@@ -274,7 +275,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 				return nil, err
 			}
 			p.policies = tryOut(slices.DeleteFunc(p.policies, func(o *unstructured.Unstructured) bool { return o.GetKind() == "GeneratingPolicy" }))
-			p.Whisker = whiskerCommand
+			p.Whisker, p.WhiskerAt = f.Network.whisker()
 		}
 	}
 

@@ -1,10 +1,12 @@
 package guard
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -46,6 +48,15 @@ func TestCalico(t *testing.T) {
 		}
 	}
 	c.Trial = true
+	if plan().Whisker != "" {
+		t.Error("the page is off")
+	}
+	for at, want := range map[int32]string{8081: "http://localhost:8081", 8443: "https://localhost:8443"} {
+		n.services["calico-system/whisker"] = corev1.Service{Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: at}}}}
+		if p := plan(); p.WhiskerAt != want || !strings.HasSuffix(p.Whisker, fmt.Sprintf(" %d:%d", at, at)) {
+			t.Errorf("%s: %s", p.WhiskerAt, p.Whisker)
+		}
+	}
 	for _, o := range plan().policies {
 		if k := o.GetKind(); k == "NetworkPolicy" || k == "GlobalNetworkPolicy" || k == "GeneratingPolicy" {
 			t.Errorf("a trial must not refuse anything: %s %s", k, o.GetName())

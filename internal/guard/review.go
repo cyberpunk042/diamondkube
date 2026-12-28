@@ -111,7 +111,7 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 		v.add(Broken, "An exception in "+x.Namespace+" should have ended", "It was meant to last until "+x.Until+": \""+x.Why+"\" It's still in force. Run the wizard again to end it, or to give it a new date.")
 	}
 	if r.Answers.Trial {
-		v.add(Tip, "Your network limits are only being tried out", "They refuse nothing yet. To see what they would refuse: "+whiskerCommand+", then open http://localhost:8081.")
+		v.add(Tip, "Your network limits are only being tried out", trialTip(f.Network))
 	}
 	reviewApps(v, p, ws, saved, live, broken)
 	if f.Network != nil {
@@ -476,6 +476,17 @@ func (c *Cluster) reviewExceptions(ctx context.Context, v *Review, r *Record, sa
 		}
 	}
 	return nil
+}
+
+func trialTip(n *Network) string {
+	const tip = "They refuse nothing yet."
+	if n == nil {
+		return tip
+	}
+	if command, at := n.whisker(); command != "" {
+		return tip + " To see what they would refuse: " + command + ", then open " + at + "."
+	}
+	return tip + " Calico's page that shows what they would refuse, Whisker, is off here."
 }
 
 // reviewApps finds apps that aren't covered yet, or that are about to have trouble.

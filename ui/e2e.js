@@ -264,7 +264,7 @@ async function trying(p, { text, idle, next, shot }) {
   if (!calico) return;
   ok('Calico holds one rule for the whole cluster', await p.evaluate(() => state.plan.global) && /one rule for the whole cluster/.test(await text()), await text());
   await p.click('[data-do=trial]'); await idle();
-  ok('it says how to see what would be refused', /port-forward -n calico-system service\/whisker/.test(await text()) && !/apply to apps that are already running/.test(await text()), await text());
+  ok('it says how to see what would be refused', (/port-forward -n calico-system service\/whisker (\d+):\1/.test(await text()) || /Whisker, is off here/.test(await text())) && !/apply to apps that are already running/.test(await text()), await text());
   await shot('11-trial');
   await next(); await p.click('[data-do=apply]'); await idle();
   ok('the trial is on, and refuses nothing', /They refuse nothing/.test(await text()) && !kc('get networkpolicies -A').includes('diamondkube-') && kc('get stagedglobalnetworkpolicies.projectcalico.org').includes('diamondkube-refuse-out'), await text());

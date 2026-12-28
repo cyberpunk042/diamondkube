@@ -3,6 +3,8 @@
 package guard
 
 import (
+	"bytes"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -101,17 +103,24 @@ func TestCalicoOnTheCluster(t *testing.T) {
 		}
 	}
 	// This is the command that the wizard shows.
-	command := strings.Fields(whiskerCommand)
+	command := strings.Fields(p.Whisker)
+	if len(command) == 0 {
+		t.Fatal("the preview doesn't say how to open Calico's page")
+	}
+	var said bytes.Buffer
 	page := exec.Command(command[0], append([]string{"--kubeconfig", os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG")}, command[1:]...)...)
+	page.Stdout, page.Stderr = &said, &said
 	if err := page.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = page.Process.Kill(); _ = page.Wait() }()
+	// Calico signs this page itself, as a person's browser would warn.
+	browser := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	var seen string
 	refused := false
 	for end := time.Now().Add(2 * time.Minute); !refused && time.Now().Before(end); time.Sleep(5 * time.Second) {
 		reaches(stranger, checkout, 8080)
-		answer, err := http.Get("http://localhost:8081/whisker-backend/flows")
+		answer, err := browser.Get(p.WhiskerAt + "/whisker-backend/flows")
 		if err != nil {
 			seen = err.Error()
 			continue
@@ -139,7 +148,7 @@ func TestCalicoOnTheCluster(t *testing.T) {
 		}
 	}
 	if !refused {
-		t.Errorf("Calico didn't say that it would refuse this: %s", seen)
+		t.Errorf("Calico didn't say that it would refuse this: %s\n%s", seen, said.String())
 	}
 
 	// Now for real. The trial has to go first, which is what Undo does.
