@@ -1,4 +1,4 @@
-# KubeGuard (working title)
+# IronKube-Wizard
 
 A guided setup for Kubernetes security. It runs on your computer, looks at your cluster, and turns two answers into Kyverno policies. Before it changes anything, it shows which apps would be affected.
 
@@ -23,7 +23,7 @@ A guided setup for Kubernetes security. It runs on your computer, looks at your 
 You need Go 1.27, `kubectl` access to a test cluster, and Kyverno 1.20.
 
 ```bash
-go build -o kubeguard .
+go build -o ironkube-wizard .
 ```
 
 ```bash
@@ -31,7 +31,7 @@ kubectl apply -f demo/shop.yaml
 ```
 
 ```bash
-./kubeguard
+./ironkube-wizard
 ```
 
 Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
@@ -51,7 +51,7 @@ Open the link it prints. `--context` and `--kubeconfig` choose another cluster.
 ## Safety
 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
-- **It only touches its own policies**, marked `app.kubernetes.io/managed-by=kubeguard`. It never overwrites a policy someone else made.
+- **It only touches its own policies**, marked `app.kubernetes.io/managed-by=ironkube-wizard`. It never overwrites a policy someone else made.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and loads nothing from the internet.
 
@@ -73,7 +73,7 @@ go test ./...
 These tests change the cluster they're given, so use a disposable one with Kyverno and the demo shop:
 
 ```bash
-KUBEGUARD_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
+IRONKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
 After changing the interface, rebuild its styles:

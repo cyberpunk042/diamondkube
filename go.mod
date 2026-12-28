@@ -1,4 +1,4 @@
-module github.com/cyberpunk042/kubeguard
+module github.com/cyberpunk042/ironkube-wizard
 
 go 1.27.5
 

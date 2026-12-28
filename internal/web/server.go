@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cyberpunk042/kubeguard/internal/guard"
+	"github.com/cyberpunk042/ironkube-wizard/internal/guard"
 )
 
 //go:embed static
@@ -65,7 +65,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 }
 
 func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-KubeGuard-Token")), []byte(s.token)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-IronKube-Token")), []byte(s.token)) == 1 {
 		return true
 	}
 	fail(w, http.StatusUnauthorized, errors.New("open the full link shown in the terminal"))

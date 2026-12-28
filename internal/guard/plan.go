@@ -25,8 +25,8 @@ const (
 
 const (
 	managedByLabel = "app.kubernetes.io/managed-by"
-	managedBy      = "kubeguard"
-	policyPrefix   = "kubeguard-"
+	managedBy      = "ironkube-wizard"
+	policyPrefix   = "ironkube-"
 )
 
 // systemNamespaces are never checked or covered by a policy.

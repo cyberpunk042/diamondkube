@@ -13,8 +13,8 @@ const state = {
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
-const token = location.hash.slice(1) || sessionStorage.getItem('kubeguard') || '';
-if (token) sessionStorage.setItem('kubeguard', token);
+const token = location.hash.slice(1) || sessionStorage.getItem('ironkube-wizard') || '';
+if (token) sessionStorage.setItem('ironkube-wizard', token);
 history.replaceState(null, '', location.pathname); // keep the token out of the address bar
 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
@@ -23,7 +23,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 function request(path, body, method = 'POST') {
-  return fetch('api/' + path, { method, headers: { 'X-KubeGuard-Token': token }, body: body && JSON.stringify(body) })
+  return fetch('api/' + path, { method, headers: { 'X-IronKube-Token': token }, body: body && JSON.stringify(body) })
     .catch(() => { throw new Error('The wizard stopped answering. Is it still running in your terminal?'); });
 }
 async function call(path, body, method) {
@@ -258,8 +258,8 @@ const ACTIONS = {
   }),
   prove: () => run('Running test attacks…', async () => { state.proof = await call('prove', {}); }),
   yaml: () => { $('yaml-text').textContent = state.plan.yaml; $('yaml').showModal(); },
-  download: () => save('kubeguard-policies.yaml', state.plan.yaml),
-  report: () => save('kubeguard-report.md', reportText()),
+  download: () => save('ironkube-policies.yaml', state.plan.yaml),
+  report: () => save('ironkube-report.md', reportText()),
 };
 
 document.addEventListener('click', e => {

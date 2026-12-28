@@ -12,12 +12,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// These tests change the cluster named by KUBEGUARD_TEST_KUBECONFIG. Use a disposable one
+// These tests change the cluster named by IRONKUBE_TEST_KUBECONFIG. Use a disposable one
 // with Kyverno and demo/shop.yaml.
 func testCluster(t *testing.T) (*Cluster, context.Context) {
-	path := os.Getenv("KUBEGUARD_TEST_KUBECONFIG")
+	path := os.Getenv("IRONKUBE_TEST_KUBECONFIG")
 	if path == "" {
-		t.Skip("KUBEGUARD_TEST_KUBECONFIG is not set")
+		t.Skip("IRONKUBE_TEST_KUBECONFIG is not set")
 	}
 	c, err := Connect(path, "")
 	if err != nil {

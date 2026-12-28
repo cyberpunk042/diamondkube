@@ -195,7 +195,7 @@ func attackPod(r Rule) map[string]any {
 // tryPod asks the real API server, with every admission check, but stores and starts nothing.
 func (c *Cluster) tryPod(ctx context.Context, ns string, spec map[string]any) error {
 	pod := &corev1.Pod{}
-	o := map[string]any{"metadata": map[string]any{"generateName": "kubeguard-test-", "namespace": ns}, "spec": spec}
+	o := map[string]any{"metadata": map[string]any{"generateName": "ironkube-test-", "namespace": ns}, "spec": spec}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
 		return err
 	}

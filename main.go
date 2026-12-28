@@ -1,4 +1,4 @@
-// Command kubeguard is a guided setup for Kubernetes security. It runs on your computer.
+// Command ironkube-wizard is a guided setup for Kubernetes security. It runs on your computer.
 package main
 
 import (
@@ -10,13 +10,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/cyberpunk042/kubeguard/internal/guard"
-	"github.com/cyberpunk042/kubeguard/internal/web"
+	"github.com/cyberpunk042/ironkube-wizard/internal/guard"
+	"github.com/cyberpunk042/ironkube-wizard/internal/web"
 )
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "kubeguard:", err)
+		fmt.Fprintln(os.Stderr, "ironkube-wizard:", err)
 		os.Exit(1)
 	}
 }
