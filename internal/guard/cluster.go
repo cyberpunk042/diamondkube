@@ -421,14 +421,19 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	}
 
 	net := CheckItem{Title: "Network rules (optional)", Status: "pass", Detail: "You can create them. Not every cluster follows them, so step 6 tests that with real connections."}
-	for _, verb := range []string{"create", "update", "delete"} {
-		ok, err := c.can(ctx, verb, networkGVR.Group, networkGVR.Resource)
-		if err != nil {
-			return nil, fmt.Errorf("check permissions: %w", err)
+	for _, gvr := range []schema.GroupVersionResource{networkGVR, ciliumGVR, ciliumWideGVR} {
+		if gvr != networkGVR && !c.serves(gvr) {
+			continue
 		}
-		if !ok {
-			net.Status, net.Detail = "warn", "You are not allowed to "+verb+" network policies, so leave network protection off."
-			break
+		for _, verb := range []string{"create", "update", "delete"} {
+			ok, err := c.can(ctx, verb, gvr.Group, gvr.Resource)
+			if err != nil {
+				return nil, fmt.Errorf("check permissions: %w", err)
+			}
+			if !ok {
+				net.Status, net.Detail = "warn", "You are not allowed to "+verb+" "+gvr.Resource+", so leave network protection off."
+				break
+			}
 		}
 	}
 

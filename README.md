@@ -200,6 +200,7 @@ All app namespaces close in one step. Before anything changes, the preview lists
 | Name lookups | Always, but only to the cluster's own DNS service |
 | An app in another namespace | Its settings, or a config map in its namespace, mention that address |
 | Kubernetes itself | Its service account has permissions there |
+| A website, by its name | Only if you allow it for that namespace. This needs [Cilium](#with-cilium) |
 | Everything outside the cluster | Only if you allow it for that namespace. If its settings mention a website, the preview says so |
 
 **Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
@@ -211,7 +212,7 @@ These stay open, and the preview or the home screen says so:
 - **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. Rules there could break the whole cluster.
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
-- **Everything, on clusters with Linkerd or Cilium.** They need their own kind of rule, which is still to come.
+- **Everything, on clusters with Linkerd.** It needs its own kind of rule, which is still to come.
 
 #### With Calico
 
@@ -223,6 +224,28 @@ DiamondKube finds out whether your network is Calico, and then uses two things t
 Both need Calico's `projectcalico.org/v3` API, which new installations have. The trial needs Calico 3.30 or later. In older installations, [its API server](https://docs.tigera.io/calico/latest/operations/install-apiserver) has to be on. Without it, you still get the ordinary rules. DiamondKube never writes to Calico's internal storage, because its makers ask others not to.
 
 CI does this on a cluster with the real Calico: the trial refuses nothing and Calico reports what it would have refused. Then the limits go on, the test deletes every rule in one namespace, and the namespace must stay closed.
+
+#### With Cilium
+
+Cilium follows ordinary network rules, with one difference: a range of addresses never includes the cluster's own nodes. Kubernetes itself usually answers on one, so ordinary rules alone can cut apps off from it. DiamondKube keeps the ordinary rules, and adds Cilium's own kind for four things:
+
+- **Kubernetes, and apps that run on their node's network.** They're opened by what they are instead of by address, and only on their own ports.
+- **The cloud's credentials.** One rule per namespace refuses that address and nothing else. With "Deny by default" it isn't needed, because everything is closed.
+- **Websites by name.** The preview lists the websites that an app's settings mention. Allow the ones it really uses, or add others: `api.example.com`, `*.example.com` or `db.example.com:5432`. Every other address outside stays out of reach. Without a port, it's 443.
+- **One rule for the whole cluster.** Cilium adds rules up, so what the others allow stays allowed. It keeps an app namespace closed even if someone deletes that namespace's own rules. The cluster's own namespaces are never in it.
+
+DiamondKube reads Cilium's settings first, and says so if they get in the way:
+
+| What it finds | What it does |
+|---|---|
+| Cilium ignores network rules, or is in audit mode, which refuses nothing | It adds no network limits, and the home screen shows a gap |
+| Cilium is older than 1.16, or doesn't take its own kind of rule | Apps can be separated, but outgoing connections and the cloud's credentials stay open |
+| Its part that reads names is off, or name lookups go through a cache on each node | Everything but websites by name |
+| Your platform makes its own namespaces, such as `gke-…` or `openshift-…` | Everything but the rule for the whole cluster. Cilium's rules can't say "starts with", so a future namespace of your platform would be cut off |
+
+There's no trial with Cilium. Its audit mode would stop all your other rules too.
+
+CI does this on a cluster with the real Cilium 1.20.6. An app that uses Kubernetes, a service on its node and one website must reach those three, and nothing else. Then the test deletes a namespace's ordinary rules, and it must stay closed.
 
 #### With Istio
 
@@ -381,7 +404,10 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - A new tool that Kubernetes itself calls, such as one with an admission webhook, can't work in a new, closed namespace until you run the wizard again. The usual namespaces of the tools above don't close by themselves for that reason.
 - The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.
 - An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
-- On clusters with Cilium, cloud keys aren't protected yet. Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
+- Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
+- On Cilium, a website allowed by name is only as safe as the name. Whoever controls its DNS decides where it leads, and other sites on the same address can be reached too.
+- With Cilium, a service of the cluster's own that isn't in DiamondKube's list, and that you install later, starts closed. Run the wizard again after installing one.
+- Cilium together with Istio, Cilium's own ingress, IPv6, and the Cilium that cloud providers run for you haven't been tested.
 - Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
 - Istio's rules cover TCP. New namespaces don't get them by themselves, so run the wizard again. The check warns about new callers, and about apps that left the mesh.
 - The wizard doesn't read Istio's sidecar settings (`Sidecar`, `DestinationRule`). One that turns encryption off for a caller would cut that caller off.

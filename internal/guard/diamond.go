@@ -674,6 +674,13 @@ func denied(ps []networkingv1.NetworkPolicy) (in, out bool) {
 }
 
 func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
+	if x, err := v.c.readCilium(ctx); err != nil {
+		return err
+	} else if x != nil && x.off != "" {
+		f.say(Gap, "%s So no network rule works here.", x.off)
+		f.Next = &Step{Text: "Let Cilium follow network rules again. Its settings are in the config map cilium-config."}
+		return nil
+	}
 	l, err := v.c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list network policies: %w", err)
@@ -754,12 +761,12 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		gvr  schema.GroupVersionResource
 	}{
 		{"Calico", calico},
-		{"Cilium", schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumclusterwidenetworkpolicies"}},
+		{"Cilium", ciliumWideGVR},
 	} {
 		has, err := v.c.each(ctx, x.gvr, func(o unstructured.Unstructured) {
 			if ours(&o) {
 				global = true
-			} else if !calicoOwn(o) {
+			} else if _, forNodes, _ := unstructured.NestedMap(o.Object, "spec", "nodeSelector"); !calicoOwn(o) && !forNodes {
 				own++
 			}
 		})
@@ -776,6 +783,17 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 	if trial {
 		f.say(Info, "Calico is trying network limits out. They refuse nothing yet, so they don't count here.")
+	}
+	var named []string
+	if _, err := v.c.each(ctx, ciliumGVR, func(o unstructured.Unstructured) {
+		if ours(&o) && o.GetName() == sitesPolicy {
+			named = append(named, o.GetNamespace())
+		}
+	}); err != nil {
+		return err
+	}
+	if len(named) > 0 {
+		f.say(Info, "These may only connect to the websites that you allowed by name: %s.", few3(named))
 	}
 	future := false
 	if _, err := v.c.each(ctx, generatingGVR, func(o unstructured.Unstructured) {

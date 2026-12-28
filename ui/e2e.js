@@ -98,7 +98,7 @@ async function main() {
   if (armor) ok('KubeArmor has 12 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 12, kc('get kubearmorpolicies -A'));
   // One network limit and one cloud rule for each namespace, plus two exceptions
   // Istio's ambient mode needs one more in each, for health checks
-  const nets = kc('get networkpolicies -A -o name').split('\n').filter(n => !n.includes('allow-health-checks'));
+  const nets = (kc('get networkpolicies -A -o name') + (cilium() ? '\n' + kc('get ciliumnetworkpolicies -A -o name') : '')).split('\n').filter(n => !n.includes('allow-health-checks'));
   ok('there are 10 network policies', nets.length === 10, kc('get networkpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
   ok('kubectl can’t start a privileged pod', /diamondkube-no-privileged/.test(bad), bad);
@@ -154,7 +154,7 @@ async function main() {
   fs.writeFileSync(yaml, await p.innerText('#yaml-text'));
   await p.keyboard.press('Escape');
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
-  ok('Undo removes every policy', noPolicies() && kc('get networkpolicies -A -o name') === '' && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
+  ok('Undo removes every policy', noPolicies() && kc('get networkpolicies -A -o name') === '' && (!cilium() || kc('get ciliumnetworkpolicies,ciliumclusterwidenetworkpolicies -A -o name') === '') && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
   const dry = kc(`apply --dry-run=server -f ${yaml}`);
   ok('the exported YAML is accepted by the cluster', !dry.startsWith('FAILED'), dry);
   // Kubernetes waits longer after each refused start, so this can take a while
@@ -185,6 +185,8 @@ async function main() {
     if (n < 4) { await phone.click('#next'); await phone.waitForFunction(() => !state.busy); }
   }
   ok('nothing was loaded from the internet', !outside.length, outside.join('\n'));
+  const typo = cilium() ? errors.findIndex(e => e.includes('status of 400')) : -1; // the name we got wrong on purpose
+  if (typo >= 0) errors.splice(typo, 1);
   ok('the browser reported no errors', !errors.length, errors.join('\n'));
   await browser.close();
   console.log(failed ? `\n${failed} checks failed` : '\nEvery check passed');
@@ -192,6 +194,23 @@ async function main() {
 }
 // Needs a registry filled by demo/sign.sh, and the folder with its keys. No image is started.
 // The wizard writes patches. We run the commands it shows, and the apps must come up fixed.
+const cilium = () => !kc('get ciliumnetworkpolicies -A').startsWith('FAILED');
+
+// With Cilium, single websites can be allowed by name.
+async function naming(p, { text, idle, shot }) {
+  const sites = () => p.evaluate(() => state.plan.network.find(n => n.namespace === 'payments').byName || []);
+  await p.click('[data-do=site][data-site="api.stripe.com"]'); await idle();
+  ok('a website from the settings can be allowed by name', (await sites()).join() === 'api.stripe.com' && !/Its settings mention api\.stripe\.com/.test(await text()), await text());
+  await p.fill('input[name=site][data-ns=payments]', 'https://DB.example.com:5432/x'); await p.press('input[name=site][data-ns=payments]', 'Enter'); await idle();
+  ok('so can another one, with its own port', (await sites()).join() === 'api.stripe.com,db.example.com:5432', await text());
+  ok('Cilium holds one rule for the whole cluster', /Cilium also holds one rule for the whole cluster/.test(await text()), await text());
+  await shot('8-websites');
+  await p.fill('input[name=site][data-ns=payments]', '*.com'); await p.click('[data-do=addSite][data-ns=payments]'); await idle();
+  ok('all of .com is refused, and the rest stays', /isn't a website's name/.test(await text()) && (await sites()).length === 2, await text());
+  await p.click('[data-do=site][data-site="db.example.com:5432"]'); await idle();
+  ok('a website can be taken off again', (await sites()).join() === 'api.stripe.com', await text());
+}
+
 // Every app namespace refuses everything by default, all at once.
 async function denying(p, { text, idle, next, shot }) {
   console.log('Deny by default');
@@ -206,11 +225,13 @@ async function denying(p, { text, idle, next, shot }) {
   await p.click('summary:has-text("payments")');
   ok('it saw a website in the settings', /Its settings mention api\.stripe\.com/.test(await text()), await text());
   await shot('8-connections');
+  if (cilium()) await naming(p, { text, idle, shot });
   await p.click('[data-do=outside][data-ns=payments]'); await idle();
   ok('one namespace can be opened to the outside', await p.evaluate(() => state.plan.network.find(n => n.namespace === 'payments').outside) && /Don’t allow connections outside/.test(await text()), await text());
   await p.click('[data-do=outside][data-ns=payments]'); await idle();
   await next(); await p.click('[data-do=apply]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });
   ok('it watched the apps, and they still work', /Every app that was running still is/.test(await text()), await text());
+  if (cilium()) ok('Cilium has the website and one rule for the whole cluster', kc('get ciliumnetworkpolicy -n payments diamondkube-allow-sites -o yaml').includes('matchName: api.stripe.com') && kc('get ciliumclusterwidenetworkpolicies').includes('diamondkube-refuse-out'), kc('get ciliumnetworkpolicies,ciliumclusterwidenetworkpolicies -A'));
   const byName = kc('exec -n frontend deployment/storefront -- nc -z -w 3 checkout-api.payments 8080');
   ok('the storefront still finds checkout by name', !byName.startsWith('FAILED'), byName);
   await next(); await p.click('[data-do=proveNetwork]'); await p.waitForFunction(() => !state.busy, null, { timeout: 200000 });

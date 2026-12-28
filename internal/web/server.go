@@ -121,7 +121,11 @@ func (s *Server) within(limit time.Duration, f func(*http.Request) (any, error))
 		defer cancel()
 		v, err := f(r.WithContext(ctx))
 		if err != nil {
-			fail(w, http.StatusBadGateway, err)
+			status := http.StatusBadGateway // the cluster didn't do it
+			if errors.Is(err, errInput) {
+				status = http.StatusBadRequest
+			}
+			fail(w, status, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -135,10 +139,20 @@ func decode(r *http.Request, v any) error {
 	return d.Decode(v)
 }
 
+var errInput = errors.New("bad input")
+
+// badInput marks an answer that can't be used, and keeps its own words.
+type badInput struct{ error }
+
+func (badInput) Is(target error) bool { return target == errInput }
+
 func (s *Server) plan(r *http.Request) (any, error) {
 	var c guard.Choices
 	if err := decode(r, &c); err != nil {
 		return nil, err
+	}
+	if err := c.Validate(); err != nil {
+		return nil, badInput{err}
 	}
 	ws, err := s.cluster.Workloads(r.Context())
 	if err != nil {

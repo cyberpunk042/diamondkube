@@ -115,7 +115,11 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 	}
 	reviewApps(v, p, ws, saved, live, broken)
 	if f.Network != nil {
-		for _, ns := range spacesWith(saved, separatePolicy, cloudPolicy, denyPolicy) {
+		spaces := spacesWith(saved, separatePolicy, cloudPolicy, denyPolicy)
+		if x := f.Network.cilium; x != nil && x.off != "" && len(spaces) > 0 {
+			v.add(Broken, "Your network rules don't work any more", x.off+" Your rules are still there, but nothing follows them.")
+		}
+		for _, ns := range spaces {
 			for _, k := range []string{"", ns} {
 				if why := f.Network.foreign[k]; why != "" && !f.Network.standard[k] {
 					v.add(Warning, ns+" has other network rules now", why+" Check that they are at least as strict.")
@@ -306,8 +310,12 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return ns + ": your certificates can be renewed through Istio", spaces[ns]
 			}
 			return ns + ": others may call " + strings.TrimPrefix(name, callsPrefix), spaces[ns]
-		case "NetworkPolicy":
+		case "NetworkPolicy", "CiliumNetworkPolicy":
 			switch name {
+			case reachPolicy:
+				return ns + ": apps can reach Kubernetes, or what runs on your nodes", spaces[ns]
+			case sitesPolicy:
+				return ns + ": the websites you allowed can be reached", spaces[ns]
 			case separatePolicy:
 				return ns + ": other namespaces can't connect", spaces[ns]
 			case denyPolicy:
@@ -326,7 +334,7 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			return ns + ": " + strings.TrimPrefix(name, openPrefix) + " can be reached from outside", spaces[ns]
 		}
 		title := o.GetAnnotations()["policies.kyverno.io/title"]
-		if k := o.GetKind(); k == "GeneratingPolicy" || k == "GlobalNetworkPolicy" {
+		if k := o.GetKind(); k == "GeneratingPolicy" || k == "GlobalNetworkPolicy" || k == "CiliumClusterwideNetworkPolicy" {
 			return title, true
 		} else if strings.HasPrefix(k, "Staged") {
 			return "A network rule that's only tried out", true
@@ -451,7 +459,7 @@ func letsOut(p networkingv1.NetworkPolicy) bool {
 func spacesWith(saved map[string]*unstructured.Unstructured, names ...string) []string {
 	out := map[string]bool{}
 	for _, o := range saved {
-		if o.GetKind() == "NetworkPolicy" && slices.Contains(names, o.GetName()) {
+		if (o.GetKind() == "NetworkPolicy" || o.GetKind() == "CiliumNetworkPolicy") && slices.Contains(names, o.GetName()) {
 			out[o.GetNamespace()] = true
 		}
 	}
@@ -608,6 +616,10 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		case broken[k] || strings.HasPrefix(o.GetKind(), "Staged"):
 		case was != nil && o.GetKind() == "GlobalNetworkPolicy" && !same(o.Object["spec"], was.Object["spec"]):
 			once("calico", Warning, "Calico's rule for the whole cluster doesn't fit any more", "Your namespaces, or what they need, changed since you saved. Run the wizard again.")
+		case was != nil && o.GetKind() == "CiliumClusterwideNetworkPolicy" && name != newReach && !same(o.Object["spec"], was.Object["spec"]):
+			once("cilium", Warning, "Cilium's rule for the whole cluster doesn't fit any more", "Your namespaces, or what they need, changed since you saved. Run the wizard again.")
+		case name == reachPolicy && saved["NetworkPolicy/"+ns+"/"+denyPolicy] != nil && (was == nil || !same(o.Object["spec"], was.Object["spec"])):
+			once(k, Warning, "Apps in "+ns+" may be cut off from something", "They need Kubernetes, or something on your nodes, in another way than when the limits were set. Run the wizard again.")
 		case name == outPolicy && o.GetKind() == "NetworkPolicy" && (was != nil || live[k] != nil):
 			now := was
 			if now == nil {
@@ -638,7 +650,7 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
 		case was != nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy") && !same(o.Object["spec"], was.Object["spec"]):
 			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again, so that everyone who needs one can call it.")
-		case was == nil && o.GetKind() == "NetworkPolicy":
+		case was == nil && (o.GetKind() == "NetworkPolicy" || o.GetKind() == "CiliumNetworkPolicy"):
 			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && !strings.HasSuffix(name, "-report"):
 			title, _ := about(o)
@@ -655,6 +667,9 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		}
 	}
 
+	if len(p.Choices.Sites) > 0 && p.ByNameWhy != "" {
+		v.add(Broken, "Your apps can't reach the websites you allowed by name", p.ByNameWhy+" Fix that, or run the wizard again and choose another way.")
+	}
 	for i, res := range p.Results {
 		var why []string
 		for _, f := range res.Findings {

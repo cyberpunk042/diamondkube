@@ -70,6 +70,7 @@ type NamespaceNetwork struct {
 	Exits   []Exit   `json:"exits,omitempty"`
 	Outside bool     `json:"outside,omitempty"` // may connect to anything outside the cluster
 	Sites   []string `json:"sites,omitempty"`   // web addresses that its settings mention
+	ByName  []string `json:"byName,omitempty"`  // websites that it may connect to
 }
 
 type use struct {
@@ -90,29 +91,31 @@ type Network struct {
 	collectors  []string           // namespaces that collect metrics. "" is a node
 	metrics     map[string]metrics // namespaces they collect from. "" is the whole cluster
 	solver      bool               // cert-manager proves to a certificate service that a site is yours
-	calico      bool               // it takes rules for the whole cluster
-	calicoTrial bool               // and rules that are only tried out
-	calicoOld   bool               // Calico is there, but without the API for that
-	active      bool               // our own network rules are on
-	ownIdentity map[string]bool    // namespaces with an identity of their own at the cloud
+	cilium      *cilium
+	calico      bool            // it takes rules for the whole cluster
+	calicoTrial bool            // and rules that are only tried out
+	calicoOld   bool            // Calico is there, but without the API for that
+	active      bool            // our own network rules are on
+	ownIdentity map[string]bool // namespaces with an identity of their own at the cloud
 
 	// The rest is only read for "deny by default".
-	spaces   []string          // every namespace
-	dns      []string          // the services that answer name lookups
-	dnsCache bool              // each node has its own DNS cache
-	api      []address         // where Kubernetes answers
-	onNode   map[string]bool   // services whose pods use their node's network
-	talks    map[string]string // namespaces that use Kubernetes
-	wide     map[string]string // namespaces that work with the whole cluster
-	mesh     string            // why a mesh stops us
-	istio    *istio
-	future   bool                // Kyverno can add rules to new namespaces
-	outside  map[string][]string // web addresses that a namespace's settings mention
+	spaces    []string                    // every namespace
+	dns       []string                    // the services that answer name lookups
+	dnsCache  bool                        // each node has its own DNS cache
+	api       []address                   // where Kubernetes answers
+	onNode    map[string]bool             // services whose pods use their node's network
+	portNames map[string]map[string]int32 // what the pods behind a service call their ports
+	talks     map[string]string           // namespaces that use Kubernetes
+	wide      map[string]string           // namespaces that work with the whole cluster
+	mesh      string                      // why a mesh stops us
+	istio     *istio
+	future    bool                // Kyverno can add rules to new namespaces
+	outside   map[string][]string // web addresses that a namespace's settings mention
 }
 
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
-		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, talks: map[string]string{}, wide: map[string]string{},
+		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}}
 }
 
@@ -244,9 +247,10 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 
 	// Network policies add up, so ours could loosen stricter ones. Leave those namespaces alone.
 	own := func(o unstructured.Unstructured) {
+		_, forNodes, _ := unstructured.NestedMap(o.Object, "spec", "nodeSelector") // Cilium's rules for the nodes themselves
 		if ours(&o) {
 			n.active = true
-		} else if !calicoOwn(o) {
+		} else if !calicoOwn(o) && !forNodes {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
@@ -309,8 +313,8 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		f                        func(unstructured.Unstructured)
 	}{
 		{networkGVR.Group, networkGVR.Version, networkGVR.Resource, own},
-		{"cilium.io", "v2", "ciliumnetworkpolicies", own},
-		{"cilium.io", "v2", "ciliumclusterwidenetworkpolicies", own},
+		{ciliumGVR.Group, ciliumGVR.Version, ciliumGVR.Resource, own},
+		{ciliumWideGVR.Group, ciliumWideGVR.Version, ciliumWideGVR.Resource, own},
 		{"admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", hooks},
 		{"admissionregistration.k8s.io", "v1", "mutatingwebhookconfigurations", hooks},
 		{"apiregistration.k8s.io", "v1", "apiservices", func(o unstructured.Unstructured) {
@@ -339,10 +343,11 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	}
 	n.calico, n.calicoTrial = c.serves(calicoGVR), c.serves(calicoStagedGVR) && c.serves(stagedGVR)
 	n.calicoOld = n.calicoOld && !n.calico
-	// On Cilium, a range of addresses never includes the nodes, so ours would cut apps off from Kubernetes.
-	if c.serves(schema.GroupVersionResource{Group: "cilium.io", Version: "v2", Resource: "ciliumnetworkpolicies"}) {
-		n.cloud[""] = "This cluster uses Cilium, which needs a different kind of rule for this."
+	x, err := c.readCilium(ctx)
+	if err != nil {
+		return nil, err
 	}
+	n.useCilium(x)
 
 	ings, err := c.kube.NetworkingV1().Ingresses("").List(ctx, all)
 	if err != nil {
@@ -505,13 +510,29 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 			r.Sites = n.outside[ns]
 			if r.Deny = r.DenyWhy == ""; r.Deny {
 				r.Outside = slices.Contains(c.Outside, ns)
+				if !r.Outside && n.noNames() == "" {
+					r.ByName = c.Sites[ns]
+				}
 				exits, o := n.exits(ns, r.Outside)
 				r.Exits = exits
+				if n.cilium != nil {
+					if x := n.reachOnCilium(ns); x != nil {
+						ps = append(ps, x)
+					}
+				}
+				if len(r.ByName) > 0 {
+					ps = append(ps, n.allowSites(ns, r.ByName))
+					for _, s := range r.ByName {
+						r.Exits = append(r.Exits, Exit{s, "You allowed this website by name. Others stay out of reach."})
+					}
+				}
 				ps = append(ps, o)
 			}
 		}
 		if r.CloudWhy = reason(ns, n.foreign, n.cloud); r.Deny {
 			r.Cloud = r.CloudWhy == ""
+		} else if r.CloudWhy == "" && n.cilium != nil {
+			r.Cloud, ps = true, append(ps, refuseCloud(ns))
 		} else if r.CloudWhy == "" {
 			r.Cloud = true
 			ps = append(ps, networkPolicy(ns, cloudPolicy, map[string]any{

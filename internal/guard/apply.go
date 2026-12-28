@@ -34,7 +34,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -187,6 +187,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.waitReady(ctx, p.policies); err != nil {
 		return fail(err)
 	}
+	if err := c.ciliumTook(ctx, p.policies); err != nil {
+		return fail(err)
+	}
 	saved, err := c.record(ctx, p)
 	if err != nil {
 		return fail(err)
@@ -225,13 +228,16 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if g := n["GlobalNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", "Calico refuses everything else in every app namespace, today's and tomorrow's.", 100})
 	}
+	if g := n["CiliumClusterwideNetworkPolicy"]; g > 0 {
+		emit(Event{"ok", "Cilium refuses everything else in every app namespace, today's and tomorrow's.", 100})
+	}
 	if g := n["StagedKubernetesNetworkPolicy"] + n["StagedGlobalNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Calico is trying out %d network policies. They refuse nothing.", g), 100})
 	}
 	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Istio received %d rules. Step 6 tests them.", g), 100})
 	}
-	if g := n["NetworkPolicy"]; g > 0 {
+	if g := n["NetworkPolicy"] + n["CiliumNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
 	}
 	return before, saved, nil

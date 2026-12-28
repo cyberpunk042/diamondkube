@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/exec"
@@ -58,6 +59,26 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		case len(p.Spec.Ingress) == 1 && len(p.Spec.Ingress[0].From) == 0:
 			public[p.Namespace] = append(public[p.Namespace], labels.SelectorFromSet(p.Spec.PodSelector.MatchLabels))
 		}
+	}
+	x, err := c.readCilium(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if x != nil {
+		if _, err := c.each(ctx, ciliumGVR, func(o unstructured.Unstructured) {
+			if ours(&o) && o.GetName() == cloudPolicy {
+				cloud[o.GetNamespace()] = true
+				if !slices.Contains(spaces, o.GetNamespace()) {
+					spaces = append(spaces, o.GetNamespace())
+				}
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if !x.pods { // there, "outside" never includes a pod, so the test still works
+			opened = map[string]bool{}
+		}
+		slices.Sort(spaces)
 	}
 	out := []Proof{}
 	if len(spaces) == 0 {

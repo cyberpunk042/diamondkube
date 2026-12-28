@@ -167,7 +167,7 @@ func TestCalicoOnTheCluster(t *testing.T) {
 	if p, err = BuildPlan(ws, ch, f); err != nil {
 		t.Fatal(err)
 	}
-	if !p.Global {
+	if p.Global != "Calico" {
 		t.Error("Calico's rule for the whole cluster isn't used")
 	}
 	_, r, err := c.Apply(ctx, ch, p.Digest, func(e Event) { t.Log(e.Message) })

@@ -26,12 +26,12 @@ func TestCalico(t *testing.T) {
 		}
 		return p
 	}
-	if plan().Global {
+	if plan().Global != "" {
 		t.Error("there's no Calico here")
 	}
 	n.calico, n.calicoTrial = true, true
 	p := plan()
-	if !p.Global || !p.CanTry {
+	if p.Global != "Calico" || !p.CanTry {
 		t.Fatal("Calico wasn't used")
 	}
 	for _, name := range []string{refuseIn, refuseOut} {

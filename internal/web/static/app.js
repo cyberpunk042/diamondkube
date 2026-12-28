@@ -198,18 +198,36 @@ function trial() {
     <button data-do="trial" class="btn-soft">${on ? 'Turn them on for real instead' : 'Only try them out'}</button></div></div>`;
 }
 
+// Websites that the settings mention, and that aren't allowed by name yet.
+const unnamed = n => (n.sites || []).filter(s => !n.byName?.includes(s));
+
+// With Cilium, single websites can be allowed by name. Elsewhere it's everything outside or nothing.
+function websites(n) {
+  const p = state.plan, left = unnamed(n), some = left.slice(0, 5), more = left.length > 5 ? ` and ${left.length - 5} more` : '';
+  if (n.outside) return '';
+  const lost = !p.byName && state.choices.sites?.[n.namespace]?.length ? `<p class="text-sm text-amber-200 mt-4 break-words">You allowed ${esc(state.choices.sites[n.namespace].join(', '))} by name, but that doesn’t work here now, so it’s refused.</p>` : '';
+  if (!p.byName) return lost + (left.length ? `<p class="text-sm text-amber-200 mt-4 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it.</p><p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')}</p>` : lost ? `<p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')}</p>` : '');
+  const button = (s, on) => `<button data-do="site" data-ns="${esc(n.namespace)}" data-site="${esc(s)}" aria-label="${on ? 'Stop allowing' : 'Allow'} ${esc(s)}" class="btn-soft !py-1.5 max-w-full break-all">${on ? '✕' : '+'} ${esc(s)}</button>`;
+  return `<h4 class="label mt-4">Websites, by name</h4>
+    ${left.length ? `<p class="text-sm text-amber-200 mt-2 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it.</p>` : ''}
+    <div class="flex flex-wrap gap-2 mt-2">${(n.byName || []).map(s => button(s, true)).join('')}${some.map(s => button(s, false)).join('')}</div>
+    <div class="flex flex-wrap items-end gap-2 mt-3"><label class="block text-xs text-slate-400 min-w-0 flex-1">Another one, such as api.example.com, *.example.com or db.example.com:5432
+      <input name="site" data-ns="${esc(n.namespace)}" maxlength="260" autocomplete="off" spellcheck="false" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label>
+      <button data-do="addSite" data-ns="${esc(n.namespace)}" class="btn-soft !py-2">Allow it</button></div>`;
+}
+
 function connections() {
   const p = state.plan;
   if (state.choices.network !== 'Deny') return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
   return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
-    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? 'Calico also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.' : esc(p.globalWhy || ''))}</p>
+    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
-        <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${n.sites?.length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
+        <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
       ${n.onNode ? `<p class="text-sm text-amber-200 mt-3">These use their node’s network, so no rule can limit them: ${esc(n.onNode.join(', '))}.</p>` : ''}
       ${n.deny ? `<h4 class="label mt-4">May connect to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.exits.map(x => `<li><span class="text-slate-100">${esc(x.to)}.</span> <span class="text-slate-400">${esc(x.why)}</span></li>`).join('')}</ul>` : `<p class="text-sm text-slate-300 mt-3">Outgoing stays open. ${esc(n.denyWhy)}</p>`}
       ${n.separate ? `<h4 class="label mt-4">Accepts connections to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.open.map(o => `<li><span class="text-slate-100">${esc(o.service)}, from ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('') || '<li>Nothing from other namespaces</li>'}</ul>` : `<p class="text-sm text-slate-300 mt-3">Incoming stays open. ${esc(n.separateWhy)}</p>`}
-      ${n.deny ? `${n.sites?.length ? `<p class="text-sm text-amber-200 mt-4 break-words">Its settings mention ${esc(n.sites.slice(0, 5).join(', '))}${n.sites.length > 5 ? ` and ${n.sites.length - 5} more` : ''}. If an app really connects there, allow it.</p>` : ''}
+      ${n.deny ? `${websites(n)}
       ${n.ask ? `<p class="text-sm text-amber-200 mt-4">${esc(n.ask)} In that case, leave this namespace open: choose “Only report” for its apps below.</p>` : ''}
       ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>`;
 }
@@ -560,6 +578,18 @@ const ACTIONS = {
     const keep = state.picked;
     run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
   },
+  site: d => {
+    const a = state.plan.network.find(n => n.namespace === d.ns).byName || [];
+    nameSites(d.ns, a.includes(d.site) ? a.filter(s => s !== d.site) : [...a, d.site]);
+  },
+  addSite: d => {
+    const box = [...document.querySelectorAll('input[name=site]')].find(i => i.dataset.ns === d.ns);
+    const typed = box.value.trim().toLowerCase();
+    let s = typed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:443$/, '');
+    if (typed.startsWith('http://') && !s.includes(':')) s += ':80';
+    if (!s) return box.focus();
+    nameSites(d.ns, [...(state.plan.network.find(n => n.namespace === d.ns).byName || []), s]);
+  },
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
     await call('undo', {});
@@ -586,13 +616,27 @@ const ACTIONS = {
   report: () => save('diamondkube-report.md', reportText()),
 };
 
+// Changes the websites of one namespace. A name that the server refuses isn't kept.
+function nameSites(ns, sites) {
+  const before = state.choices.sites, keep = state.picked;
+  state.space = ns;
+  state.choices.sites = { ...before, [ns]: sites };
+  run('Updating the preview…', async () => {
+    try { await loadPlan(); } catch (e) { state.choices.sites = before; throw e; }
+    state.picked = keep;
+  });
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.name === 'site') ACTIONS.addSite(e.target.dataset);
+});
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-do]');
   if (b && !b.disabled) ACTIONS[b.dataset.do](b.dataset);
 });
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
-  if (!name) return;
+  if (!name || name === 'site') return;
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);

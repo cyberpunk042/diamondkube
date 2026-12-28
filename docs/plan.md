@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster and [Istio's own rules](../README.md#who-is-calling-with-istio). Cilium and Linkerd don't have theirs yet. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -102,9 +102,11 @@ With **Deny by default**, the wizard closes every app namespace in one step, in 
 
 **On Calico, two things are added.** One rule for the whole cluster keeps every app namespace closed, even without its own rules. And the limits can be tried out first, while Calico shows what they would refuse.
 
+**On Cilium, its own rules fill in what ordinary ones can't say there:** Kubernetes, services on the nodes, websites by name, and one rule for the whole cluster.
+
 Two gaps are left:
 
-1. **Cilium and the cluster-wide standard aren't used yet.** On Cilium, the wizard leaves things open, because ordinary rules there can cut apps off from Kubernetes.
+1. **The cluster-wide standard isn't used yet**, and Cilium has no way to try the limits out.
 2. **Linkerd needs its own rules.** Until then, the wizard doesn't separate namespaces on a cluster with Linkerd. It says so in the preview. With Istio, the network rules already fit the mesh.
 
 ### One goal, a different way for each cluster
@@ -112,7 +114,7 @@ Two gaps are left:
 | Your cluster has | How "deny by default" is done | Trying it without breaking anything |
 |---|---|---|
 | **Calico** | One `GlobalNetworkPolicy` for every app namespace, including future ones | `StagedGlobalNetworkPolicy` shows what would be blocked, without blocking |
-| **Cilium** | One `CiliumClusterwideNetworkPolicy` | Read the real connections from Hubble, if it's on. Cilium's audit mode isn't used: it stops enforcing *all* policies while it's on |
+| **Cilium** | One `CiliumClusterwideNetworkPolicy` | Still to come: read the real connections from Hubble, if it's on. Cilium's audit mode isn't used: it stops enforcing *all* policies while it's on |
 | **The new cluster-wide standard** (`ClusterNetworkPolicy`, in Calico 3.32 and Cilium 1.20) | One policy in its `Baseline` tier, made for this: each namespace can still open what it needs | Through Calico or Cilium, as above |
 | **Any other plugin that obeys network rules** | One policy per namespace. Kyverno adds it to each new namespace | What DiamondKube can learn itself, below |
 | **A plugin that ignores network rules** | Nothing would work. DiamondKube says so and sets up nothing | – |
@@ -152,7 +154,7 @@ A plain "deny all" breaks every app at once, because even looking up a name is a
 
 - **Always:** name lookups, to the cluster's own DNS only.
 - **Inside the cluster:** the connections the apps' settings mention (today), plus the real ones seen by Calico, Cilium or the mesh.
-- **On the internet:** nothing, until you say yes. At Baseline, you say yes for a namespace. From Intermediary on, for each app and address. DiamondKube lists what it saw each app contact.
+- **On the internet:** nothing, until you say yes. At Baseline, you say yes for a namespace. On Cilium you can say it for single websites today. From Intermediary on, for each app and address. DiamondKube lists what it saw each app contact.
 
 Internet addresses depend on the cluster:
 

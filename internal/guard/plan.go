@@ -35,6 +35,7 @@ const (
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
 	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
+	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
 	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR}
 
 // systemNamespaces are never checked or covered by a policy.
@@ -42,18 +43,20 @@ var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system",
 
 // Choices are the answers given in the wizard.
 type Choices struct {
-	Profile         string   `json:"profile"`
-	Strictness      string   `json:"strictness"`
-	Runtime         string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
-	Network         string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
-	Outside         []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
-	Trial           bool     `json:"trial,omitempty"`   // Calico only reports what the network rules would refuse
-	Mesh            string   `json:"mesh,omitempty"`    // Istio: Off, Encrypt or Limit. Empty means Off.
-	AuditNamespaces []string `json:"auditNamespaces"`   // only report, never block, here
-	Images          string   `json:"images"`            // Off, Signed or Known. Empty means Off.
-	SignedPlaces    []string `json:"signedPlaces"`      // whose images must be signed, such as ghcr.io/acme/
-	SignKey         string   `json:"signKey"`           // the signer's public key, or
-	SignGitHub      string   `json:"signGitHub"`        // the GitHub account or repository that builds them
+	Profile    string   `json:"profile"`
+	Strictness string   `json:"strictness"`
+	Runtime    string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
+	Network    string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
+	Outside    []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
+	// Sites are the websites that a namespace may connect to, by name. Only Cilium can do that.
+	Sites           map[string][]string `json:"sites,omitempty"`
+	Trial           bool                `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
+	Mesh            string              `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
+	AuditNamespaces []string            `json:"auditNamespaces"` // only report, never block, here
+	Images          string              `json:"images"`          // Off, Signed or Known. Empty means Off.
+	SignedPlaces    []string            `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
+	SignKey         string              `json:"signKey"`         // the signer's public key, or
+	SignGitHub      string              `json:"signGitHub"`      // the GitHub account or repository that builds them
 	// Exceptions are the ones a person asked for. Tools that need one get it by themselves, except
 	// for those in Refused, as namespace/tool.
 	Exceptions []Exception `json:"exceptions,omitempty"`
@@ -77,12 +80,33 @@ func (c Choices) Validate() error {
 	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit}, c.Mesh) {
 		return fmt.Errorf("unknown service identity %q", c.Mesh)
 	}
+	for _, l := range c.Sites {
+		for _, s := range l {
+			if err := validSite(s); err != nil {
+				return err
+			}
+		}
+	}
 	for _, x := range c.Exceptions {
 		if err := x.validate(); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// tidySites puts the websites in a fixed order, so that the same choices always give the same plan.
+func tidySites(in map[string][]string) map[string][]string {
+	var out map[string][]string
+	for ns, l := range in {
+		if len(l) > 0 {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[ns] = slices.Compact(slices.Sorted(slices.Values(l)))
+		}
+	}
+	return out
 }
 
 // Finding is one workload breaking one rule.
@@ -122,8 +146,11 @@ type Plan struct {
 	// Future means that namespaces created later deny connections by default too.
 	Future    bool   `json:"future"`
 	FutureWhy string `json:"futureWhy,omitempty"`
-	// Global means that Calico also holds one rule for the whole cluster.
-	Global    bool   `json:"global,omitempty"`
+	// ByName means that single websites can be allowed by name.
+	ByName    bool   `json:"byName,omitempty"`
+	ByNameWhy string `json:"byNameWhy,omitempty"`
+	// Global names the network plugin that also holds one rule for the whole cluster.
+	Global    string `json:"global,omitempty"`
 	GlobalWhy string `json:"globalWhy,omitempty"`
 	Whisker   string `json:"whisker,omitempty"` // shows what a trial would refuse
 	WhiskerAt string `json:"whiskerAt,omitempty"`
@@ -164,7 +191,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	}
 	sort.Strings(c.AuditNamespaces)
 	if slices.Sort(c.Outside); c.Network != NetworkDeny {
-		c.Outside = nil
+		c.Outside, c.Sites = nil, nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff
 	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, places: f.Images.Places, audit: map[string][]string{}}
@@ -265,6 +292,8 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		}
 		p.policies = append(p.policies, ps...)
 	}
+	c.Sites = tidySites(c.Sites)
+	p.Choices.Sites = c.Sites
 	network, ps := networkFor(ws, c, f.Network)
 	p.Network, p.policies = network, append(p.policies, ps...)
 	if c.Network == NetworkDeny && f.Network != nil && slices.ContainsFunc(network, func(n NamespaceNetwork) bool { return n.Deny }) {
@@ -277,10 +306,17 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 			p.Future, p.FutureWhy, p.policies = true, "", append(p.policies, o)
 		}
 		if f.Network.calico {
-			p.Global, p.policies = true, append(p.policies, refuseRest(network)...)
+			p.Global, p.policies = "Calico", append(p.policies, refuseRest(network)...)
+		} else if f.Network.cilium != nil {
+			o, why := f.Network.refuseRestOnCilium(network, p.Future)
+			if p.GlobalWhy = why; why == "" {
+				p.Global, p.policies = "Cilium", append(p.policies, o...)
+			}
 		} else if f.Network.calicoOld {
 			p.GlobalWhy = "Calico could also hold one rule for the whole cluster, but its projectcalico.org/v3 API is off here."
 		}
+		p.ByNameWhy = f.Network.noNames()
+		p.ByName = p.ByNameWhy == ""
 	}
 	if f.Network != nil && c.Network != NetworkOff {
 		err := f.Network.mayTryOut()

@@ -59,15 +59,27 @@ func ours(o interface{ GetLabels() map[string]string }) bool {
 	return l[managedByLabel] == managedBy || l[generatedBy] == newSpaces
 }
 
-var website = regexp.MustCompile(`https?://([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.([a-zA-Z]{2,}))`)
+var (
+	website = regexp.MustCompile(`https?://([a-zA-Z0-9][a-zA-Z0-9.-]*)(:[0-9]{1,5}\b)?`)
+	ending  = regexp.MustCompile(`^[a-z]{2,}$`)
+)
 
-// sites finds web addresses outside the cluster in some text.
+// sites finds web addresses outside the cluster in some text. It leaves out the usual port, 443.
 func (n *Network) sites(text, ns string) {
 	for _, m := range website.FindAllStringSubmatch(text, -1) {
-		host := strings.ToLower(m[1])
+		host := strings.ToLower(strings.TrimRight(m[1], ".-"))
 		parts := strings.Split(host, ".")
-		if _, inside := n.services[parts[1]+"/"+parts[0]]; inside || slices.Contains([]string{"local", "svc", "internal", "localhost", "test", "example"}, strings.ToLower(m[2])) {
+		last := parts[len(parts)-1]
+		if len(parts) < 2 || !ending.MatchString(last) { // a name in the cluster, or a plain address
 			continue
+		}
+		if _, inside := n.services[parts[1]+"/"+parts[0]]; inside || slices.Contains([]string{"local", "svc", "internal", "localhost", "test", "example"}, last) {
+			continue
+		}
+		if at := m[2]; at != "" && at != ":443" {
+			host += at
+		} else if at == "" && strings.HasPrefix(m[0], "http:") {
+			host += ":80"
 		}
 		if !slices.Contains(n.outside[ns], host) {
 			n.outside[ns] = append(n.outside[ns], host)
@@ -92,6 +104,9 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 		s := n.services[k]
 		if len(s.Spec.Selector) > 0 && slices.ContainsFunc(s.Spec.Ports, func(p corev1.ServicePort) bool { return p.Port == 53 && p.Protocol == corev1.ProtocolUDP }) {
 			n.dns = append(n.dns, k)
+		}
+		if n.cilium != nil {
+			n.portNames[k] = namedPorts(s, pods)
 		}
 		sel := labels.SelectorFromSet(s.Spec.Selector)
 		n.onNode[k] = len(s.Spec.Selector) > 0 && slices.ContainsFunc(pods, func(p corev1.Pod) bool {
@@ -228,7 +243,7 @@ func (n *Network) reach(k string) map[string]any {
 	to := []any{map[string]any{
 		"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": s.Namespace}},
 		"podSelector":       map[string]any{"matchLabels": labels}}}
-	if n.onNode[k] { // no rule can name a pod that uses its node's network
+	if n.onNode[k] && n.cilium == nil { // no rule can name a pod that uses its node's network
 		to = append(to, block("0.0.0.0/0"), block("::/0"))
 	}
 	r := map[string]any{"to": to}
