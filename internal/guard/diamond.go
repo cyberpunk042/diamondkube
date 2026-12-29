@@ -484,16 +484,37 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	return nil
 }
 
+// unsigned lists the apps with an image from a place whose signatures nobody checks.
+func unsigned(ws []Workload, signed []string) (mine []Workload, tools []string) {
+	re := regexp.MustCompile(placesPattern(signed))
+	for _, w := range ws {
+		if !slices.ContainsFunc(podImages(w.Pod), func(i string) bool { return !mustBeSigned(re, i) }) {
+			continue
+		}
+		if t := makerOf(w); t == "" {
+			mine = append(mine, w)
+		} else if !slices.Contains(tools, t) {
+			tools = append(tools, t)
+		}
+	}
+	slices.Sort(tools)
+	return mine, tools
+}
+
 func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	k, err := v.c.kyverno(ctx)
 	if err != nil {
 		return err
 	}
 	on, others := map[string]bool{}, 0
+	var signed []string
 	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR} {
 		if _, err := v.c.each(ctx, gvr, func(o unstructured.Unstructured) {
 			if o.GetLabels()[managedByLabel] == managedBy {
 				on[strings.TrimPrefix(o.GetName(), policyPrefix)] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
+				if x := o.GetAnnotations()[placesNote]; x != "" && o.GetName() == policyPrefix+signedRule {
+					signed = strings.Split(x, ",")
+				}
 			} else if gvr == imagePolicyGVR {
 				others++
 			}
@@ -518,10 +539,22 @@ func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	for _, x := range []struct{ rule, good string }{
 		{"fixed-image-version", "New apps can't use an image without a fixed version."},
 		{knownRule, "Images from unknown places are refused."},
-		{signedRule, "Images without your signature are refused."},
+		{signedRule, "Every image of your own apps needs your signature."},
 	} {
 		if !on[x.rule] || !k.Ready {
 			break
+		}
+		if x.rule == signedRule {
+			mine, tools := unsigned(v.ws, signed)
+			f.say(Good, "Images from %s need your signature.", few3(signed))
+			if len(tools) > 0 {
+				f.say(Info, "The images of these tools are their makers' work, and don't carry your signature: %s.", few3(tools))
+			}
+			if len(mine) > 0 {
+				f.say(Gap, "Nobody checks who built the images of: %s.", appNames(mine))
+				f.Next = &Step{Text: "Copy these images to your own registry, sign them there, and use those. Then add that place under \"signed\" in the wizard.", Wizard: true}
+				return nil
+			}
 		}
 		f.Level++
 		f.say(Good, "%s", x.good)
@@ -688,6 +721,42 @@ func judgeRunning(ctx context.Context, v *view, f *Facet) error {
 		return out
 	}
 	basic, all := open("no-credentials", "no-dropped-tools"), open()
+	// A tool keeps what its makers built in, and an app that really uses Kubernetes must read its credentials.
+	// The permissions facet limits what those are good for.
+	g, err := v.c.grants(ctx)
+	if err != nil {
+		return err
+	}
+	var tools []string
+	own := func(l []Workload) []Workload {
+		return slices.DeleteFunc(l, func(w Workload) bool {
+			t := makerOf(w)
+			if t != "" {
+				tools = append(tools, t)
+			}
+			return t != ""
+		})
+	}
+	basic, all = own(basic), own(all)
+	reads := func(w Workload) bool { // only its own credentials are open
+		return len(g.has(w.Namespace, account(w))) > 0 && !slices.ContainsFunc(Guards, func(g Guard) bool {
+			return g.ID != "no-credentials" && !block[w.Namespace+"/"+guardName(g, w)]
+		})
+	}
+	var readers []Workload
+	for _, w := range basic {
+		if reads(w) {
+			readers = append(readers, w)
+		}
+	}
+	basic, all = slices.DeleteFunc(basic, reads), slices.DeleteFunc(all, reads)
+	if len(readers) > 0 {
+		f.say(Info, "These use Kubernetes, so they can read their own credentials: %s.", appNames(readers))
+	}
+	if len(tools) > 0 {
+		slices.Sort(tools)
+		f.say(Info, "These tools keep something that they need themselves, such as their credentials or a shell: %s.", few3(slices.Compact(tools)))
+	}
 	switch {
 	case len(basic) > 0 || len(v.ws) == 0:
 		f.say(Gap, "%s blocked from using stolen credentials or dropped tools: %s.", plural(len(basic), "app isn't", "apps aren't"), appNames(basic))
@@ -697,7 +766,7 @@ func judgeRunning(ctx context.Context, v *view, f *Facet) error {
 		f.say(Gap, "%s still open a shell or install packages: %s.", plural(len(all), "app can", "apps can"), appNames(all))
 	default:
 		f.Level = LevelZeroTrust
-		f.say(Good, "Shells, package managers, stolen credentials and dropped tools are blocked in every app.")
+		f.say(Good, "Shells, package managers, stolen credentials and dropped tools are blocked in every app of yours.")
 	}
 	if f.Level < LevelZeroTrust {
 		f.Next = &Step{Text: "Protect your running apps.", Wizard: true}
@@ -1102,6 +1171,7 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
 	strict, denies := map[string]bool{}, map[string]bool{}
 	var doors, byNamespace []string // exceptions to encryption, and limits that only name a namespace
+	var gateways []string
 	place := func(o unstructured.Unstructured) string {
 		if o.GetNamespace() == m.root {
 			return ""
@@ -1119,7 +1189,9 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 		for p := range ports {
 			loose = loose || str(ports, p, "mode") != "STRICT"
 		}
-		if some && loose && ns != "" {
+		if some && loose && hasGateway(ns, v.ws) { // visitors don't have an identity in the mesh
+			gateways = append(gateways, strings.TrimPrefix(o.GetName(), plainPrefix)+" in "+ns)
+		} else if some && loose && ns != "" {
 			doors = append(doors, strings.TrimPrefix(o.GetName(), plainPrefix)+" in "+ns)
 		} else if !some && loose && ns != "" { // it wins over the rule for the whole mesh
 			doors = append(doors, "all of "+ns)
@@ -1167,6 +1239,9 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	}
 	f.Level = LevelIntermediary
 	f.say(Good, "Calls must be encrypted.")
+	if len(gateways) > 0 {
+		f.say(Info, "Visitors come in through a gateway, which nobody can ask for an identity: %s.", few3(gateways))
+	}
 	if len(doors) > 0 {
 		f.say(Gap, "Exceptions, which still accept calls without encryption: %s. A gateway of Istio in front of them would solve that.", few3(doors))
 	}

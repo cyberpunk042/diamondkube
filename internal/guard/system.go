@@ -63,6 +63,27 @@ func partOf(l map[string]string) *systemPart {
 	return nil
 }
 
+// makerOf names the tool that an app belongs to, or "" for one of your own. What a tool may do, and how
+// its image is made, is its makers' choice.
+func makerOf(w Workload) string {
+	if t := toolOf(w); t != nil {
+		return t.name
+	}
+	if t := nodeToolOf(w); t != nil {
+		return t.name
+	}
+	if isScan(w) {
+		return trivyOperator
+	}
+	if w.Labels["gateway.networking.k8s.io/gateway-name"] != "" && len(images(w)) > 0 && fromImage(images(w)[0], []string{"istio/proxyv2"}) {
+		return "Istio's gateway"
+	}
+	if p := partOf(w.Labels); p != nil && clusterSpace(w.Namespace) {
+		return p.name
+	}
+	return ""
+}
+
 // SystemPart is one part of the cluster, in the preview.
 type SystemPart struct {
 	Name  string   `json:"name"`

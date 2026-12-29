@@ -81,6 +81,9 @@ var Guards = []Guard{
 			"/run/secrets/kubernetes.io/serviceaccount/", "/var/run/secrets/kubernetes.io/serviceaccount/")}},
 		conflict: func(pod map[string]any) string {
 			spec, _ := pod["spec"].(map[string]any)
+			if mounts, set := spec["automountServiceAccountToken"].(bool); set && !mounts {
+				return "" // it has an account, but no credentials for it
+			}
 			if sa, _ := spec["serviceAccountName"].(string); sa != "" && sa != "default" {
 				return "It has its own service account (" + sa + "), so it probably uses Kubernetes."
 			}

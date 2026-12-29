@@ -223,6 +223,9 @@ func (n *Network) reachOnCilium(ns string, byApp bool) *unstructured.Unstructure
 			rules = append(rules, toNodes(n.numbers(k)))
 		}
 	}
+	if n.tools[ns].nodes {
+		rules = append(rules, map[string]any{"toEntities": []any{"host", "remote-node", "kube-apiserver"}})
+	}
 	if rules == nil {
 		return nil
 	}

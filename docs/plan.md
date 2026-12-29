@@ -68,6 +68,8 @@ So DiamondKube shows eight facets, and one level for each. **The level of your c
 
 Facet 7 isn't in the request. It's here because without it, "all angles" isn't true: an app with cluster-admin rights can switch off every other facet.
 
+**Your apps, and other people's tools.** What Prometheus or Istio may do, and who built their images, is their makers' choice. So the diamond names those tools, but only your own apps hold back a level there. Everything else, such as network rules, counts for tools too.
+
 Each facet is in one of four states, and the screen never mixes them up:
 
 - **Proved:** DiamondKube tried the attack, and it was refused.
@@ -183,7 +185,7 @@ A network rule asks "which address is calling?". A mesh asks "which service is c
 |---|---|
 | Require encryption (`PeerAuthentication` set to `STRICT`), with a door only where a caller outside the mesh needs one | **Built** |
 | Deny every call by default (an `AuthorizationPolicy` that allows nothing), then allow the namespaces that call | **Built** |
-| Allow each caller by its own identity, instead of its namespace | To come. It needs one service account for each app, which most apps don't have |
+| Allow each caller by its own identity, instead of its namespace | **Built.** It needs one service account for each app. The preview lists the apps that don't have one, with the commands |
 | Rules for waypoints. They need a second default-deny (Istio 1.25 and later), and hide the first caller from the app | To come. Until then, callers of such a namespace aren't limited |
 | Make the network rules fit the mesh. In ambient mode that means port 15008, and the addresses `169.254.7.127` and `fd16:9254:7127:1337:ffff:ffff:ffff:ffff` for health checks | **Built** |
 | Give new namespaces these rules by themselves | To come. Kyverno needs extra permissions for it |

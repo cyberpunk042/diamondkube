@@ -172,11 +172,7 @@ func (g *grants) rights(ws []Workload) []Rights {
 			if w.Operator == "" {
 				own[w.Name] = true
 			}
-			if t := toolOf(w); t != nil {
-				r.Tool = t.name
-			} else if t := nodeToolOf(w); t != nil && r.Tool == "" {
-				r.Tool = t.name
-			}
+			r.Tool = cmp.Or(r.Tool, makerOf(w))
 		}
 		r.Dangerous = g.of(by[k][0])
 		var days []string

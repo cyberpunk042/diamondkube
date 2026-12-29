@@ -23,6 +23,7 @@ type tool struct {
 	images   []string // how the repository of its image ends
 	outside  string   // why it always needs addresses outside the cluster
 	everyApp string   // why it connects to every app
+	nodes    bool     // it also connects to the nodes, which some networks tell apart from everything outside
 	ask      string   // what only a person can know
 }
 
@@ -46,6 +47,9 @@ var tools = []tool{
 	{name: "Velero", images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},
 	{name: "DiamondKube", images: []string{"diamondkube"}, outside: "Its watcher sends you messages."},
 	{name: "Sealed Secrets", images: []string{"sealed-secrets-controller"}},
+	{name: "Prometheus", images: []string{"prometheus/prometheus", "prometheus/alertmanager", "prometheus-operator/prometheus-operator", "kube-state-metrics/kube-state-metrics"},
+		everyApp: "Prometheus collects metrics from your apps.", outside: "Prometheus also collects them from your nodes, and Alertmanager sends you messages.", nodes: true},
+	{name: "Grafana", images: []string{"grafana/grafana"}},
 	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 	{name: "Traefik", images: []string{"traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 }
@@ -104,6 +108,7 @@ type toolFacts struct {
 	needs    []need
 	everyApp string
 	ask      string
+	nodes    bool
 }
 
 const (
@@ -150,6 +155,7 @@ func (n *Network) findTools(ws []Workload) {
 		if t.everyApp != "" {
 			x.everyApp = t.everyApp
 		}
+		x.nodes = x.nodes || t.nodes
 		if t.ask != "" {
 			x.ask = t.ask
 		}
