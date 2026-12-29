@@ -220,6 +220,7 @@ func TestCalicoOnTheCluster(t *testing.T) {
 	// Kyverno is down, so nothing adds rules to a new namespace. It's closed anyway.
 	kubectl(t, "", "scale", "-n", "kyverno", "deployment/kyverno-background-controller", "--replicas=0")
 	defer kubectl(t, "", "scale", "-n", "kyverno", "deployment/kyverno-background-controller", "--replicas=1")
+	kubectl(t, "", "wait", "-n", "kyverno", "--for=delete", "pod", "-l", "app.kubernetes.io/component=background-controller", "--timeout=90s")
 	fresh := space(map[string]string{testLabel: "yes"})
 	from := pod(fresh, false)
 	if l, err := c.kube.NetworkingV1().NetworkPolicies(fresh).List(ctx, metav1.ListOptions{}); err != nil || len(l.Items) > 0 {
