@@ -101,6 +101,31 @@ jobs:
           kubectl get validatingpolicies,imagevalidatingpolicies -o yaml || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
+  # What could an attacker reach, why was it refused, and a language model that works for the attacker
+  ask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno and the demo shop
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Walk through it in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-ask
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-ask, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: kubectl get pods,events -A
+
   # The real cert-manager and Vault: closed, and still doing their work
   tools:
     runs-on: ubuntu-24.04
@@ -436,7 +461,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, tools, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, tools, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

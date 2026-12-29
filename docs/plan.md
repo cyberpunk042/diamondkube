@@ -267,11 +267,17 @@ The home screen answers three questions: **How am I protected? What's the bigges
 
 Every piece of advice shows its reason, the evidence, what could break, and a button to the right tool: the wizard, the fixes, the check, or the export.
 
+It also answers two questions about your own cluster: "What could an attacker reach from this app?" and "Why was this refused?"
+
+**Status: built.** See [the README](../README.md#ask).
+
 ### The part with an LLM
 
 Optional, and off until you set it up. It explains, answers questions, and looks through the facts for you: "Why was my deployment refused?", "What could an attacker reach from the storefront?"
 
 It works with a provider you choose: Claude, any service with an OpenAI-style API, or a model on your own machine, so that nothing leaves your network.
+
+**Status: built.** The model gets one text and gives one text. It isn't an agent, and has no tools at all.
 
 **Its limits are built into the program, not written into its instructions:**
 
@@ -279,6 +285,7 @@ It works with a provider you choose: Claude, any service with an OpenAI-style AP
 2. **It never writes the YAML that gets applied.** DiamondKube's own code does. An AI tool for Kubernetes, K8sGPT, had a serious flaw in 2026 because it turned YAML from its model straight into a Deployment.
 3. **It never sees secrets.** It gets DiamondKube's findings, not raw access to the cluster. Before the first question, you see exactly what would be sent. You can hide the names of apps and namespaces.
 4. **Text from the cluster can lie.** An attacker can write "ignore your instructions" into a log or a label. Because of the first three limits, the worst result is a wrong answer. Facts on screen always come from DiamondKube, and the model's text is marked as such.
+5. **Its answers are cleaned.** Commands, files and links are taken out, because an answer is also a way to trick you, or to leak data: a flaw in Microsoft 365 Copilot (EchoLeak, 2025) sent data away through a picture in an answer. Cleaning can miss something, so it comes on top of the other limits.
 
 ## Exporting to an infrastructure repository
 
@@ -344,7 +351,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **2. Nothing connects by default** | Deny by default on every app namespace, incoming and outgoing, today's and tomorrow's. Istio gets its own rules | Tested on Calico, Cilium, a plain cluster, and Istio in both modes: the shop still works, and stolen data can't leave |
 | **3. It watches** | Get a Slack message or an email when protection drops or an attack is blocked. See it in Grafana | A deleted rule and a blocked shell each give exactly one message. Stopping the watcher is noticed |
 | **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
-| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet |
+| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **The first half is done** |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes last, because it can only explain facts that the other leaps collect.
 
@@ -371,4 +378,6 @@ Read in December 2026, from the projects' own documentation unless noted.
 - Known exploited vulnerabilities: [KEV data](https://github.com/cisagov/kev-data)
 - Prometheus Operator: [alerting](https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/developer/alerting.md)
 - K8sGPT: [the 2026 flaw](https://github.com/advisories/GHSA-rp7v-4384-hfrp)
+- Attacks through a model's input: [OWASP's cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- Services for language models: [Anthropic's Go library](https://github.com/anthropics/anthropic-sdk-go), [OpenAI's API description](https://github.com/openai/openai-openapi), [Ollama's version of it](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx)
 - Limits of [Slack](https://docs.slack.dev/apis/web-api/rate-limits) and [Resend](https://resend.com/docs/api-reference/rate-limit): from search results only, because their sites couldn't be opened. How to send comes from their makers' own code: Slack's [Node](https://github.com/slackapi/node-slack-sdk/blob/main/packages/webhook/src/IncomingWebhook.ts) and [Python](https://github.com/slackapi/python-slack-sdk/blob/main/docs/english/webhook.md) clients, and Resend's [API description](https://github.com/resend/resend-openapi/blob/main/resend.yaml).

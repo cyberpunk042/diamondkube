@@ -8,7 +8,7 @@ const NEXT = ['Check my cluster', 'Choose settings', 'Preview the effect', 'Cont
 
 const state = {
   step: 0, reached: 1, // 0 is the home screen
-  diamond: null, facet: null, holes: null, // holes: the page with every app's known vulnerabilities
+  diamond: null, facet: null, holes: null, asks: false, // holes: the page with every app's known vulnerabilities
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', outside: [] },
@@ -37,8 +37,8 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
-function request(path, body, method = 'POST') {
-  return fetch('api/' + path, { method, headers: { 'X-DiamondKube-Token': token }, body: body && JSON.stringify(body) })
+function request(path, body, method = 'POST', signal) {
+  return fetch('api/' + path, { method, headers: { 'X-DiamondKube-Token': token }, body: body && JSON.stringify(body), signal })
     .catch(() => { throw new Error('The wizard stopped answering. Is it still running in your terminal?'); });
 }
 async function call(path, body, method) {
@@ -46,6 +46,22 @@ async function call(path, body, method) {
   const v = await r.json();
   if (!r.ok) throw new Error(v.error || 'Something went wrong');
   return v;
+}
+
+// Reads an answer that comes in as one JSON object per line. It returns the last one.
+async function lines(r, each) {
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '', end = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return end;
+    const all = (rest + value).split('\n');
+    rest = all.pop();
+    for (const l of all) {
+      const e = JSON.parse(l);
+      if (e.done) end = e; else each(e);
+    }
+  }
 }
 
 // Shows progress while f runs, and any error after it.
@@ -576,34 +592,23 @@ async function applyPlan() {
   state.log = []; state.percent = 0;
   const r = await request('apply', { choices: answers(), digest: state.plan.digest });
   if (!r.ok) throw new Error((await r.json()).error);
-  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '', end = null;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    const lines = (rest + value).split('\n');
-    rest = lines.pop();
-    for (const l of lines) {
-      const e = JSON.parse(l);
-      if (e.done) end = e;
-      else { state.log.push(e); state.percent = e.percent; render(); }
-    }
-  }
+  const end = await lines(r, e => { state.log.push(e); state.percent = e.percent; render(); });
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
   state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.exported = null; state.proof = state.runtimeProof = state.networkProof = null;
 }
 
 const ACTIONS = {
-  home: () => { state.holes = null; go(0); },
+  ...ASK_ACTIONS,
+  home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
   leave: () => { state.holes = null; render(); scrollTo(0, 0); },
   facet: d => { state.facet = d.i; render(); },
   back: () => go(state.step - 1),
   next: () => go(state.step === 7 ? 3 : state.step + 1),
-  step: d => { state.holes = null; go(+d.i); },
+  step: d => { state.holes = null; state.asks = false; go(+d.i); },
   recheck: () => run(...LOAD[2]),
-  retry: () => run(...LOAD[state.step]),
+  retry: () => state.asks && !state.step ? openAsk(ask.tab, true) : run(...LOAD[state.step]),
   pick: d => { state.picked = +d.i; render(); },
   audit: d => {
     const a = state.choices.auditNamespaces;
@@ -700,6 +705,7 @@ function nameSites(ns, sites) {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.name === 'site') ACTIONS.addSite(e.target.dataset);
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.name === 'ask-draft') { e.preventDefault(); ask.draft = e.target.value; sendQuestion(); }
 });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-do]');
@@ -708,6 +714,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site') return;
+  if (name.startsWith('ask-')) return askChanged(name, value, checked);
   if (name.startsWith('alert-')) { state.alerts[name.slice(6)] = value; state.alerts.tested = ''; if (type === 'radio') { render(); document.querySelector('[name=alert-via]:checked').focus({ preventScroll: true }); } return; }
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
@@ -770,6 +777,7 @@ function vulnerabilities() {
 }
 
 function home() {
+  if (state.asks) return askView();
   if (state.holes) return vulnerabilities();
   const d = state.diamond;
   if (!d) return heading('Your cluster, from every side', 'DiamondKube only reads here. Nothing changes.');
@@ -779,7 +787,7 @@ function home() {
   const step = s => `<p class="text-sm text-slate-200">${esc(s.text)}</p>${s.risk ? `<p class="text-sm text-amber-200 mt-2"><span class="font-semibold">Careful:</span> ${esc(s.risk)}</p>` : ''}
     ${s.command ? command(s.command) : ''}${s.wizard ? '<button data-do="step" data-i="1" class="btn-main mt-4">Open the wizard</button>' : ''}`;
   return heading(headline, 'A diamond is only as good as its worst facet, so your cluster has the level of its weakest one. This only read your cluster.',
-    '<div class="flex gap-2"><button data-do="retry" class="btn-soft">Look again</button><button data-do="step" data-i="1" class="btn-main">Open the wizard</button></div>')
+    '<div class="flex flex-wrap gap-2"><button data-do="retry" class="btn-soft">Look again</button><button data-do="asks" class="btn-soft">Ask</button><button data-do="step" data-i="1" class="btn-main">Open the wizard</button></div>')
     + (first ? `<button data-do="facet" data-i="${first.id}" class="block w-full text-left panel p-4 mb-5 hover:border-cyan-500/50"><span class="label">Do this first</span>
       <span class="block font-semibold mt-1">${esc(first.title)}: ${esc(first.next.text)}</span></button>` : '')
     + `<div class="grid grid-cols-1 md:grid-cols-5 gap-5"><div class="md:col-span-2 min-w-0">${gem(d)}
@@ -827,7 +835,7 @@ function render() {
   $('back').disabled = !!state.busy;
   $('next').textContent = NEXT[state.step - 1] || '';
   $('next').disabled = !!state.busy || (state.step === 1 && !state.overview) || (state.step === 4 && !state.plan) || (state.step === 5 && state.applied !== state.plan?.digest);
-  if (state.busy) for (const b of $('content').querySelectorAll('button')) b.disabled = true;
+  if (state.busy) for (const b of $('content').querySelectorAll('button:not([data-do=askAbort])')) b.disabled = true;
   if (active) [...document.querySelectorAll(`[data-do="${active.do}"]`)].find(b => b.dataset.i === active.i && b.dataset.ns === active.ns)?.focus({ preventScroll: true });
 }
 

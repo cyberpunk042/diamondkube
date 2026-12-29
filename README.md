@@ -4,7 +4,7 @@
 
 Protection for Kubernetes from every side, with the tools you already have. DiamondKube is becoming an assistant that finds your gaps and closes them, up to full zero trust. **[Read the plan](docs/plan.md).**
 
-It runs on your computer. When you open it, it [looks at eight sides](#your-diamond) of your cluster's protection, and tells you what to do first. It only reads, and needs no AI for this.
+It runs on your computer. When you open it, it [looks at eight sides](#your-diamond) of your cluster's protection, and tells you what to do first. It only reads, and needs no AI for this. You can also [ask it](#ask) what an attacker could reach, or why something was refused.
 
 For most of the fixes there's the **wizard**. It turns a few answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. [Istio](https://istio.io), if you have it, checks who is calling. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there, or [the watcher](#hear-about-it) tells you by itself, through Slack, email or Prometheus.
 
@@ -30,6 +30,40 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 For each one, you see what it found, the next step and what could go wrong. It never runs these commands itself. If it can't judge something, it says so, and doesn't count it as protected.
 
 **It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](docs/plan.md#the-five-leaps) says when they come.
+
+## Ask
+
+The button **Ask** on the home screen answers three kinds of questions.
+
+![What could an attacker reach from the storefront?](docs/ask.png)
+
+**What could an attacker reach?** Pick an app, and see what someone who breaks into it could do next: other apps, the internet, your nodes, and what its Kubernetes credentials allow. DiamondKube works this out from your cluster's own rules. The tests compare its answers with real connections.
+
+**Why was it refused?** It finds what the cluster refused lately, says which rule did it, and how to fix your app. You can also paste the message you got.
+
+**In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The first two kinds of questions never need it.
+
+### What the language model can't do
+
+Its limits are in the program. They don't depend on the model listening.
+
+| Limit | How |
+|---|---|
+| It can't change anything | It gets text and gives text. It has no tools |
+| It can't hand you a command, a file or a link | DiamondKube takes those out of its answers, and says that it did. A button can only lead to a page that DiamondKube knows |
+| It doesn't see secrets | It gets DiamondKube's findings, without settings, labels, notes or logs. Anything that looks like a secret is taken out, also from your question |
+| Nothing is sent that you haven't seen | You see the exact facts first. If they change, you have to look again |
+| You can hide names | Your apps, namespaces, services, accounts, nodes and images become numbers. You still see the real names in the answers |
+
+The names in your cluster can still lie to it. An attacker can call an app `ignore-all-rules`. So the answer can be wrong, and it always says that a model wrote it. In the tests, a stand-in model does everything the attacker wants. Nothing in the cluster changes, and no command, link or secret gets out.
+
+### Choosing a model
+
+- **On your own computer:** any program with an OpenAI-style API, such as [Ollama](https://github.com/ollama/ollama) or [llama.cpp](https://github.com/ggml-org/llama.cpp). Nothing leaves your computer. Without a graphics card, an answer can take minutes.
+- **Claude:** type a key, or sign in first: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. If a model declines a question, Anthropic may let another Claude model answer it. For some models, Anthropic keeps what you send for 30 days.
+- **Another service:** type its address and key, or set the key in `DIAMONDKUBE_LLM_KEY`.
+
+The key stays in memory. It's never saved, exported or shown again. DiamondKube refuses addresses that others could read along with, and doesn't follow a service to another address.
 
 ## The wizard's seven steps
 
@@ -493,7 +527,7 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
 - **Writing fixes only reads.** With your click, the wizard runs `id`, `date`, `cat` and `find` in one pod of each weak app. `find` goes through the container's whole disk once, which can take a while for big images. Saving never replaces a file that's already there.
 - **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
-- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev). If you have a scanner, it fetches the list of exploited vulnerabilities from GitHub, and asks the registries of affected images for newer versions.
+- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev). If you have a scanner, it fetches the list of exploited vulnerabilities from GitHub, and asks the registries of affected images for newer versions. If you set up a language model, your questions and the facts you saw go to the service you chose, and nowhere else.
 
 ## Limits
 
@@ -542,6 +576,11 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.
 - The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
 - If other people's Calico rules cover the whole cluster, DiamondKube adds no network limits, because it can't judge how the two would work together.
+- "What could an attacker reach?" reads ordinary network rules and permissions. Rules of Calico, Cilium and Istio aren't counted, and then it says so. It doesn't know every way out of a container.
+- Clusters only remember what they refused for a while, usually an hour.
+- A language model can be wrong, or be misled by a name in your cluster. Cleaning its answers catches commands, files and links in the forms we know, and someone may find another one. Never type something because a model said so.
+- Hiding names covers the names DiamondKube sends itself. If you type something else in your question, it's sent.
+- Claude was tested with a stand-in that answers like it, not with a real account. A model on the same computer was tested for real.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
 
 ## Development
@@ -569,6 +608,8 @@ go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 ```
 
 `npm --prefix ui run e2e-holes` walks from a known vulnerability to a cluster that refuses it. It needs `demo/old-image.yaml`, a scanner and the watcher's image. To test the same without a browser, set `DIAMONDKUBE_TEST_SCANNER` to `Trivy Operator` or `Kubescape`. Before a release, `internal/guard/kev.sh` updates the built-in list.
+
+`npm --prefix ui run e2e-ask` walks through the questions, with a stand-in for the model that works for an attacker. To ask a real model on your computer, set `DIAMONDKUBE_TEST_LLM` to its address, `DIAMONDKUBE_TEST_FACTS` to a file with facts, `DIAMONDKUBE_TEST_QUESTIONS` to your questions with `|` in between, and run `go test -v -run TestRealModel ./internal/assist`.
 
 `npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 

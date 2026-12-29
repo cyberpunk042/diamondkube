@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyberpunk042/diamondkube/internal/alert"
+	"github.com/cyberpunk042/diamondkube/internal/assist"
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
 
@@ -41,6 +42,8 @@ type Server struct {
 	record *guard.Record // what is on now, if this program turned it on
 	fixes  []guard.Fix   // the last ones written, not saved yet
 	setup  []byte        // what the watcher used before the last change
+
+	talk assist.Session // the assistant with a language model, if someone set one up
 }
 
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
@@ -54,6 +57,15 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/diamond", s.api(s.diamond))
 	mux.HandleFunc("GET /api/vulnerabilities", s.api(func(r *http.Request) (any, error) { return s.cluster.Vulnerabilities(r.Context()) }))
+	mux.HandleFunc("GET /api/refused", s.api(func(r *http.Request) (any, error) { return s.cluster.Refusals(r.Context()) }))
+	mux.HandleFunc("POST /api/why", s.api(s.why))
+	mux.HandleFunc("GET /api/reach", s.api(func(r *http.Request) (any, error) { return s.cluster.Reaches(r.Context()) }))
+	mux.HandleFunc("GET /api/assistant", s.api(func(*http.Request) (any, error) { return s.talk.Settings(), nil }))
+	mux.HandleFunc("POST /api/assistant", s.api(s.assistant))
+	mux.HandleFunc("POST /api/assistant-models", s.api(s.assistantModels))
+	mux.HandleFunc("POST /api/assistant-facts", s.api(s.assistantFacts))
+	mux.HandleFunc("POST /api/assistant-forget", s.api(func(*http.Request) (any, error) { s.talk.Forget(); return map[string]bool{"ok": true}, nil }))
+	mux.HandleFunc("POST /api/ask", s.ask)
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
@@ -180,13 +192,104 @@ func (s *Server) plan(r *http.Request) (any, error) {
 
 // diamond judges every side of the cluster's protection.
 func (s *Server) diamond(r *http.Request) (any, error) {
-	saved := false
-	if old, err := guard.LoadRecord(s.file); err == nil {
-		if saved, err = s.cluster.Is(r.Context(), old); err != nil {
-			return nil, err
-		}
+	saved, err := s.hasSaved(r.Context())
+	if err != nil {
+		return nil, err
 	}
 	return s.cluster.Diamond(r.Context(), saved)
+}
+
+// hasSaved tells whether the saved setup belongs to this cluster.
+func (s *Server) hasSaved(ctx context.Context) (bool, error) {
+	old, err := guard.LoadRecord(s.file)
+	if err != nil {
+		return false, nil
+	}
+	return s.cluster.Is(ctx, old)
+}
+
+// why explains the message of a refusal that someone pasted. It needs no cluster and no model.
+func (s *Server) why(r *http.Request) (any, error) {
+	var in struct {
+		Said string `json:"said"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	by, reasons := guard.WhyRefused(in.Said)
+	if reasons == nil {
+		reasons = []guard.Reason{}
+	}
+	return map[string]any{"by": by, "reasons": reasons}, nil
+}
+
+// assistant sets who answers. It sends nothing.
+func (s *Server) assistant(r *http.Request) (any, error) {
+	var in assist.Settings
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	if err := s.talk.Set(in); err != nil {
+		return nil, badInput{err}
+	}
+	return s.talk.Settings(), nil
+}
+
+func (s *Server) assistantModels(r *http.Request) (any, error) {
+	var in assist.Settings
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	l, err := assist.Models(r.Context(), in)
+	if err != nil {
+		return nil, badInput{err}
+	}
+	return map[string]any{"models": append([]string{}, l...)}, nil
+}
+
+// assistantFacts reads the cluster, and returns exactly what a question would send.
+func (s *Server) assistantFacts(r *http.Request) (any, error) {
+	saved, err := s.hasSaved(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.cluster.Brief(r.Context(), saved)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.talk.Brief(b.Text, b.Names)
+	if err != nil {
+		return nil, badInput{err}
+	}
+	return p, nil
+}
+
+// ask streams the cleaned answer, one JSON object per line. If the browser goes away, so does the question.
+func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
+	if !s.allowed(w, r) {
+		return
+	}
+	var in struct {
+		Question string `json:"question"`
+		Digest   string `json:"digest"` // of the facts that the person has seen
+	}
+	if err := decode(r, &in); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute) // a model on your own computer can be slow
+	defer cancel()
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	out, flush := json.NewEncoder(w), http.NewResponseController(w)
+	a, err := s.talk.Ask(ctx, in.Question, in.Digest, func(t string) {
+		_ = out.Encode(map[string]string{"text": t})
+		_ = flush.Flush()
+	})
+	if err != nil {
+		_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "unseen": errors.Is(err, assist.ErrNotSeen)})
+		return
+	}
+	_ = out.Encode(map[string]any{"done": true, "see": a.See, "cut": a.Cut})
 }
 
 // writeFixes writes a patch for each weak app. Only this program's own patches can be saved.
