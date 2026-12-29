@@ -261,7 +261,7 @@ func watch(args []string) error {
 		w.Name = c.Context
 	}
 	if *inside {
-		w.Load, w.Keep = c.Setup, c.NotesInCluster()
+		w.Load, w.Keep, w.Refresh = c.Setup, c.NotesInCluster(), true
 	} else if _, err := guard.LoadRecord(o.file); err != nil {
 		return err
 	}

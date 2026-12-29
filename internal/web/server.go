@@ -53,6 +53,7 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/diamond", s.api(s.diamond))
+	mux.HandleFunc("GET /api/vulnerabilities", s.api(func(r *http.Request) (any, error) { return s.cluster.Vulnerabilities(r.Context()) }))
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
@@ -400,7 +401,7 @@ func (s *Server) remove(r *http.Request) (any, error) {
 		if err := s.cluster.RemoveWatcher(ctx); err != nil {
 			return err
 		}
-		return s.cluster.Restore(ctx, nil)
+		return s.cluster.RemoveAll(ctx)
 	})
 }
 

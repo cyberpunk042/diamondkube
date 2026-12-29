@@ -126,6 +126,8 @@ type Facts struct {
 	Images  ImageFacts
 	// Held are the exceptions that saved policies hold. The check uses those, not new ones.
 	Held *[]Exception
+	// Refused are the images that attackers know how to break into, if the choices refuse those.
+	Refused []refusedImage
 }
 
 // Facts reads the evidence the choices need. It changes nothing.
@@ -146,6 +148,11 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 			return f, err
 		}
 		f.Network.registries(ch.SignedPlaces, ns)
+	}
+	if ch.refusesExploited() {
+		if f.Refused, err = c.refused(ctx); err != nil {
+			return f, err
+		}
 	}
 	f.Images, err = c.imageFacts(ctx, ws, ch)
 	return f, err
@@ -206,6 +213,8 @@ func str(o map[string]any, path ...string) string {
 	return s
 }
 
+const byKubernetes = "Kubernetes itself connects to it."
+
 func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Network, error) {
 	n := newNetwork()
 	all := metav1.ListOptions{}
@@ -256,10 +265,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		}
 	}
 	const visited = "A web route sends visitors to it."
-	const kubernetes = "Kubernetes itself connects to it."
 	service := func(ref map[string]any, ok bool, _ error) {
 		if ok {
-			n.use(str(ref, "namespace"), str(ref, "name"), "", kubernetes)
+			n.use(str(ref, "namespace"), str(ref, "name"), "", byKubernetes)
 		}
 	}
 	hooks := func(o unstructured.Unstructured) {

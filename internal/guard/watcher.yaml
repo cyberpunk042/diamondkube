@@ -1,5 +1,5 @@
 # The watcher: it checks your cluster by itself, and tells you what it finds.
-# It can read, but not change anything other than its own notes.
+# It can read, but not change anything other than its own notes and the list of exploited images.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -36,6 +36,13 @@ rules:
     verbs: [get, list]
   - apiGroups: [security.kubearmor.com]
     resources: [kubearmorpolicies]
+    verbs: [get, list]
+  # What the scanner found: Trivy Operator or Kubescape
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports]
+    verbs: [get, list]
+  - apiGroups: [spdx.softwarecomposition.kubescape.io]
+    resources: [vulnerabilitymanifests]
     verbs: [get, list]
   # What tells the check who connects to whom, and which apps use Kubernetes itself
   - apiGroups: [discovery.k8s.io]
@@ -97,14 +104,14 @@ metadata: {name: diamondkube-watcher}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: diamondkube-watcher}
 subjects: [{kind: ServiceAccount, name: diamondkube-watcher, namespace: diamondkube}]
 ---
-# The only thing it can write
+# The only things it can write
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: diamondkube-watcher, namespace: diamondkube}
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [diamondkube-watcher]
+    resourceNames: [diamondkube-watcher, diamondkube-exploited]
     verbs: [update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -117,6 +124,14 @@ subjects: [{kind: ServiceAccount, name: diamondkube-watcher, namespace: diamondk
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: diamondkube-watcher, namespace: diamondkube}
+---
+# The images that attackers know how to break into. Kyverno reads this list, if you chose to refuse them
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: diamondkube-exploited
+  namespace: diamondkube
+  labels: {diamondkube.io/list: exploited}
 ---
 apiVersion: v1
 kind: Service

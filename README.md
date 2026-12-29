@@ -20,7 +20,7 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 |---|---|
 | Starting apps | Kyverno's [standard policies](https://kyverno.io/docs/guides/pod-security), and Kubernetes' own check on each namespace. Are they there, and do they block or only report? It also runs Kubernetes' official checks on your apps, so you know what would be refused before you turn anything on |
 | Images | Fixed versions, known places and signatures |
-| Vulnerabilities | The results of Trivy Operator |
+| Vulnerabilities | What Trivy Operator or Kubescape found, and which of it [attackers are known to use](#known-vulnerabilities) |
 | Running apps | KubeArmor, and what it blocks in each app |
 | Network | Which namespaces refuse connections by default, in and out |
 | Service identity | Istio or Linkerd, encryption, and whether calls are denied by default |
@@ -40,10 +40,10 @@ For each one, you see what it found, the next step and what could go wrong. It n
 |---|---|
 | 1. Connect | Reads your apps, namespaces and installed tools |
 | 2. Check | Tests your permissions and whether Kyverno and KubeArmor are ready |
-| 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, who they may talk to, and which images may run |
+| 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, who they may talk to, which images may run, and what to do about images that attackers know how to break into |
 | 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed. [Writes the fixes](#fixing-the-weak-apps) for apps that break a rule |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
-| 6. Prove it | Asks the cluster to accept up to nine kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
+| 6. Prove it | Asks the cluster to accept up to ten kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
 | 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file, and starts [the watcher](#hear-about-it) |
 
 ## Try it
@@ -142,6 +142,46 @@ What to know before you turn it on:
 - **It covers `kubectl debug` too**, which adds a container to a running pod.
 - **The test in step 6 uses a real unsigned image:** the stored signature itself, which sits in your registry and isn't signed. A signed image must be accepted first.
 - **Two images are always allowed**, because the wizard's tests need them: `registry.k8s.io/pause`, which does nothing, and one exact copy of `busybox:1.38.0`.
+
+## Known vulnerabilities
+
+DiamondKube scans nothing itself. If [Trivy Operator](https://github.com/aquasecurity/trivy-operator) or [Kubescape](https://kubescape.io) already runs in your cluster, it reads their reports. If neither does, step 2 shows the command that installs Trivy Operator.
+
+![An app with two vulnerabilities that attackers use](docs/vulnerabilities.png)
+
+A scanner easily finds hundreds of vulnerabilities, and most of them can wait for your next update. So DiamondKube puts the apps in this order:
+
+1. **Attackers are known to use it.** That's what the US government's public [list of exploited vulnerabilities](https://github.com/cisagov/kev-data) says.
+2. **There's a version without it.**
+3. **People outside the cluster can reach the app.**
+4. How many critical or high ones have a fix.
+
+For each app in the first group, you see what would hold back someone who got in, and a **newer image** to try. That's the smallest step to an image that was built after the vulnerability was added to the list. Only a scan can tell that it's really gone, and your scanner does that once the new image runs. Step 4 can write the same change as a patch.
+
+### Refusing those images
+
+| Choice in step 3 | What it does |
+|---|---|
+| Only tell me | Blocks nothing |
+| Refuse after two weeks | Gives you 14 days for each image, counted from when it was found. The preview shows the day |
+| Refuse at once | New copies can't start as soon as it's known |
+
+The rule covers new pods, also when an app restarts or moves to another node. Pods that already run keep running. Step 6 tests it with an image name that's always on the list, so it also proves that Kyverno can read the list.
+
+- **The list lives in your cluster**, in the config map `diamondkube-exploited` in the namespace `diamondkube`. It has names and digests of images, and when each one starts to be refused.
+- **[The watcher](#hear-about-it) keeps it up to date.** Without the watcher it stays as it was when you applied, and the check warns after three days.
+- **An old image stays on the list** when nobody uses it any more, for 180 days after it was last scanned. Otherwise someone could bring it back.
+- **If the list is missing, nothing is refused.** That way a mistake can't stop your whole cluster. The check and the watcher report it as broken.
+
+### The scanner itself
+
+In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](https://nvd.nist.gov/vuln/detail/CVE-2026-33634)). So the command that DiamondKube shows names both images by their exact digest, and CI checks who signed them. The command also turns off what DiamondKube doesn't read, and leaves the scanner without the right to read every secret in your cluster.
+
+It runs the scans as a normal user. Trivy Operator's own default is root, and then the rule "Apps don't run as root" would stop all scanning without a word. If yours was installed another way, the preview shows its scans as an app called `scan-vulnerabilityreport`, and tells you which setting to change.
+
+### Without internet
+
+The list of exploited vulnerabilities comes with the program. DiamondKube also fetches a newer one from GitHub, at most twice a day. Set `DIAMONDKUBE_KEV_URL` to another address, or to `off`. If the list is older than 30 days, it says so.
 
 ## The limits for running apps
 
@@ -361,13 +401,14 @@ After saving your setup in step 7, choose Slack, email or Prometheus. **Send a t
 |---|---|
 | Protection stopped working, or works again | Within about a minute |
 | An attack was blocked | Within about half a minute, if you have KubeArmor |
+| One of your apps has a vulnerability that attackers use, or no longer has it | Within 15 minutes after your scanner found out, if you have [a scanner](#known-vulnerabilities) |
 | It can't check your cluster any more | After three failed checks in a row |
 | Everything else: new apps that nothing covers, what it couldn't check, and how often each attack was tried | Once a day, in one summary |
 
 - **One message per problem, not per event.** A thousand blocked shells are one message, and a count in the daily summary. A problem that keeps coming back goes quiet after three messages, until it has been fine for a day.
 - **No alarm about yourself.** While the wizard changes your rules or runs its test attacks, the watcher waits. Afterwards it compares with your new rules.
 - **No secrets in messages.** They name the app and the program, never a full command line, because that can contain a password.
-- **It can only read.** It has [the same rights as the check](docs/check-access.yaml), and can write only its own notes. It can't read Secrets through Kubernetes. Its own one is handed to it as files.
+- **It can only read.** It has [the same rights as the check](docs/check-access.yaml), and can write only its own notes and the [list of refused images](#refusing-those-images). It can't read Secrets through Kubernetes. Its own one is handed to it as files.
 - **Your own rules apply to it too.** With "Only known places", its image is let in, but only tied to its exact content. Run the wizard once more after starting it, and its namespace gets your network limits as well.
 - **The address and key stay in a Kubernetes Secret,** and never go into your saved setup or the export.
 
@@ -451,13 +492,17 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
 - **Writing fixes only reads.** With your click, the wizard runs `id`, `date`, `cat` and `find` in one pod of each weak app. `find` goes through the container's whole disk once, which can take a while for big images. Saving never replaces a file that's already there.
 - **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
-- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev).
+- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev). If you have a scanner, it fetches the list of exploited vulnerabilities from GitHub, and asks the registries of affected images for newer versions.
 
 ## Limits
 
 - Kyverno must already be installed. The wizard shows the command but doesn't run it.
 - **On Alpine and similar images, the shell can't be blocked.** It's part of BusyBox, the same program that runs most other commands. The test in step 6 says so. The other three limits do work there.
-- A signature shows who built an image, not that it's safe. The wizard doesn't look for known weaknesses inside images.
+- A signature shows who built an image, not that it's safe.
+- **A brand-new image isn't scanned before it starts.** Your scanner looks at it once it runs. If it has a vulnerability that attackers use, that copy keeps running, and only later ones are refused.
+- A vulnerability that isn't on the US government's list may still be used by attackers. The scanner can also miss some, for example in programs that were built from source.
+- Being on the list doesn't mean that your app is open to it. The affected part may not be in use. Then make an exception.
+- DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
 - cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
 - One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
 - For signatures made with a key, the wizard doesn't require an entry in a public log.
@@ -521,6 +566,8 @@ Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS`
 ```bash
 go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 ```
+
+`npm --prefix ui run e2e-holes` walks from a known vulnerability to a cluster that refuses it. It needs `demo/old-image.yaml`, a scanner and the watcher's image. To test the same without a browser, set `DIAMONDKUBE_TEST_SCANNER` to `Trivy Operator` or `Kubescape`. Before a release, `internal/guard/kev.sh` updates the built-in list.
 
 `npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 

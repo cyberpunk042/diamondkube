@@ -36,6 +36,13 @@ func (w *Watcher) measure() {
 		}
 		fmt.Fprintf(b, "diamondkube_problems{level=%s} %d\n", label(strings.ToLower(l)), k)
 	}
+	about("diamondkube_exploited_apps", "Running apps with this vulnerability, which attackers are known to use.")
+	for _, id := range slices.Sorted(maps.Keys(n.Problems)) {
+		if p := n.Problems[id]; len(p.Apps) > 0 && p.Gone.IsZero() {
+			_, cve, _ := strings.Cut(id, "/")
+			fmt.Fprintf(b, "diamondkube_exploited_apps{vulnerability=%s} %d\n", label(cve), len(p.Apps))
+		}
+	}
 	about("diamondkube_messages_waiting", "Messages that couldn't be sent yet.")
 	fmt.Fprintf(b, "diamondkube_messages_waiting %d\n", len(n.Waiting))
 	about("diamondkube_attack_last_timestamp_seconds", "When KubeArmor last saw this, by app and attack.")

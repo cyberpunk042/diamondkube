@@ -48,6 +48,7 @@ type trouble struct {
 	Told    int       `json:"told,omitempty"`
 	Slow    bool      `json:"slow,omitempty"`    // only the full check can see it
 	Fixable bool      `json:"fixable,omitempty"` // putting the saved policy back solves it
+	Apps    []string  `json:"apps,omitempty"`    // with a vulnerability that's being exploited
 }
 
 type attack struct {
@@ -70,6 +71,7 @@ type Notes struct {
 	Policies int                 `json:"policies"`
 	Tips     int                 `json:"tips"`
 	Failed   int                 `json:"failed,omitempty"`
+	Scanned  time.Time           `json:"scanned,omitzero"` // when we last read what the scanner found
 	Problems map[string]*trouble `json:"problems"`
 	Attacks  map[string]*attack  `json:"attacks"`
 	Waiting  []mail.Message      `json:"waiting,omitempty"`
@@ -83,7 +85,7 @@ func (n *Notes) say(now time.Time, title string, items []mail.Item, next string)
 }
 
 func problemID(x Notice) string {
-	id := x.Level + "/" + x.Title
+	id := x.Level + "/" + cmp.Or(x.id, x.Title)
 	if x.policy != nil {
 		id += "/" + key(x.policy)
 	}
@@ -107,8 +109,11 @@ func (n *Notes) learn(now time.Time, cluster string, v *Review) {
 	if v.full {
 		n.Tips = v.Count(Tip)
 	}
+	if v.scanned != nil {
+		n.Scanned = now
+	}
 	seen := map[string]bool{}
-	var broken, fixed []mail.Item
+	var broken, fixed, holes, closed []mail.Item
 	fixable, again := false, false
 	for i, x := range v.Notices {
 		if x.Level == Tip {
@@ -122,7 +127,7 @@ func (n *Notes) learn(now time.Time, cluster string, v *Review) {
 				p = &trouble{Level: x.Level, Title: x.Title, Slow: i >= v.quick}
 				n.Problems[id] = p
 			}
-			p.Since, p.Gone = now, time.Time{}
+			p.Since, p.Gone, p.Apps = now, time.Time{}, nil
 			if x.Level == Broken && p.Told < maxTold {
 				p.Told++
 				again = again || p.Told == maxTold
@@ -130,15 +135,32 @@ func (n *Notes) learn(now time.Time, cluster string, v *Review) {
 				fixable = fixable || x.policy != nil
 			}
 		}
-		p.Detail, p.Fixable = x.Detail, x.policy != nil
+		p.Title, p.Detail, p.Fixable = x.Title, x.Detail, x.policy != nil
+		if x.apps != nil {
+			fresh := slices.DeleteFunc(slices.Clone(x.apps), func(a string) bool { return slices.Contains(p.Apps, a) })
+			if len(fresh) > 0 && p.Told < maxTold {
+				p.Told++
+				detail := x.Detail
+				if len(p.Apps) > 0 {
+					detail = "New in " + few3(fresh) + ". " + detail
+				}
+				holes = append(holes, mail.Item{Title: x.Title, Detail: detail})
+			}
+			// An app that the scanner is looking at again hasn't become safe.
+			p.Apps = append(slices.Clone(x.apps), slices.DeleteFunc(p.Apps, func(a string) bool { return slices.Contains(x.apps, a) || !v.unsure(a) })...)
+		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(n.Problems)) {
 		p := n.Problems[id]
 		switch {
 		case seen[id] || p.Slow && !v.full:
+		case p.Gone.IsZero() && len(p.Apps) > 0 && (v.scanned == nil || slices.ContainsFunc(p.Apps, v.unsure)): // nobody knows
 		case p.Gone.IsZero():
 			p.Gone = now
-			if p.Told > 0 {
+			if p.Told > 0 && len(p.Apps) > 0 {
+				id, _, _ := strings.Cut(p.Title, " ")
+				closed = append(closed, mail.Item{Title: id, Detail: "It was in " + few3(p.Apps) + "."})
+			} else if p.Told > 0 {
 				fixed = append(fixed, mail.Item{Title: p.Title})
 			}
 		case now.Sub(p.Gone) > day:
@@ -157,6 +179,13 @@ func (n *Notes) learn(now time.Time, cluster string, v *Review) {
 	}
 	if len(fixed) > 0 {
 		n.say(now, "Working again on "+cluster, fixed, "")
+	}
+	if len(holes) > 0 {
+		n.say(now, "Attackers can use "+plural(len(holes), "vulnerability", "vulnerabilities")+" in your apps on "+cluster, holes,
+			"Update the most exposed app first. To see them in order, with newer images: diamondkube, then the facet Vulnerabilities.")
+	}
+	if len(closed) > 0 {
+		n.say(now, "No longer in your apps on "+cluster, closed, "")
 	}
 }
 
@@ -293,6 +322,8 @@ type Watcher struct {
 	Tell    []mail.Sender
 	Keep    Keeper
 	Daily   time.Duration // when the summary goes out, after midnight
+	// Refresh keeps the list of refused images up to date. Only the watcher in the cluster does.
+	Refresh bool
 	Log     func(string)
 	// Tested tells when DiamondKube last ran its own test attacks, if it can know.
 	Tested func(context.Context) (from, to time.Time)
@@ -413,6 +444,11 @@ func (w *Watcher) check(ctx context.Context, full bool) error {
 				return nil, err
 			} else if !on {
 				v.add(Unsure, "Blocked attacks can't be seen", "KubeArmor's relay doesn't write its alerts where DiamondKube can read them. Step 2 of the wizard shows how to turn that on.")
+			}
+		}
+		if full && r.Answers.refusesExploited() && w.Refresh {
+			if err := w.Cluster.refreshRefused(ctx, r.Answers.grace()); err != nil {
+				v.add(Unsure, "The list of refused images can't be updated", err.Error())
 			}
 		}
 		return v, nil

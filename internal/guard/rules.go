@@ -3,6 +3,7 @@ package guard
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/google/cel-go/cel"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,6 +25,8 @@ type Rule struct {
 	// check replaces the CEL preview, for rules that need more than the pod. It returns the
 	// problem, or "".
 	check func(pod map[string]any) string
+	// from says when the rule starts for this pod, if that's later than now
+	from func(pod map[string]any) time.Time
 	// adjust changes the Kyverno policy, for rules that need more than CEL
 	adjust func(policy *unstructured.Unstructured, action string)
 	// debug also covers containers added to a running pod

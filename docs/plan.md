@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -214,6 +214,8 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
 
 ## Known vulnerabilities
 
+**Built.** The README explains [how to use it](../README.md#known-vulnerabilities).
+
 1. **Look first.** If Trivy Operator or Kubescape already runs, DiamondKube reads its reports and installs nothing.
 2. **Offer one otherwise.** The first choice is Trivy Operator: it's open source (Apache 2.0), still released often, and writes its results into the cluster, where DiamondKube, Prometheus and Kyverno can all use them.
 3. **Say what to do, not just how many.** A list of 900 vulnerabilities helps nobody. DiamondKube puts them in order:
@@ -222,11 +224,11 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
    - The app can be reached from outside, and what the other facets would stop.
 4. **Then act.** Suggest the newer image as a patch, like today's fixes. At the zero trust level, refuse new pods whose image has a vulnerability that's being exploited.
 
-**The scanner needs protection too.** In March 2026, attackers published infected versions of Trivy itself (CVE-2026-33634). Copies pinned to an exact digest weren't affected. So DiamondKube installs every tool by digest, checks its signature where there is one, and limits the scanner's network access like that of any other app.
+**The scanner needs protection too.** In March 2026, attackers published infected versions of Trivy itself (CVE-2026-33634). Copies pinned to an exact digest weren't affected. So DiamondKube names the scanner's images by digest in the command it shows, checks in CI who signed them, and limits the scanner's network access like that of any other app.
 
 ## Watching and notifications
 
-**Built**, except for new vulnerabilities, which come with leap 4. The README explains [how to use it](../README.md#hear-about-it).
+**Built.** The README explains [how to use it](../README.md#hear-about-it).
 
 Before, you had to run `diamondkube check` yourself. The **watcher** is a small program in the cluster that can read but not change anything.
 
@@ -235,7 +237,7 @@ Before, you had to run `diamondkube check` yourself. The **watcher** is a small 
 | Protection was removed or weakened | Someone deleted the default-deny rule |
 | An attack was blocked | KubeArmor stopped a shell in `checkout-api` |
 | Something new isn't covered | A new namespace, or an image nobody signed |
-| A new vulnerability in a running pod | From leap 4 on |
+| An app has a vulnerability that attackers use | CVE-2023-44487 in `catalog` |
 | A guard stopped working | Kyverno isn't answering |
 
 **With Prometheus and Grafana,** the watcher offers metrics, alert rules and a dashboard. It first reads which alert rules your Prometheus accepts, because many only accept those with a certain label and silently ignore the rest. If Alertmanager already sends your alerts somewhere, DiamondKube uses that route.

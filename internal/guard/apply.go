@@ -108,6 +108,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if len(p.Choices.SignedPlaces) > 0 && !c.serves(imagePolicyGVR) {
 		return nil, nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
 	}
+	if p.Choices.refusesExploited() && c.scanner() == "" {
+		return nil, nil, errNoScanner
+	}
 	if p.Choices.Runtime != RuntimeOff {
 		a, err := c.kubearmor(ctx)
 		if err != nil {
@@ -139,6 +142,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
 		return nil, nil, fmt.Errorf("%w. Everything was put back", cause)
+	}
+
+	if p.Choices.refusesExploited() {
+		if err := c.saveRefused(ctx, p.refused, p.Choices.grace()); err != nil {
+			return nil, nil, fmt.Errorf("write the list of refused images: %w", err)
+		}
+		emit(Event{"info", fmt.Sprintf("Wrote the list of refused images. It has %s so far.", plural(len(p.refused), "image", "images")), 10})
 	}
 
 	// A rule works the moment it arrives. So while they arrive one by one, a temporary rule allows
@@ -406,6 +416,14 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	return nil
 }
 
+// RemoveAll takes away every policy, and the list that one of them reads.
+func (c *Cluster) RemoveAll(ctx context.Context) error {
+	if err := c.Restore(ctx, nil); err != nil {
+		return err
+	}
+	return c.removeRefused(ctx)
+}
+
 // Proof is the result of one test attack.
 type Proof struct {
 	Rule      string `json:"rule"`
@@ -468,7 +486,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 		}
 		control := map[string]error{}
-		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}))
+		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil))
 		for _, r := range rules {
 			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID })
 			if i < 0 {
@@ -503,6 +521,9 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			switch {
 			case err == nil && deny:
 				pr.Outcome, pr.Detail = "allowed", "The cluster accepted it. This rule isn't working."
+				if r.ID == exploitedRule {
+					pr.Detail = "The cluster accepted it, so Kyverno can't read the list of refused images. Look at the config map " + RefusedList + " in " + WatcherSpace + "."
+				}
 			case err == nil:
 				pr.Outcome, pr.Detail = "reported", "Accepted, because this rule only reports."
 			case strings.Contains(err.Error(), policyPrefix+r.ID):

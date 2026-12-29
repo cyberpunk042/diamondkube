@@ -170,6 +170,8 @@ func alertRules(p picker, sends bool) *unstructured.Unstructured {
 				"To see which: diamondkube check. To put your saved rules back: diamondkube check -restore"),
 			rule("DiamondKubeAttackBlocked", `time() - max by (app, attack) (diamondkube_attack_last_timestamp_seconds{stopped="true"}) < 900`, "", "critical", "Blocked in {{ $labels.app }}: {{ $labels.attack }}",
 				"KubeArmor stopped it. If it wasn't you, treat the app as broken into."),
+			rule("DiamondKubeExploited", "max by (vulnerability) (diamondkube_exploited_apps) > 0", "", "critical", "{{ $labels.vulnerability }} is known to be exploited, and {{ $value }} of your apps have it",
+				"Update their images. To see which, and to what: open diamondkube, then the facet Vulnerabilities."),
 			rule("DiamondKubeCannotCheck", `max(diamondkube_problems{level="unsure"}) > 0`, "30m", "warning", "DiamondKube can't check everything", "To see what: diamondkube check"))
 	}
 	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}})
@@ -202,6 +204,7 @@ func dashboard() (*unstructured.Unstructured, error) {
 			panel("stat", "Since the last check", "time() - max(diamondkube_last_check_timestamp_seconds)", "", "s", 18, 0, 6, 5, step("green", nil), step("red", 900)),
 			panel("timeseries", "Open problems", "max by (level) (diamondkube_problems)", "{{level}}", "none", 0, 5, 24, 8),
 			panel("timeseries", "Attacks that KubeArmor saw in the last 15 minutes", "count by (app, attack, stopped) (time() - diamondkube_attack_last_timestamp_seconds < 900)", "{{app}}: {{attack}} (stopped: {{stopped}})", "none", 0, 13, 24, 8),
+			panel("timeseries", "Apps with a vulnerability that's being exploited", "max by (vulnerability) (diamondkube_exploited_apps)", "{{vulnerability}}", "none", 0, 21, 24, 8),
 		},
 	}, "", "  ")
 	if err != nil {

@@ -90,6 +90,7 @@ type evidence struct {
 	users      map[string]imageUser
 	digests    map[string]string
 	running    map[string]bool // the digest is the one running now
+	newer      map[string]*Newer
 }
 
 // Fixes writes a patch for every app that breaks a rule. It changes nothing.
@@ -125,7 +126,7 @@ func (c *Cluster) Fixes(ctx context.Context, ch Choices) ([]Fix, error) {
 			spec, err := podSpec(w)
 			var x Fix
 			if err == nil {
-				x, err = writeFix(w, p.Results[i].Findings, p.Rules, c.look(ctx, w, spec, p.Results[i].Findings, opts))
+				x, err = writeFix(w, p.Results[i].Findings, p.Rules, c.look(ctx, w, spec, p.Results[i].Findings, f.Refused, opts))
 			}
 			if err == nil && x.Patch != "" {
 				x.Accepted, x.Problem = c.tryFix(ctx, w, x.Patch)
@@ -150,8 +151,8 @@ func podSpec(w Workload) (*corev1.PodSpec, error) {
 }
 
 // look gathers evidence from the app's newest running pod and from its registry.
-func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs []Finding, opts []remote.Option) evidence {
-	e := evidence{map[string]looked{}, map[string]imageUser{}, map[string]string{}, map[string]bool{}}
+func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs []Finding, refused []refusedImage, opts []remote.Option) evidence {
+	e := evidence{map[string]looked{}, map[string]imageUser{}, map[string]string{}, map[string]bool{}, map[string]*Newer{}}
 	broke := func(id string) bool { return slices.ContainsFunc(fs, func(f Finding) bool { return f.Rule == id }) }
 	inside := broke("read-only-files") || broke("no-root")
 
@@ -207,6 +208,14 @@ func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs
 			}
 		}
 		cancel()
+		if x := matchRefused(refused, ct.Image); x != nil && broke(exploitedRule) && e.newer[ct.Image] == nil {
+			list, _ := kev.now(ctx)
+			var holes []Hole
+			for _, id := range x.IDs {
+				holes = append(holes, Hole{Added: list.List[id].Added})
+			}
+			e.newer[ct.Image] = newer(ctx, ct.Image, x.Digest, known(holes), opts)
+		}
 	}
 	return e
 }
@@ -347,6 +356,11 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 	}
 	if w.Operator != "" {
 		for _, f := range broken {
+			if f.Rule == "no-root" && isScan(w) {
+				add(f.Rule, FixYours, "Trivy Operator starts these scans. If this rule blocks them, nothing is scanned any more. In its chart's values, set runAsNonRoot to true and runAsUser to 10000 under trivyOperator.scanJobPodTemplatePodSecurityContext.")
+				x.Left = append(x.Left, f.Rule)
+				continue
+			}
 			add(f.Rule, FixYours, "Another program creates this app from its own settings (%s), and would undo a patch. Change it there.", w.Operator)
 			x.Left = append(x.Left, f.Rule)
 		}
@@ -397,6 +411,25 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 			fixRoot(b, all, e, add)
 		case "read-only-files":
 			fixFiles(b, all, e, add)
+		case exploitedRule: // the rules for images come last, so this wins over a fixed version of the old one
+			done := map[string]bool{}
+			for _, ct := range all {
+				n := e.newer[ct.Image]
+				if n == nil {
+					continue
+				}
+				if n.Image != "" {
+					b.container(ct.Name)["image"] = n.Image
+				}
+				if done[ct.Image] {
+					continue
+				}
+				if done[ct.Image] = true; n.Image == "" {
+					add(f.Rule, FixYours, "%s: %s", ct.Image, n.Why)
+				} else {
+					add(f.Rule, FixCheck, "%s becomes %s. %s Test it first. Your scanner looks at it once it runs.", ct.Image, n.Image, n.Why)
+				}
+			}
 		case "signed-images":
 			add(f.Rule, FixYours, "Sign its image, or ask whoever builds it to.")
 		case "known-images":
@@ -420,6 +453,8 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 			if ok, err = rules[i].Passes(withAdded(after, w.Added)); err != nil {
 				return x, err
 			}
+		} else if f.Rule == exploitedRule {
+			ok = rules[i].check(withAdded(after, w.Added)) == ""
 		}
 		if !ok {
 			x.Left = append(x.Left, f.Rule)

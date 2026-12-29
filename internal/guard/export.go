@@ -166,7 +166,11 @@ install() {
 	}
 	if _, ok := charts["trivy-operator"]; ok {
 		some = true
-		add("trivy-operator", "Trivy Operator", "trivy-system", "", "oci://ghcr.io/aquasecurity/helm-charts/trivy-operator")
+		source := trivyChart
+		if charts["trivy-operator"].version == trivyChartVersion { // the exact copies that we know
+			source += " \\\n  " + strings.Join(trivySettings, " \\\n  ") + " \\\n "
+		}
+		add("trivy-operator", "Trivy Operator", "trivy-system", "", source)
 	}
 	if !some {
 		b.WriteString("\necho 'There were no tools to install.'\n")
@@ -184,6 +188,8 @@ func facetOf(o *unstructured.Unstructured) string {
 		return "running"
 	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication":
 		return "identity"
+	case strings.HasPrefix(rule, exploitedRule):
+		return "vulnerabilities"
 	case o.GetKind() == "ImageValidatingPolicy", strings.HasPrefix(rule, "fixed-image-version"), strings.HasPrefix(rule, knownRule), strings.HasPrefix(rule, signedRule):
 		return "images"
 	}
@@ -223,6 +229,15 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string) (m
 	}
 	slices.Sort(policies)
 	slices.Sort(spaces)
+	if r.Answers.refusesExploited() && len(watcher) == 0 { // otherwise it comes with the watcher
+		text, err := refusedListFile()
+		if err != nil {
+			return nil, err
+		}
+		const p = "policies/vulnerabilities/list.yaml"
+		out[p] = exportHeader + text
+		policies = append([]string{p}, policies...)
+	}
 	all := map[string]any{"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization"}
 	for p, text := range watcher {
 		out[p] = text
@@ -246,6 +261,13 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string) (m
 		out["fixes/"+name] = text
 	}
 	out["README.md"] = exportReadme(spaces, len(fixes), watcher)
+	if r.Answers.refusesExploited() {
+		how := "The watcher fills it within minutes, once the scanner has looked at your apps."
+		if len(watcher) == 0 {
+			how = "Run the wizard there to fill it, or start the watcher, which also keeps it up to date."
+		}
+		out["README.md"] += "- The list of refused images isn't in here, because it changes with every scan. On a new cluster it starts empty, and refuses nothing. " + how + "\n"
+	}
 	return out, nil
 }
 

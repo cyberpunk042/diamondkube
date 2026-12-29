@@ -142,7 +142,7 @@ var facets = []struct {
 		Goals: [3]string{"The standard Baseline policies block", "The standard Restricted policies block", "Apps also can't change their own files, with no exceptions"}}, judgeStarting},
 	{Facet{ID: "images", Title: "Images", Limit: LevelZeroTrust, Why: "Only code that you expect can run.",
 		Goals: [3]string{"Every image has a fixed version", "Only from places you know", "Only signed by you"}}, judgeImages},
-	{Facet{ID: "vulnerabilities", Title: "Vulnerabilities", Limit: LevelBaseline, Why: "You know which running apps have holes that attackers know too.",
+	{Facet{ID: "vulnerabilities", Title: "Vulnerabilities", Limit: LevelZeroTrust, Why: "You know which running apps have holes that attackers know too.",
 		Goals: [3]string{"Every running app is scanned", "You're told about those being exploited now", "Images with one of those can't start"}}, judgeVulnerabilities},
 	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
 		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
@@ -158,10 +158,15 @@ var facets = []struct {
 
 // each reads every object of a kind. It reports false if the cluster doesn't have that kind.
 func (c *Cluster) each(ctx context.Context, gvr schema.GroupVersionResource, f func(unstructured.Unstructured)) (bool, error) {
+	return c.pages(ctx, gvr, 500, f)
+}
+
+// pages does the same, with this many objects at a time.
+func (c *Cluster) pages(ctx context.Context, gvr schema.GroupVersionResource, size int64, f func(unstructured.Unstructured)) (bool, error) {
 	if !c.serves(gvr) {
 		return false, nil
 	}
-	o := metav1.ListOptions{Limit: 500}
+	o := metav1.ListOptions{Limit: size}
 	for {
 		l, err := c.dyn.Resource(gvr).List(ctx, o)
 		if err != nil {
@@ -527,50 +532,107 @@ func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	return nil
 }
 
-var (
-	trivyGVR     = schema.GroupVersionResource{Group: "aquasecurity.github.io", Version: "v1alpha1", Resource: "vulnerabilityreports"}
-	kubescapeGVR = schema.GroupVersionResource{Group: "spdx.softwarecomposition.kubescape.io", Version: "v1beta1", Resource: "vulnerabilitymanifestsummaries"}
-)
-
 func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
-	seen, critical, high := map[string]bool{}, 0, 0
-	has, err := v.c.each(ctx, trivyGVR, func(o unstructured.Unstructured) {
-		seen[o.GetNamespace()] = true
-		c, _, _ := unstructured.NestedInt64(o.Object, "report", "summary", "criticalCount")
-		h, _, _ := unstructured.NestedInt64(o.Object, "report", "summary", "highCount")
-		critical, high = critical+int(c), high+int(h)
-	})
+	s, err := v.c.scans(ctx)
 	if err != nil {
 		return err
 	}
-	if !has {
-		if v.c.serves(kubescapeGVR) {
-			f.Unknown = "Kubescape scans this cluster. DiamondKube can't read its reports yet."
-			return nil
-		}
+	if s.scanner == "" {
 		f.say(Gap, "Nothing scans your running apps.")
-		f.Next = &Step{Text: "Install a scanner. Trivy Operator is open source, and writes its results into your cluster.",
-			Risk:    "It starts a scan job for each app, so expect extra load at first.",
-			Command: "helm install trivy-operator oci://ghcr.io/aquasecurity/helm-charts/trivy-operator --namespace trivy-system --create-namespace"}
+		f.Next = installScanner()
 		return nil
 	}
-	f.say(Good, "Trivy Operator is installed.")
-	var missing []string
-	for _, ns := range v.spaces {
-		if !seen[ns] {
-			missing = append(missing, ns)
+	f.say(Good, "%s scans this cluster.", s.scanner)
+	infected := false
+	s.each(func(x *scan) {
+		infected = infected || s.scanner == trivyOperator && slices.Contains(infectedTrivy, x.version)
+	})
+	if infected {
+		f.say(Gap, "A version of Trivy that scanned here was replaced by attackers in March 2026 (CVE-2026-33634). If you ran it back then, treat the secrets it could read as stolen.")
+	}
+	var holes, waiting []Workload
+	ws := scannable(v.ws)
+	serious, rest := 0, 0
+	s.each(func(x *scan) { serious, rest = serious+x.serious, rest+x.rest })
+	for i, a := range s.risks(ws) {
+		if !a.Scanned {
+			waiting = append(waiting, ws[i])
+		}
+		if a.Exploited > 0 {
+			holes = append(holes, ws[i])
 		}
 	}
-	if len(seen) > 0 {
-		f.say(Info, "It found %s and %s in your images.", plural(critical, "critical vulnerability", "critical vulnerabilities"), plural(high, "serious one", "serious ones"))
+	if len(holes) > 0 {
+		f.say(Gap, "%s a vulnerability that attackers are known to use: %s.", plural(len(holes), "app has", "apps have"), appNames(holes))
+	} else if len(waiting) < len(ws) {
+		f.say(Good, "None of the scanned apps has a vulnerability that's known to be exploited.")
 	}
-	if len(missing) > 0 || len(v.spaces) == 0 {
-		f.say(Gap, "No results yet for: %s.", few3(missing))
-		f.Next = &Step{Text: "Wait for the first scans, or see why they're missing.", Command: "kubectl logs -n trivy-system deployment/trivy-operator"}
+	if serious+rest > 0 {
+		f.say(Info, "It also found %s with a fix, and %d other vulnerabilities. Those can wait for your next update.", plural(serious, "serious one", "serious ones"), rest)
+	}
+	if old := s.old(); old != "" {
+		f.say(Gap, "%s", old)
+	} else {
+		f.say(Info, "Compared with the US government's list of exploited vulnerabilities from %s.", day0(s.kev.Released))
+	}
+	if len(waiting) > 0 || len(ws) == 0 {
+		f.say(Gap, "Not scanned yet, or not possible: %s.", appNames(waiting))
+		f.Next = &Step{Text: "Wait for the first scans, or see why they're missing. Often it's a registry that needs a password.", Command: "kubectl logs -n trivy-system deployment/trivy-operator"}
+		if s.scanner == kubescape {
+			f.Next.Command = "kubectl logs -n kubescape deployment/kubevuln"
+		}
 		return nil
 	}
 	f.Level = LevelBaseline
-	f.say(Good, "Every namespace with apps has results.")
+	f.say(Good, "Every app is scanned.")
+
+	w, err := v.c.WatcherState(ctx)
+	if err != nil {
+		return err
+	}
+	told := len(w.Through) > 0 || w.Prom.Loaded && w.Prom.Routed
+	if !w.Running || !told || time.Since(w.Scanned) > time.Hour {
+		f.say(Gap, "Nobody tells you when a new one turns up.")
+		f.Next = &Step{Text: "Start the watcher in the last step of the wizard, or update it if it's an older one.", Wizard: true}
+		return nil
+	}
+	f.Level = LevelIntermediary
+	f.say(Good, "The watcher tells you when one that's being exploited turns up.")
+
+	blocked, skips := false, []string(nil)
+	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
+		if ours(&o) && o.GetName() == policyPrefix+exploitedRule && blocks(&o) {
+			blocked = true
+			for _, ns := range excluded(&o) {
+				if !slices.Contains(systemNamespaces, ns) {
+					skips = append(skips, ns)
+				}
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	m, _, err := v.c.refusedList(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !blocked:
+		f.say(Gap, "An image with one of those can still start.")
+		f.Next = &Step{Text: "Refuse images that attackers know how to break into.", Wizard: true}
+	case m == nil || !strings.Contains(m.Data[refusedKey], exploitedTest):
+		f.say(Gap, "Kyverno's list of refused images is gone, so it refuses none.")
+		f.Next = &Step{Text: "Run the wizard again to write the list.", Wizard: true}
+	case len(skips) > 0:
+		f.say(Gap, "Images with one of those are refused, but only reported in %s.", few3(skips))
+		f.Next = &Step{Text: "Update the apps there, then run the wizard again.", Wizard: true}
+	default:
+		f.Level = LevelZeroTrust
+		f.say(Good, "Images with one of those can't start.")
+		if len(holes) > 0 {
+			f.Next = &Step{Text: "Update " + appNames(holes) + ". New copies can't start once the time you gave them is over."}
+		}
+	}
 	return nil
 }
 

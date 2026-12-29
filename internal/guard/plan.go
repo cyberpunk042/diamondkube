@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -57,6 +58,9 @@ type Choices struct {
 	SignedPlaces    []string            `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
 	SignKey         string              `json:"signKey"`         // the signer's public key, or
 	SignGitHub      string              `json:"signGitHub"`      // the GitHub account or repository that builds them
+	// Exploited says what happens to images that attackers know how to break into: Off, Later or
+	// Now. Empty means Off.
+	Exploited string `json:"exploited,omitempty"`
 	// Exceptions are the ones a person asked for. Tools that need one get it by themselves, except
 	// for those in Refused, as namespace/tool.
 	Exceptions []Exception `json:"exceptions,omitempty"`
@@ -79,6 +83,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit}, c.Mesh) {
 		return fmt.Errorf("unknown service identity %q", c.Mesh)
+	}
+	if !slices.Contains([]string{"", ExploitedOff, ExploitedLater, ExploitedNow}, c.Exploited) {
+		return fmt.Errorf("unknown answer for exploited images %q", c.Exploited)
 	}
 	for _, l := range c.Sites {
 		for _, s := range l {
@@ -114,6 +121,8 @@ type Finding struct {
 	Rule    string `json:"rule"`
 	Blocked bool   `json:"blocked"`
 	Detail  string `json:"detail,omitempty"`
+	// From is the first day that it blocks, if that's not today.
+	From string `json:"from,omitempty"`
 }
 
 // WorkloadResult is the preview for one workload.
@@ -164,6 +173,7 @@ type Plan struct {
 
 	policies []*unstructured.Unstructured
 	places   []string // known places for images
+	refused  []refusedImage
 	// audit[rule] lists namespaces where the rule only reports
 	audit map[string][]string
 }
@@ -194,7 +204,14 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		c.Outside, c.Sites = nil, nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff
-	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, places: f.Images.Places, audit: map[string][]string{}}
+	if c.Exploited == ExploitedOff {
+		c.Exploited = ""
+	}
+	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, refused: f.Refused, places: f.Images.Places, audit: map[string][]string{}}
+
+	if c.refusesExploited() {
+		p.Rules = append(p.Rules, exploitedImages(c, f.Refused))
+	}
 
 	broken := make([][]string, len(ws))
 	details := map[string]string{}
@@ -254,7 +271,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		}
 		sort.Strings(p.audit[r.ID])
 		for _, o := range policiesFor(r, c, p.audit[r.ID]) {
-			if r.check == nil {
+			if r.check == nil || r.ID == exploitedRule && !strings.HasSuffix(o.GetName(), "-debug") {
 				exempt(o, r.ID, p.Exceptions)
 			}
 			p.policies = append(p.policies, o)
@@ -289,6 +306,11 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		p.Results[i].Runtime, p.Results[i].Allowed = guards, allowed[i]
 		for j, x := range p.Results[i].Findings {
 			p.Results[i].Findings[j].Detail = details[fmt.Sprint(i, x.Rule)]
+			if at := slices.IndexFunc(p.Rules, func(r Rule) bool { return r.ID == x.Rule }); p.Rules[at].from != nil {
+				if t := p.Rules[at].from(w.Full()); time.Now().Before(t) {
+					p.Results[i].Findings[j].From = t.UTC().Format(dateOnly)
+				}
+			}
 		}
 		p.policies = append(p.policies, ps...)
 	}

@@ -33,6 +33,9 @@ type Notice struct {
 	Level, Title, Detail string
 	// policy is the saved policy that would solve it, if putting it back is enough
 	policy *unstructured.Unstructured
+	// apps are those with a vulnerability that's being exploited, if that's what this is about
+	apps []string
+	id   string // what stays the same about it, if the title doesn't
 }
 
 // Review compares a cluster with what was saved.
@@ -41,10 +44,18 @@ type Review struct {
 	Checked int  // policies compared
 	quick   int  // how many notices came from the quick part
 	full    bool // the rest was compared too
+	// scanned says for each app whether the scanner has seen all of its images. It's nil if we didn't look.
+	scanned map[string]bool
 }
 
 func (v *Review) add(level, title, detail string) {
 	v.Notices = append(v.Notices, Notice{Level: level, Title: title, Detail: detail})
+}
+
+// unsure says whether an app still runs, but the scanner has no report about it right now.
+func (v *Review) unsure(app string) bool {
+	done, runs := v.scanned[app]
+	return runs && !done
 }
 
 // Count returns how many findings have a level.
@@ -98,8 +109,16 @@ func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, er
 		return nil, err
 	}
 
+	if err := c.reviewRefused(ctx, v, r, saved); err != nil {
+		return nil, err
+	}
+
 	if v.quick = len(v.Notices); !full {
 		return v, nil
+	}
+
+	if err := c.reviewHoles(ctx, v, ws); err != nil {
+		v.add(Unsure, "We couldn't read what the scanner found", err.Error())
 	}
 
 	// The rest compares with what the wizard would do today, for the same answers.
@@ -228,7 +247,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 		now := live[key(o)]
 		report := func(detail string) *Notice {
 			broken[key(o)] = true
-			v.Notices = append(v.Notices, Notice{Broken, title, detail, o})
+			v.Notices = append(v.Notices, Notice{Level: Broken, Title: title, Detail: detail, policy: o})
 			return &v.Notices[len(v.Notices)-1]
 		}
 		v.Checked++
@@ -689,7 +708,7 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			if o == nil {
 				o = saved["ImageValidatingPolicy//"+policyPrefix+f.Rule]
 			}
-			if o == nil || !blocks(o) || slices.Contains(excluded(o), res.Namespace) {
+			if o == nil || !blocks(o) || slices.Contains(excluded(o), res.Namespace) || f.From != "" { // it may still start
 				continue
 			}
 			if f.Detail != "" {

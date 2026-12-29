@@ -268,6 +268,13 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 				return err
 			}
 		}
+		if o.GetName() == RefusedList { // writing it without its lines would empty it
+			if m, _, err := c.refusedList(ctx); err != nil {
+				return err
+			} else if m != nil && m.Labels[listLabel] == listName {
+				continue
+			}
+		}
 		if err := put(o); err != nil {
 			return err
 		}
@@ -347,7 +354,7 @@ func (c *Cluster) RemoveWatcher(ctx context.Context) error {
 	slices.Reverse(parts)
 	var errs []error
 	for _, o := range parts {
-		if o.GetKind() == "Namespace" {
+		if o.GetKind() == "Namespace" || o.GetName() == RefusedList { // a rule may still read the list
 			continue
 		}
 		if err := c.watcherClient(o.GetKind(), o.GetNamespace()).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -555,8 +562,9 @@ type WatcherState struct {
 	Running   bool      `json:"running"` // it checked not long ago
 	Checked   time.Time `json:"checked,omitzero"`
 	Through   []string  `json:"through"`
-	Waiting   int       `json:"waiting"` // messages it couldn't send
-	Told      bool      `json:"told"`    // its first message went out
+	Waiting   int       `json:"waiting"`          // messages it couldn't send
+	Told      bool      `json:"told"`             // its first message went out
+	Scanned   time.Time `json:"scanned,omitzero"` // when it last read what the scanner found
 	Broken    int       `json:"broken"`
 	Failing   bool      `json:"failing"`
 	Problem   string    `json:"problem,omitempty"` // why it doesn't run
@@ -590,6 +598,7 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 	s.Through = append(s.Through, n.Through...)
 	s.Told = !n.Summary.IsZero() && len(n.Waiting) == 0
 	s.Running = d.Status.ReadyReplicas > 0 && time.Since(n.Checked) < 15*time.Minute
+	s.Scanned = n.Scanned
 	for _, p := range n.Problems {
 		if p.Level == Broken && p.Gone.IsZero() {
 			s.Broken++

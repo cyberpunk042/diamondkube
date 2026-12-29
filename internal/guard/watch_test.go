@@ -29,7 +29,7 @@ func gone(names ...string) *Review {
 	for _, n := range names {
 		o := &unstructured.Unstructured{Object: map[string]any{"kind": "NetworkPolicy"}}
 		o.SetName(n)
-		v.Notices = append(v.Notices, Notice{Broken, "Closed by default", "The policy " + n + " is missing.", o})
+		v.Notices = append(v.Notices, Notice{Level: Broken, Title: "Closed by default", Detail: "The policy " + n + " is missing.", policy: o})
 	}
 	v.quick = len(v.Notices)
 	return v

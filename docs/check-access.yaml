@@ -40,6 +40,13 @@ rules:
   - apiGroups: [security.kubearmor.com]
     resources: [kubearmorpolicies]
     verbs: [get, list]
+  # What the scanner found: Trivy Operator or Kubescape
+  - apiGroups: [aquasecurity.github.io]
+    resources: [vulnerabilityreports]
+    verbs: [get, list]
+  - apiGroups: [spdx.softwarecomposition.kubescape.io]
+    resources: [vulnerabilitymanifests]
+    verbs: [get, list]
   # What tells the check who connects to whom, and which apps use Kubernetes itself
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]

@@ -176,6 +176,9 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		errs = append(errs, add(x.ObjectMeta, "CronJob", t.Spec, t.Labels, t.Annotations, nil))
 	}
 	for _, x := range jobs.Items {
+		if x.Labels[managedByLabel] == scannerLabel { // scanJobs has them, also while none runs
+			continue
+		}
 		if x.Status.CompletionTime == nil {
 			errs = append(errs, add(x.ObjectMeta, "Job", x.Spec.Template.Spec, x.Spec.Template.Labels, x.Spec.Template.Annotations, nil))
 		}
@@ -190,6 +193,11 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 			return nil, e
 		}
 	}
+	scans, err := c.scanJobs(ctx, deps.Items)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, scans...)
 	addSidecars(out, nss.Items, pods.Items)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -222,7 +230,8 @@ type Overview struct {
 	Workloads  int                `json:"workloads"`
 	Kyverno    Tool               `json:"kyverno"`
 	KubeArmor  Tool               `json:"kubearmor"`
-	Istio      bool               `json:"istio"` // and we can work with it
+	Istio      bool               `json:"istio"`   // and we can work with it
+	Scanner    string             `json:"scanner"` // finds known vulnerabilities. Empty if there's none
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
 	Places     []Place            `json:"places"`  // where the apps' images come from
@@ -334,7 +343,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.Istio = m != nil
+	o.Istio, o.Scanner = m != nil, c.scanner()
 	for _, gvr := range []schema.GroupVersionResource{accessGVR, encryptGVR} {
 		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {
 			if ours(&x) {
@@ -418,6 +427,13 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 		out = append(out, CheckItem{Title: "Your permissions", Status: "pass", Detail: "You can create, change and remove policies, and run the tests in step 6."})
 	} else {
 		out = append(out, CheckItem{Title: "Your permissions", Status: "fail", Detail: "You are not allowed to: " + strings.Join(missing, ", ") + "."})
+	}
+
+	if s := c.scanner(); s != "" {
+		out = append(out, CheckItem{Title: "Vulnerability scanner (optional)", Status: "pass", Detail: s + " looks for known vulnerabilities in your images, and DiamondKube reads what it finds."})
+	} else {
+		i := installScanner()
+		out = append(out, CheckItem{Title: "Vulnerability scanner (optional)", Status: "warn", Detail: "Nothing looks for known vulnerabilities in your images. " + i.Text + " " + i.Risk, Help: i.Command})
 	}
 
 	net := CheckItem{Title: "Network rules (optional)", Status: "pass", Detail: "You can create them. Not every cluster follows them, so step 6 tests that with real connections."}

@@ -239,6 +239,9 @@ func inOrder(ids []string) (out []string) {
 			out = append(out, r.ID)
 		}
 	}
+	if slices.Contains(ids, exploitedRule) {
+		out = append(out, exploitedRule)
+	}
 	return out
 }
 
