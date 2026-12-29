@@ -645,6 +645,8 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		opening := strings.HasPrefix(name, openPrefix) && o.GetKind() == "NetworkPolicy"
 		switch {
 		case broken[k] || strings.HasPrefix(o.GetKind(), "Staged"):
+		case was == nil && ns == WatcherSpace && !slices.ContainsFunc(ws, func(w Workload) bool { return w.Namespace == ns }):
+			// We made it, for the list of refused images. Nothing runs there without the watcher.
 		case was != nil && o.GetKind() == "GlobalNetworkPolicy" && !same(o.Object["spec"], was.Object["spec"]):
 			once("calico", Warning, "Calico's rule for the whole cluster doesn't fit any more", "Your namespaces, or what they need, changed since you saved. Run the wizard again.")
 		case was != nil && o.GetKind() == "CiliumClusterwideNetworkPolicy" && name != newReach && !same(o.Object["spec"], was.Object["spec"]):

@@ -474,6 +474,7 @@ var trivySettings = []string{
 	"--set trivyOperator.scanJobPodTemplatePodSecurityContext.runAsNonRoot=true",
 	"--set trivyOperator.scanJobPodTemplatePodSecurityContext.runAsUser=10000",
 	"--set trivyOperator.scanJobPodTemplatePodSecurityContext.runAsGroup=10000",
+	"--set operator.scanJobsConcurrentLimit=3", // ten at once is too much for a small cluster
 	"--set operator.accessGlobalSecretsAndServiceAccount=false",
 	"--set operator.configAuditScannerEnabled=false",
 	"--set operator.rbacAssessmentScannerEnabled=false",

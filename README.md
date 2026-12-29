@@ -176,7 +176,7 @@ The rule covers new pods, also when an app restarts or moves to another node. Po
 
 ### The scanner itself
 
-In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](https://nvd.nist.gov/vuln/detail/CVE-2026-33634)). So the command that DiamondKube shows names both images by their exact digest. CI checks that Trivy's makers signed its image. **Trivy Operator's own image has no signature,** so there the digest only guarantees that you get the copy we tested. The command also turns off what DiamondKube doesn't read, and leaves the scanner without the right to read every secret in your cluster.
+In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](https://nvd.nist.gov/vuln/detail/CVE-2026-33634)). So the command that DiamondKube shows names both images by their exact digest. CI checks that Trivy's makers signed its image. **Trivy Operator's own image has no signature,** so there the digest only guarantees that you get the copy we tested. The command also runs three scans at a time instead of ten, so that a small cluster can keep up, turns off what DiamondKube doesn't read, and leaves the scanner without the right to read every secret in your cluster.
 
 It runs the scans as a normal user. Trivy Operator's own default is root, and then the rule "Apps don't run as root" would stop all scanning without a word. If yours was installed another way, the preview shows its scans as an app called `scan-vulnerabilityreport`, and tells you which setting to change.
 

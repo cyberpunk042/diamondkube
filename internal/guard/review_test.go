@@ -164,3 +164,17 @@ func TestDiff(t *testing.T) {
 		t.Errorf("%q could control a terminal", out)
 	}
 }
+
+func TestOwnNamespaceIsNoNews(t *testing.T) {
+	p := &Plan{policies: []*unstructured.Unstructured{denyAll(WatcherSpace, true)}}
+	for _, x := range []struct {
+		ws   []Workload
+		want int
+	}{{nil, 0}, {[]Workload{{Namespace: WatcherSpace, Name: WatcherNotes}}, 1}} {
+		v := &Review{}
+		reviewApps(v, p, x.ws, nil, nil, nil)
+		if len(v.Notices) != x.want {
+			t.Errorf("with %d apps: %+v", len(x.ws), v.Notices)
+		}
+	}
+}
