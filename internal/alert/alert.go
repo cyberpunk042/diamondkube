@@ -107,6 +107,7 @@ type Problem struct {
 	Useless bool          // this message will never be accepted, so don't try it again
 }
 
+// Error returns what went wrong, in words for people.
 func (p *Problem) Error() string { return p.What }
 
 // Senders reads who to tell. get returns one setting, or "" if it isn't there.
@@ -187,26 +188,32 @@ func safe(s string) error {
 	return nil
 }
 
+// slack sends through an incoming webhook. Its address is the only secret.
 type slack struct{ url string }
 
+// Name is how the settings and the diamond call it.
 func (slack) Name() string { return "Slack" }
 
 // Slack reads < and > as links and mentions, so a program called "<!channel>" would wake everyone.
 var forSlack = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "*", "∗", "`", "'")
 
+// Send posts one message, without previews of links.
 func (s slack) Send(ctx context.Context, m Message) error {
 	return post(ctx, s.url, nil, map[string]any{
 		"text": "*" + forSlack.Replace(m.Title) + "*\n" + m.text(forSlack.Replace, "*", "•"), "unfurl_links": false, "unfurl_media": false,
 	})
 }
 
+// email sends through Resend's API.
 type email struct {
 	key, url, from string
 	to             []string
 }
 
+// Name is how the settings and the diamond call it.
 func (email) Name() string { return "Email" }
 
+// Send posts one message. The key for idempotency lets a second try after a lost answer send nothing twice.
 func (e email) Send(ctx context.Context, m Message) error {
 	return post(ctx, e.url, map[string]string{"Authorization": "Bearer " + e.key, "Idempotency-Key": "diamondkube-" + m.ID},
 		map[string]any{"from": e.from, "to": e.to, "subject": m.Title, "text": m.Text()})
@@ -215,6 +222,7 @@ func (e email) Send(ctx context.Context, m Message) error {
 // A redirect would send the message, and the key, somewhere else.
 var client = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// post sends JSON and reads the answer. Its errors never hold the address, because Slack's is a secret.
 func post(ctx context.Context, to string, headers map[string]string, body any) error {
 	b, err := json.Marshal(body)
 	if err != nil {

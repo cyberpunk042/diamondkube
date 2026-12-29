@@ -40,7 +40,8 @@
 <path d="M402 108L402 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
 <path d="M402 138L396.0 127.0L408.0 127.0Z" fill="#4fd8ee"/>
 <rect x="330" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
-<text x="402.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">KubeArmor</text>
+<text x="402.5" y="160.5" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">KubeArmor</text>
+<text x="402.5" y="179.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">or Tetragon</text>
 <path d="M402 188L402 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
 <path d="M402 222L396.0 211.0L408.0 211.0Z" fill="#fb8197"/>
 <rect x="330" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>

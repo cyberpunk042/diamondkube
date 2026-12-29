@@ -196,6 +196,9 @@ jobs:
       matrix:
         include:
           - {through: traefik, doors: ingress/traefik=traefik.traefik.svc.cluster.local gateway/traefik/traefik-gateway=traefik.traefik.svc.cluster.local}
+          - {through: envoy, doors: gateway/ways-door/door=door.envoy-gateway-system.svc.cluster.local}
+          - {through: contour, doors: ingress/contour=envoy.projectcontour.svc.cluster.local}
+          - {through: kong, doors: ingress/kong=kong-proxy.kong.svc.cluster.local}
           - {through: ambient, label: 'istio.io/dataplane-mode: ambient', doors: gateway/ways-door/door=door-istio.ways-door.svc.cluster.local}
           - {through: sidecar, label: 'istio-injection: enabled', doors: gateway/ways-door/door=door-istio.ways-door.svc.cluster.local}
     steps:
@@ -209,11 +212,10 @@ jobs:
         env: {THROUGH: "${{ matrix.through }}"}
         run: |
           $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
-          if [ "$THROUGH" = traefik ]; then demo/doors.sh traefik; else
-            kubectl apply -f demo/shop.yaml
-            demo/istio.sh "$THROUGH"
-            demo/doors.sh istio
-          fi
+          case "$THROUGH" in
+            ambient|sidecar) kubectl apply -f demo/shop.yaml; demo/istio.sh "$THROUGH"; demo/doors.sh istio ;;
+            *) demo/doors.sh "$THROUGH" ;;
+          esac
       - name: Let visitors in, and try to get around it
         env: {DIAMONDKUBE_TEST_DOORS: "${{ matrix.doors }}", DIAMONDKUBE_TEST_WAYS_LABEL: "${{ matrix.label }}"}
         run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestWaysOnTheCluster ./internal/guard/
@@ -222,7 +224,10 @@ jobs:
         run: |
           kubectl get pods,gateways,httproutes,ingresses,networkpolicies -A
           kubectl get authorizationpolicies,peerauthentications,httproutes -n ways-shop -o yaml || true
+          kubectl get pods -A --show-labels
           kubectl logs -n traefik deployment/traefik --tail=40 || true
+          kubectl logs -n kong deployment/ingress-kong --tail=40 || true
+          kubectl logs -n projectcontour deployment/contour --tail=40 || true
           kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
 
   # Websites by name without Cilium: through an egress gateway that Istio runs

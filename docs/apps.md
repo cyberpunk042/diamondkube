@@ -2,7 +2,7 @@
 
 # Starting and running apps
 
-An app can be dangerous in two ways: by how it's set up, and by what it does. Kyverno looks at the first before a pod starts. KubeArmor stops the second while it runs. This page explains the rules for both, and what happens to apps that can't follow them.
+An app can be dangerous in two ways: by how it's set up, and by what it does. Kyverno looks at the first before a pod starts. KubeArmor or Tetragon stops the second while it runs. This page explains the rules for both, and what happens to apps that can't follow them.
 
 ## The rules for starting an app
 
@@ -60,7 +60,7 @@ Your cluster checks each patch in a dry run. **That shows the patch is valid, no
 
 ## The limits for running apps
 
-These need KubeArmor. The wizard writes one policy per app and limit.
+These need [KubeArmor](https://kubearmor.io) or [Tetragon](https://tetragon.io), whichever you have. You only need one, and [they differ a little](#kubearmor-or-tetragon).
 
 | Limit | What it stops | The wizard only watches, and says why, when the app |
 |---|---|---|
@@ -69,10 +69,44 @@ These need KubeArmor. The wizard writes one policy per app and limit.
 | Nothing runs from temporary folders | Programs in `/tmp`, `/var/tmp` and `/dev/shm` | starts from one |
 | Nothing reads the app's Kubernetes credentials | Reading the service account token | has its own service account |
 
-It also only watches if KubeArmor's log shows the app doing the thing already. Nobody can tell everything an app does from its settings, so for important apps:
+It also only watches if your tool's log shows the app doing the thing already. Nobody can tell everything an app does from its settings, so for important apps:
 
 1. Choose **Watch first**. Nothing is blocked.
 2. Let the apps do their normal work for a few days, including any scheduled jobs.
 3. Come back and choose **Block**. Whatever the apps were seen doing stays allowed.
 
-KubeArmor's log only goes back as far as its relay pod has been running, so check that it hasn't restarted.
+Those logs only go back as far as the tool's pods have been running, so check that they haven't restarted. For KubeArmor that's its relay, and for Tetragon the pod on each node.
+
+### KubeArmor or Tetragon?
+
+If neither is there, DiamondKube suggests Tetragon on a cluster with Cilium, because it comes from the same makers, and KubeArmor on others. If both are there, it stays with the one that already holds your limits.
+
+| | KubeArmor | Tetragon |
+|---|---|---|
+| A forbidden program | is refused | is stopped before its first instruction. The app that started it goes on |
+| Reading the credentials | is refused | is refused |
+| Policies | one for each app and limit | apps with the same limits share one |
+| Whether a policy works | only the test in step 6 shows it | DiamondKube asks Tetragon after each change, and in [every check](watching.md) |
+| When a limit changes | | there's a gap of about a second, because Tetragon first removes the old one |
+
+**Why Tetragon's policies are shared.** We measured Tetragon 1.8.0 on Linux 7.0, with one policy for each app:
+
+| How a policy stops something | Policies that worked on one node |
+|---|---|
+| Through the kernel's security modules (LSM) | 18 |
+| By refusing the call (`Override`) | 36 |
+| By stopping the program (`Sigkill`) | no limit up to 60, where we stopped |
+
+**The cluster accepts the policies beyond that limit, and Tetragon doesn't load them.** They look fine in `kubectl`, and protect nothing. So DiamondKube:
+
+- lets apps share policies, and stops programs instead of refusing them;
+- refuses only the reading of credentials, because the app itself does that, and stopping it would stop the app. It does so in at most 30 policies, which leaves room for yours. Beyond that it only watches, and the preview says so;
+- asks Tetragon on every node whether it loaded each policy. If one failed, everything is put back, and you hear why.
+
+To see what Tetragon really loaded:
+
+```bash
+kubectl exec -n kube-system daemonset/tetragon -c tetragon -- tetra tracingpolicy list
+```
+
+**A pod that just started** was protected from its first moment in our measurements, but Tetragon doesn't promise that. Its [runtime hooks](https://tetragon.io/docs/concepts/runtime-hooks/) do. They can also stop new pods from starting while Tetragon is down, so DiamondKube leaves that choice to you.

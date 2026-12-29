@@ -6,6 +6,8 @@
 go test ./...
 ```
 
+New to the code? [Inside the code](code.md) shows the way.
+
 These tests change the cluster they're given, so use a disposable one with Kyverno and the demo shop:
 
 ```bash

@@ -36,6 +36,8 @@ type Event struct {
 // Snapshot remembers the wizard's policies from before a change.
 type Snapshot []*unstructured.Unstructured
 
+// managed lists everything in the cluster that we made, in an order that's safe to apply. To remove it, go
+// backward.
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
 	// The egress gateway. Its namespace comes first, so that it's there before the rest, and goes last.
@@ -410,6 +412,7 @@ func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
 	})
 }
 
+// waitReady waits until Kyverno uses these policies: it says so, and the cluster sends new pods to it.
 func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -556,6 +559,9 @@ func addsUp(o *unstructured.Unstructured) string {
 	return ""
 }
 
+// passageFor plans the way from the rules that are on to the ones that are wanted. A namespace that refuses
+// by default before and after stays closed all the time. One that only starts or stops doing so gets a
+// temporary rule that lets everything through until all its rules are there.
 func passageFor(from, to []*unstructured.Unstructured) passage {
 	p := passage{closed: map[string]bool{}, paused: map[string]bool{}}
 	a, b := shut(from), shut(to)

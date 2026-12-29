@@ -299,6 +299,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 	return out, nil
 }
 
+// exportReadme explains the exported folder, for the colleague who finds it in Git.
 func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any, packed bool) string {
 	b := &strings.Builder{}
 	b.WriteString(`# Kubernetes protection

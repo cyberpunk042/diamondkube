@@ -1,0 +1,87 @@
+// Package guard is DiamondKube's core. It reads a cluster, works out what would protect it, shows what
+// that would do, turns it on, and checks that it stays on.
+//
+// # The way of a change
+//
+// Every change goes the same way, and each step only trusts what the step before it can prove:
+//
+//	Connect ──► Cluster          the connection. Its methods read and write the cluster
+//	Cluster.Workloads ──► apps   each app as it's defined, not each pod
+//	Cluster.Facts ──► Facts      everything else a plan needs: who talks to whom, which tools run
+//	BuildPlan ──► Plan           the policies and their effect. It only computes, and never reads the cluster
+//	Cluster.Apply ──► Record     builds the plan again, and stops if its Digest isn't the one you saw
+//	Cluster.Review ──► Review    compares the cluster with a Record, now or months later
+//
+// Because [BuildPlan] only computes, the preview is exactly what is applied, and nearly every decision
+// can be tested without a cluster. Because Apply builds the plan again, a cluster that changed in the
+// meantime is noticed.
+//
+// # Words
+//
+//   - App, or [Workload]: a Deployment, StatefulSet, DaemonSet, Job, CronJob or lone pod.
+//   - [Rule]: what an app must look like before it may start. Kyverno enforces it.
+//   - [Guard]: what an app may not do while it runs. A keeper enforces it: KubeArmor or Tetragon.
+//   - [Link]: a connection between two apps that a person opened. [Way]: a way in for visitors.
+//   - Front: a known Ingress controller or gateway, whose pods visitors come through.
+//   - Passage: the temporary rules that keep apps connected while others are replaced.
+//   - [Facet]: one side of the [Diamond], with a level of its own. The lowest one is the cluster's level.
+//   - [Proof]: a real attack that we tried, and what happened to it.
+//   - [Record]: the saved setup, which is one YAML file: your answers and the policies.
+//
+// # Rules for this code
+//
+//   - Reading never changes anything, and nothing is applied that wasn't in the preview.
+//   - Only touch what has our label. A name alone proves nothing, see ours.
+//   - Unknown is never safe. What can't be read is reported as unknown, never as protected.
+//   - A policy that exists isn't yet one that works. Ask the tool, or try the attack.
+//   - Every exception, and everything that stays open, has a reason that a person can read.
+//
+// # Where things are
+//
+// Reading the cluster:
+//
+//   - cluster.go: Connect, apps, installed tools, and the checks of step 2
+//   - network.go: [Facts], and who needs whom, read from settings, services and webhooks
+//   - tools.go: well-known tools, and connections of theirs that no setting shows
+//   - ways.go: gateways and Ingress controllers, and ways in for visitors
+//   - learn.go: listens to the network for days, see package traffic
+//   - reach.go: which app could reach what, and how dangerous each one is
+//   - rights.go: what each app may do in Kubernetes, compared with an audit log
+//   - images.go, newer.go: where images come from, signatures, and newer versions
+//   - vuln.go, kev.go: what the scanner found, and which of it is really being used by attackers
+//
+// Working out the policies:
+//
+//   - plan.go: [Choices], BuildPlan and [Plan]
+//   - rules.go: the rules for starting an app
+//   - exceptions.go: what well-known tools need that the rules forbid
+//   - refuse.go, refusal.go: refusing images with known holes, and explaining any refusal
+//   - runtime.go, keeper.go, tetragon.go: the guards, and the two tools that keep them
+//   - deny.go, perapp.go, connect.go: closing namespaces, then apps, and opening one connection
+//   - calico.go, cilium.go: one rule for the whole cluster, and websites by name
+//   - egress.go: websites by name through Istio, without Cilium
+//   - system.go: closing the cluster's own namespaces
+//   - mesh.go: Istio's rules about who is calling
+//   - fix.go: patches for apps that break a rule
+//   - argo.go: living together with Argo CD
+//
+// Turning them on and trying them:
+//
+//   - apply.go: Apply, Restore, the passage, and the unsafe pods of step 6
+//   - images_proof.go, network_proof.go, mesh_proof.go: real tries, each with a control
+//
+// Afterwards:
+//
+//   - record.go, review.go: the saved setup, and the check
+//   - watch.go, watcher.go: the check that never sleeps, and putting it into the cluster
+//   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them
+//   - export.go: everything as files for Git
+//
+// The overview:
+//
+//   - diamond.go: the facets, and how each one is judged
+//   - ready.go: what else a cluster needs in production
+//   - fleet.go: several clusters next to each other
+//   - report.go, report_page.go: the report for auditors
+//   - brief.go: the same facts in plain text, for package assist
+package guard

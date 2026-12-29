@@ -11,6 +11,8 @@ import (
 // empty receiver, and adding another one changes nothing until a route leads to it. So this follows
 // the routes the way Alertmanager does.
 
+// alertRoute is one step on an alert's way through Alertmanager. The first that takes it decides, unless it
+// says to continue.
 type alertRoute struct {
 	Receiver string            `json:"receiver"`
 	Match    map[string]string `json:"match"`
@@ -83,6 +85,7 @@ func (r alertRoute) follow(labels map[string]string, parent string) ([]string, b
 	return out, true
 }
 
+// takes reports whether an alert with these labels goes this way. ok is false if a condition can't be read.
 func (r alertRoute) takes(labels map[string]string) (yes, ok bool) {
 	yes = true
 	test := func(name, op, value string) bool {

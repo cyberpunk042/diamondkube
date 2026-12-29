@@ -55,7 +55,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | Tool | What DiamondKube does with it |
 |---|---|
 | [Kyverno](https://kyverno.io) | Refuses [unsafe apps](docs/apps.md), [unsigned images](docs/signatures.md) and [images with known holes](docs/vulnerabilities.md). The wizard needs it |
-| [KubeArmor](https://kubearmor.io) | [Limits what running apps can do](docs/apps.md#the-limits-for-running-apps) |
+| [KubeArmor](https://kubearmor.io) or [Tetragon](https://tetragon.io) | [Limits what running apps can do](docs/apps.md#the-limits-for-running-apps) |
 | Kubernetes' network policies, [Calico](docs/network.md#with-calico), [Cilium](docs/network.md#with-cilium) | Limit who apps can talk to |
 | [Istio](https://istio.io), ambient or sidecars | [Checks who is calling](docs/identity.md), and [lets apps out to websites by name](docs/network.md#an-egress-gateway) |
 | Gateway API, Ingress controllers | [Let visitors in](docs/network.md#a-way-in-for-visitors) |
@@ -63,6 +63,8 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | Prometheus, Grafana, Slack, Resend | [Tell you about it](docs/watching.md#hear-about-it) |
 | [Argo CD](docs/git.md#with-argo-cd) | Keeps the rules like your repository |
 | cert-manager, Vault, Longhorn and others | Get [the exceptions](docs/apps.md#tools-that-need-more) and [connections](docs/network.md#tools-such-as-cert-manager-and-vault) that they need, and no more |
+
+[All the tools it knows](docs/tools.md), how well, and which ones it doesn't.
 
 ## Guides
 
@@ -78,7 +80,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 
 | Guide | What's in it |
 |---|---|
-| [Starting and running apps](docs/apps.md) | The rules, the exceptions for tools, the fixes, and KubeArmor's limits |
+| [Starting and running apps](docs/apps.md) | The rules, the exceptions for tools, the fixes, and the limits for running apps |
 | [Signed images](docs/signatures.md) | Only images that you signed, from places that you know |
 | [Known vulnerabilities](docs/vulnerabilities.md) | Which ones matter first, and refusing those images |
 | [The network](docs/network.md) | Deny by default, opening connections, gateways, Calico, Cilium |
@@ -96,6 +98,8 @@ DiamondKube finds out what's in your cluster, and adjusts.
 |---|---|
 | [Ready for production](docs/production.md) | Several nodes, upgrades, a large cluster, and what we haven't tried |
 | [Safety and limits](docs/limits.md) | What it does to stay safe, and what it can't do |
+| [The tools it knows](docs/tools.md) | What works with what, and what's missing |
+| [Inside the code](docs/code.md) | How a click becomes a policy, what's where, and how to add something |
 | [Development](docs/development.md) | The tests, and how to run them |
 | [The plan](docs/plan.md) | What was asked, what's built, and what's next |
 

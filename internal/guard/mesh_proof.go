@@ -123,6 +123,8 @@ func (c *Cluster) member(ctx context.Context, ns string, command ...any) (*corev
 	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "app": testPrefix + command[0].(string)}, command...)
 }
 
+// attackMesh calls the apps of one namespace from outside the mesh, and from an app in the mesh without
+// permission.
 func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *corev1.Pod, strangerWhy error, limited, closed, skip bool) []Proof {
 	out := []Proof{{Namespace: ns, Rule: "mesh-plain", Name: "Call without encryption, or saying who it is"}}
 	if limited {

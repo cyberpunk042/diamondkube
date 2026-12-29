@@ -36,6 +36,7 @@ const usage = `Usage:
 Add -h to any of them for its options.
 `
 
+// main picks the subcommand. Without one, it opens DiamondKube in your browser.
 func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && args[0] == "check" {
@@ -78,6 +79,7 @@ func main() {
 	}
 }
 
+// options are the flags that every subcommand has.
 type options struct{ kubeconfig, context, file string }
 
 func (o *options) flags(f *flag.FlagSet) {
@@ -86,6 +88,7 @@ func (o *options) flags(f *flag.FlagSet) {
 	f.StringVar(&o.file, "file", "diamondkube.yaml", "the file with your saved setup")
 }
 
+// run serves DiamondKube on this computer until you stop it.
 func run(args []string) error {
 	var o options
 	f := flag.NewFlagSet("diamondkube", flag.ExitOnError)

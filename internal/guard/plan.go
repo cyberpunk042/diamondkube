@@ -467,6 +467,7 @@ func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured
 	return out
 }
 
+// policy writes one Kyverno policy for a rule, for the namespaces that it holds in.
 func policy(r Rule, c Choices, suffix, action, op string, namespaces []string) *unstructured.Unstructured {
 	values := make([]any, len(namespaces))
 	for i, n := range namespaces {

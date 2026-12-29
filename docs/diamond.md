@@ -14,7 +14,7 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 | Starting apps | Kyverno's [standard policies](https://kyverno.io/docs/guides/pod-security), and Kubernetes' own check on each namespace. Are they there, and do they block or only report? It also runs Kubernetes' official checks on your apps, so you know what would be refused before you turn anything on |
 | Images | Fixed versions, known places and signatures |
 | Vulnerabilities | What Trivy Operator or Kubescape found, and which of it [attackers are known to use](vulnerabilities.md) |
-| Running apps | KubeArmor, and what it blocks in each app |
+| Running apps | KubeArmor or Tetragon, and what it blocks in each app |
 | Network | Which namespaces refuse connections by default, in and out |
 | Service identity | Istio or Linkerd, encryption, and whether calls are denied by default |
 | Permissions and secrets | Which apps are cluster admin, or have Kubernetes credentials they don't need |

@@ -99,6 +99,8 @@ func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
 	return d, err
 }
 
+// diamond judges every facet. A facet that can't be read says why, and counts as nothing: unknown is never
+// protected.
 func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, error) {
 	version, err := c.kube.Discovery().ServerVersion()
 	if err != nil {
@@ -352,6 +354,8 @@ func limitsTools(rules map[string]*unstructured.Unstructured, ns string) bool {
 	return true
 }
 
+// judgeStarting asks what refuses unsafe pods: our own rules, Kyverno's standard policies, or Kubernetes' Pod
+// Security Standards. The least protected namespace with apps decides.
 func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	k, err := v.c.kyverno(ctx)
 	if err != nil {
@@ -546,6 +550,7 @@ func unsigned(ws []Workload, signed []string) (mine []Workload, tools []string) 
 	return mine, tools
 }
 
+// judgeImages asks whether only known, signed images may run.
 func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	k, err := v.c.kyverno(ctx)
 	if err != nil {
@@ -613,6 +618,7 @@ func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	return nil
 }
 
+// judgeVulnerabilities asks whether something scans the running apps, and what happens with what it finds.
 func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 	s, err := v.c.scans(ctx)
 	if err != nil {
@@ -726,7 +732,14 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 	return nil
 }
 
+// judgeRunning asks what limits an app that already runs. It reads the live policies, so a deleted or
+// weakened one shows.
 func judgeRunning(ctx context.Context, v *view, f *Facet) error {
+	for _, w := range v.ws {
+		if t := nodeToolOf(w); t != nil && slices.Contains([]string{"Falco", "Tracee", "NeuVector"}, t.name) && w.Kind == "DaemonSet" {
+			f.say(Info, "%s is here too. DiamondKube doesn't read what it sees, or judge its rules.", t.name)
+		}
+	}
 	k, t, err := v.c.keeper(ctx)
 	if err != nil {
 		return err
@@ -855,6 +868,8 @@ func denied(ps []networkingv1.NetworkPolicy) (in, out bool) {
 	return in && !holeIn, out && !holeOut
 }
 
+// judgeNetwork asks who may connect to whom. It looks at the rules of Kubernetes, Calico and Cilium, whoever
+// wrote them, and at whether the network follows them at all.
 func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	if x, err := v.c.readCilium(ctx); err != nil {
 		return err
@@ -1153,6 +1168,7 @@ func (v *view) closedSystem(ctx context.Context, by map[string][]networkingv1.Ne
 	return nil
 }
 
+// judgeIdentity asks whether services know who is calling. That needs a service mesh.
 func judgeIdentity(ctx context.Context, v *view, f *Facet) error {
 	istio, linkerd := v.c.serves(meshes[0].gvr), v.c.serves(meshes[1].gvr)
 	if !istio && !linkerd {
@@ -1204,6 +1220,8 @@ func spacesIn(rules []any) (out []string) {
 	return out
 }
 
+// judgeIstio judges Istio's rules: which namespaces are in the mesh, take only encrypted calls, and say who
+// may call.
 func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	f.say(Good, "Istio is installed.")
 	var spaces, outside []string
@@ -1340,6 +1358,7 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	return nil
 }
 
+// judgePermissions asks who could take over the cluster with the permissions they have.
 func judgePermissions(ctx context.Context, v *view, f *Facet) error {
 	rbac := v.c.kube.RbacV1()
 	roles, err := rbac.ClusterRoles().List(ctx, metav1.ListOptions{})
@@ -1436,6 +1455,7 @@ func judgePermissions(ctx context.Context, v *view, f *Facet) error {
 	return judgeRights(ctx, v, f)
 }
 
+// judgeWatching asks whether anyone would notice if a protection stopped working.
 func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 	if v.saved {
 		f.Level = LevelBaseline

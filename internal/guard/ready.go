@@ -43,6 +43,7 @@ var protectors = []protector{
 	{"Calico", "k8s-app=calico-node", "No network rule holds there."},
 }
 
+// judgeReady answers all of these questions. Only Gap needs work. Info is for what doesn't apply yet.
 func (c *Cluster) judgeReady(ctx context.Context, nodes []corev1.Node, pods []corev1.Pod) ([]Ready, error) {
 	out := []Ready{}
 	add := func(id, title, kind string, next *Step, format string, a ...any) {
@@ -358,6 +359,7 @@ func lost(at []address, l []netip.Prefix) (out []string) {
 	return out
 }
 
+// String writes it the way people know it.
 func (a address) String() string { return fmt.Sprintf("%s:%d", a.ip, a.port) }
 
 // reviewAddress notices that Kubernetes answers somewhere that the saved rules don't allow.

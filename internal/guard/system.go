@@ -30,6 +30,8 @@ const (
 	needNames = "name servers"
 )
 
+// systemPart is a part of the cluster itself that we know well enough to close its namespace: what it needs,
+// by its label.
 type systemPart struct {
 	name  string
 	label [2]string
@@ -102,6 +104,7 @@ type SystemSpace struct {
 	OnNode    []string     `json:"onNode,omitempty"`
 }
 
+// systemPod is a running pod in one of the cluster's own namespaces.
 type systemPod struct {
 	name   string
 	labels map[string]string
@@ -392,6 +395,8 @@ func (c *Cluster) systemWorks(ctx context.Context, before map[string]bool) error
 	return c.namesWork(ctx)
 }
 
+// namesWork checks that a new pod starts and can look up names. If closing a system namespace broke
+// something, this is the first that fails.
 func (c *Cluster) namesWork(ctx context.Context) error {
 	ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
 	if err != nil {

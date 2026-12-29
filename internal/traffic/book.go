@@ -232,6 +232,8 @@ func (r *Recorder) at(s Side) int {
 	return i
 }
 
+// flow adds one connection. It leaves out connections without an app on either side, and the health checks of
+// nodes.
 func (r *Recorder) flow(f Flow) {
 	if f.From.Place != App && f.To.Place != App || f.From.Place == Node && !f.Refused {
 		return // nodes check every app's health, and no rule stops them

@@ -15,7 +15,7 @@ DiamondKube is one program on your computer. The tools in your cluster do the pr
 
 ## Six guards, one after the other
 
-No single tool sees everything. Kyverno can't look inside a running container. KubeArmor doesn't check who built an image. A network rule believes a label. So an attacker has to get past several guards, and each one looks at something else.
+No single tool sees everything. Kyverno can't look inside a running container. KubeArmor and Tetragon don't check who built an image. A network rule believes a label. So an attacker has to get past several guards, and each one looks at something else.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/layers-dark.svg">
@@ -38,9 +38,9 @@ You don't need all of these tools. DiamondKube uses what it finds, and [your dia
 | Step | What it really does |
 |---|---|
 | 1. Connect | Reads your apps, namespaces and installed tools |
-| 2. Check | Tests your permissions and whether Kyverno and KubeArmor are ready |
+| 2. Check | Tests your permissions and whether Kyverno and KubeArmor or Tetragon are ready |
 | 3. Choose | Asks what the cluster is for, what to do about apps with problems, whether to protect running apps, who they may talk to, which images may run, and what to do about images that attackers know how to break into |
-| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed. [Writes the fixes](apps.md#fixing-the-weak-apps) for apps that break a rule |
+| 4. Preview | Tests every app against the same rules Kyverno will use, and shows what would be blocked or only watched while it runs, which connections stay open and why, and which images aren't signed. [Writes the fixes](apps.md#fixing-the-weak-apps) for apps that break a rule |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
 | 6. Prove it | Asks the cluster to accept up to ten kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
 | 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file, and starts [the watcher](watching.md#hear-about-it) |

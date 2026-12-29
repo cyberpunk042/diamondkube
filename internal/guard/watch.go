@@ -26,8 +26,9 @@ import (
 // sent, so a message can come twice in rare cases, but never gets lost.
 
 const (
-	// WatcherSpace and WatcherNotes are where the watcher lives in a cluster.
+	// WatcherSpace is the namespace where the watcher lives.
 	WatcherSpace = "diamondkube"
+	// WatcherNotes is the config map with what it remembers.
 	WatcherNotes = "diamondkube-watcher"
 	notesKey     = "notes.json"
 
@@ -38,6 +39,7 @@ const (
 	maxFailed  = 3   // checks in a row that didn't work, before that's a problem itself
 )
 
+// trouble is one problem that the watcher knows about, from the first time it saw it until it's over.
 type trouble struct {
 	Level   string    `json:"level"`
 	Title   string    `json:"title"`
@@ -50,6 +52,7 @@ type trouble struct {
 	Apps    []string  `json:"apps,omitempty"`    // with a vulnerability that's being exploited
 }
 
+// attack is one kind of attack on one app. Repeats only count up.
 type attack struct {
 	Where   string    `json:"where"`
 	What    string    `json:"what"`
@@ -344,6 +347,7 @@ type Watcher struct {
 // ErrChanging means that the wizard is changing the rules right now.
 var ErrChanging = errors.New("the wizard is changing the rules")
 
+// wait is how long to leave a sender alone after it failed. It doubles each time.
 type wait struct {
 	until time.Time
 	next  time.Duration
@@ -399,6 +403,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 	}
 }
 
+// open reads the notes of an earlier run, or starts new ones.
 func (w *Watcher) open(ctx context.Context) error {
 	b, err := w.Keep.Load(ctx)
 	if err != nil {
@@ -428,6 +433,8 @@ func (w *Watcher) open(ctx context.Context) error {
 	return nil
 }
 
+// check compares the cluster with the saved setup once, and notes what's new. A full check also looks at
+// apps, images and connections.
 func (w *Watcher) check(ctx context.Context, full bool) error {
 	look := func() (*Review, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -602,6 +609,7 @@ func (w *Watcher) deliver(ctx context.Context) {
 // NotesFile keeps the notes in a file.
 type NotesFile string
 
+// Load reads the file. No file means no notes yet.
 func (f NotesFile) Load(context.Context) ([]byte, error) {
 	b, err := os.ReadFile(string(f))
 	if errors.Is(err, os.ErrNotExist) {
@@ -610,6 +618,7 @@ func (f NotesFile) Load(context.Context) ([]byte, error) {
 	return b, err
 }
 
+// Save replaces the file in one step, so an interruption can't leave half of it.
 func (f NotesFile) Save(_ context.Context, b []byte) error {
 	t, err := os.CreateTemp(filepath.Dir(string(f)), ".diamondkube-*")
 	if err != nil {
@@ -637,6 +646,7 @@ func (k notesMap) get(ctx context.Context) (*corev1.ConfigMap, error) {
 	return m, err
 }
 
+// Load reads the notes from the config map.
 func (k notesMap) Load(ctx context.Context) ([]byte, error) {
 	m, err := k.get(ctx)
 	if err != nil {
@@ -645,6 +655,7 @@ func (k notesMap) Load(ctx context.Context) ([]byte, error) {
 	return []byte(m.Data[notesKey]), nil
 }
 
+// Save writes the notes into the config map.
 func (k notesMap) Save(ctx context.Context, b []byte) error {
 	m, err := k.get(ctx)
 	if err != nil {

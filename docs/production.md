@@ -15,7 +15,7 @@ Under your diamond, **Ready for production?** looks at your cluster. It doesn't 
 | **Losing a node** | With one node, everything stops when it does |
 | **Kyverno without a pause** | If Kyverno runs once and that copy crashes, then until it's back no app can start or move, or new ones start unchecked if you chose **Only report**. The list asks for at least two copies on different nodes that can't be stopped together, and shows the command for three |
 | **Enough memory for Kyverno** | Kyverno's usual settings are meant for smaller clusters. See [a large cluster](#a-large-cluster) |
-| **Protection on every node** | KubeArmor, Istio's ztunnel, Cilium and Calico only protect the node they run on. A node with a taint can be left out without a word |
+| **Protection on every node** | KubeArmor, Tetragon, Istio's ztunnel, Cilium and Calico only protect the node they run on. A node with a taint can be left out without a word |
 | **Kubernetes at another address** | See below |
 
 ## When Kubernetes moves

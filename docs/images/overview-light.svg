@@ -23,7 +23,7 @@
 <text x="633" y="89.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">Kyverno</text>
 <text x="633" y="108.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">what may start</text>
 <rect x="736" y="60" width="182" height="66" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
-<text x="827" y="89.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">KubeArmor</text>
+<text x="827" y="89.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">KubeArmor, Tetragon</text>
 <text x="827" y="108.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">what it may do</text>
 <rect x="542" y="142" width="182" height="66" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
 <text x="633" y="171.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">Network rules</text>

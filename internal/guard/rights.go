@@ -103,6 +103,7 @@ func (g *grants) has(ns, name string) (out []granted) {
 	return out
 }
 
+// String says it in words, such as "get, list secrets, in shop".
 func (g granted) String() string {
 	what := slices.Clone(g.rule.Resources)
 	for i, r := range what {
@@ -153,6 +154,8 @@ func (c *Cluster) Rights(ctx context.Context) ([]Rights, error) {
 	return g.rights(ws), nil
 }
 
+// rights lists what each app's account may do, and what's wrong with that. Accounts without permissions are
+// left out.
 func (g *grants) rights(ws []Workload) []Rights {
 	by := map[string][]Workload{}
 	for _, w := range ws {
@@ -265,6 +268,7 @@ type auditEvent struct {
 	Notes map[string]string `json:"annotations"`
 }
 
+// ErrNoLog means that a file isn't an audit log.
 var ErrNoLog = errors.New("this isn't an audit log of Kubernetes, which has one JSON event on each line")
 
 const longestEvent = 8 << 20

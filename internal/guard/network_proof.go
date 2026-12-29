@@ -30,6 +30,7 @@ const (
 	maxTestedPerNS  = 3
 )
 
+// target is an address that a test connects to.
 type target struct {
 	service, ip string
 	port        int32
@@ -255,6 +256,8 @@ func (c *Cluster) tryNewNamespace(ctx context.Context, outside *corev1.Pod, to t
 	return []Proof{c.connectsOut(ctx, p, from, to)}, nil
 }
 
+// attackNetwork tries to connect to one namespace's apps from outside it, and from a new pod in it to the
+// cloud's own address. Each try has a control: something that must work, or a refusal proves nothing.
 func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1.Pod, api string, separate, cloud, hasCloud bool, public []labels.Selector) (out []Proof) {
 	add := func(p Proof, outcome, detail string) {
 		p.Outcome, p.Detail = outcome, detail
@@ -481,6 +484,7 @@ func (c *Cluster) testPod(ctx context.Context, ns string, command ...any) (*core
 	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "istio.io/dataplane-mode": "none", "sidecar.istio.io/inject": "false"}, command...)
 }
 
+// startPod starts a small pod that follows all of our own rules.
 func (c *Cluster) startPod(ctx context.Context, ns string, labels map[string]any, command ...any) (*corev1.Pod, error) {
 	spec := compliantPod()
 	ct := spec["containers"].([]any)[0].(map[string]any)
@@ -534,6 +538,7 @@ func isRefusal(err error) bool {
 	return errors.As(err, &code) && code.Code == 1
 }
 
+// removeTests removes the pods and namespaces of tests, also those of a run that was interrupted.
 func (c *Cluster) removeTests(ctx context.Context) error {
 	o := metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy}
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, o)

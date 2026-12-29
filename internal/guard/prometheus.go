@@ -34,11 +34,13 @@ type PromState struct {
 	Route  string `json:"route,omitempty"`
 }
 
+// monitoring is the cluster's Prometheus, and the objects that make it read the watcher's numbers.
 type monitoring struct {
 	PromState
 	parts []*unstructured.Unstructured
 }
 
+// picker is what an object needs so that Prometheus takes it.
 type picker struct {
 	labels    map[string]string
 	namespace string
@@ -149,6 +151,7 @@ func serviceMonitor(p picker) *unstructured.Unstructured {
 	})
 }
 
+// alertRules writes the alerts for Prometheus. The most important one says that the watcher itself is silent.
 func alertRules(p picker, sends bool) *unstructured.Unstructured {
 	rule := func(name, expr, wait, severity, summary, detail string) any {
 		r := map[string]any{"alert": name, "expr": expr, "labels": map[string]any{"severity": severity},

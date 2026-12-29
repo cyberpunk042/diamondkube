@@ -220,6 +220,7 @@ func forDebug(o *unstructured.Unstructured) *unstructured.Unstructured {
 	return o
 }
 
+// knownImages is the rule that only images from known places may start.
 func knownImages(c Choices, f ImageFacts) Rule {
 	places := slices.Concat(f.Places, c.SignedPlaces, []string{pauseRepo})
 	slices.Sort(places)
@@ -248,6 +249,7 @@ func knownImages(c Choices, f ImageFacts) Rule {
 	}
 }
 
+// signedImages is the rule that images from some places need your signature.
 func signedImages(c Choices, f ImageFacts) Rule {
 	pattern := placesPattern(c.SignedPlaces)
 	re := regexp.MustCompile(pattern)
@@ -347,6 +349,7 @@ func (c *Cluster) kyvernoNamespace(ctx context.Context) (string, error) {
 	return l.Items[0].Namespace, nil
 }
 
+// imageFacts finds where today's images come from and, if you ask for signatures, which ones have one.
 func (c *Cluster) imageFacts(ctx context.Context, ws []Workload, ch Choices) (ImageFacts, error) {
 	f := ImageFacts{Problems: map[string]string{}}
 	if err := ch.validateImages(); err != nil || ch.Images == ImagesOff {

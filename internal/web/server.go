@@ -213,6 +213,7 @@ var errInput = errors.New("bad input")
 // badInput marks an answer that can't be used, and keeps its own words.
 type badInput struct{ error }
 
+// Is lets errors.Is recognise it as a mistake in the request.
 func (badInput) Is(target error) bool { return target == errInput }
 
 func (s *Server) plan(r *http.Request) (any, error) {

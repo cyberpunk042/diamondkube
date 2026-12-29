@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](network.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](network.md#with-cilium) and [Istio's](identity.md). Linkerd doesn't have its own yet. [The watcher](watching.md#hear-about-it) from leap 3 and [known vulnerabilities](vulnerabilities.md) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](network.md#open-a-connection), [ways in for visitors](network.md#a-way-in-for-visitors) and [Argo CD](git.md#with-argo-cd) are done, and so is [the egress gateway](network.md#an-egress-gateway). Leap 7, [learning from real traffic](learning.md), is done. Everything else on this page is a plan.
+**Status:** leaps 1 to 11 are built and tested on real clusters, and [the example shop](https://github.com/cyberpunk042/diamondkube-example#zero-trust) reaches zero trust on all eight sides. Three things from this page are missing: skipping a facet, Linkerd's own rules, and a test on a managed cloud cluster, which needs an account. [The tools it knows](tools.md) lists what else it doesn't cover.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -51,6 +51,9 @@ The request, word for word, and where this plan answers it.
 | "it should be easy to open the connection between two component, mesh-to-non-mesh and vice versa at Will and adding egress and ingress" | [Connections at will](#connections-at-will), leap 6 |
 | "we allow to export it all to be able to save it to an infra repository" | [Exporting](#exporting-to-an-infrastructure-repository), leap 1 |
 | "2. and and 3. and 4. and 5. yes", to: learn from live traffic, ready for production, reports for auditors, several clusters | [The leaps](#the-leaps), 7 to 10 |
+| "we can also support cilium/tetragon? (similar to kubearmor), something like tetragon require configurations too if I am not wrong" | Yes, and it does need them. [KubeArmor or Tetragon?](apps.md#kubearmor-or-tetragon), leap 11 |
+| "you can do a sweep too to see we are not missing important variants support" | [The tools it knows](tools.md), leap 11 |
+| "we will also need to start writting code docs so that the go modules are understandable and the work that is happening too" | [Inside the code](code.md), leap 11 |
 
 ## The diamond
 
@@ -63,7 +66,7 @@ So DiamondKube shows eight facets, and one level for each. **The level of your c
 | **1. Starting apps** (Kyverno, or Kubernetes itself) | The standard Baseline set | The standard Restricted set | Also read-only files, and every exception has a reason and an end date |
 | **2. Images** (Kyverno) | Fixed versions | Only from places you know | Only signed by you |
 | **3. Vulnerabilities** (Trivy Operator or Kubescape) | You know what's in your running pods | Alerts on those being exploited now | Images with one of those can't start |
-| **4. Running apps** (KubeArmor) | Watch | Block stolen credentials and dropped tools | Also block shells and package managers |
+| **4. Running apps** (KubeArmor or Tetragon) | Watch | Block stolen credentials and dropped tools | Also block shells and package managers |
 | **5. Network** (your network plugin) | Every app namespace, today's and tomorrow's, denies everything by default, in and out. You open what each namespace needs | Opened for each app and port, and only to the internet addresses it needs | System namespaces too, if you choose to, with exceptions such as DNS |
 | **6. Service identity** (Istio, Linkerd) | Services can encrypt | They must encrypt | Every call is denied unless that service is allowed |
 | **7. Permissions and secrets** (Kubernetes) | No app is cluster admin | Apps get no Kubernetes token unless they use it | Each app has only the permissions it uses. Secrets are encrypted at rest |
@@ -322,7 +325,7 @@ One button, or `diamondkube export <folder>`, writes everything to files. The ex
 ```text
 infra/
 ├── diamondkube.yaml        what you chose, and why. The check reads this
-├── tools/install.sh        Kyverno, KubeArmor, Trivy Operator: the versions you run
+├── tools/install.sh        Kyverno, KubeArmor or Tetragon, Trivy Operator: the versions you run
 ├── policies/               one folder per facet
 ├── fixes/                  patches for your apps
 ├── watcher/                the watcher, if you use it
@@ -352,7 +355,7 @@ flowchart TB
     llm[LLM, optional] -. only reads findings .-> home
   end
   subgraph cluster[Your cluster]
-    tools[Kyverno, KubeArmor, network plugin, mesh, scanner]
+    tools[Kyverno, KubeArmor or Tetragon, network plugin, mesh, scanner]
     watcher[Watcher, optional, only reads]
     prom[Prometheus and Grafana]
   end
@@ -365,7 +368,7 @@ flowchart TB
 ```
 
 - **One program, two ways to run it.** The watcher is the same Go code as the app, in a signed image. So the screen and the alerts can't disagree.
-- **Each facet is one Go interface:** find, judge, plan, apply, prove. A new tool means one new adapter, and no change to the screens.
+- **Each job has one place in the code,** whatever tool does it. [Inside the code](code.md) shows where, and how to add a tool.
 - **What exists stays.** The wizard, the fixes and the check move into this structure step by step, and their tests keep passing.
 - **Rules that don't change:** look before changing, ask before applying, undo, prove, and say what wasn't tested.
 
@@ -385,6 +388,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **8. Ready for production** | Rely on it with several nodes, during upgrades, and in a large cluster | On several nodes, apps keep working while closed nodes are drained and replaced, and every limit still holds. It's measured with thousands of pods. A managed cloud cluster comes last, because that needs an account. **Done,** except for the cloud, see [Ready for production](production.md) |
 | **9. Reports for auditors** | Hand over a report that links each side of the diamond to a standard, with what was really tested | Every line points at its source and its evidence. What we can't judge is listed as such. **Done,** see [Reports for auditors](reports.md) |
 | **10. Several clusters** | See all your clusters at once, the weakest first, and how they differ | Three real clusters in one view, one of them out of reach. **Done,** see [Several clusters](clusters.md) |
+| **11. More tools, and code you can read** | Limit running apps with Tetragon, let visitors in through more gateways, and find your way in the code | On a real kernel, Tetragon stops the same attacks as KubeArmor, and a policy that it can't load is noticed. **Done,** see [KubeArmor or Tetragon?](apps.md#kubearmor-or-tetragon), [The tools it knows](tools.md) and [Inside the code](code.md) |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with. Leap 7 makes it safe to close, and leap 8 proves that at a real size. Reports and several clusters build on what the others measure.
 

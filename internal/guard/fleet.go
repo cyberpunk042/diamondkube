@@ -92,6 +92,7 @@ func (d *Diamond) seen(apps int, uid string) *Standing {
 	return s
 }
 
+// fleet looks at a few clusters at a time. One that can't be reached doesn't stop the others.
 func fleet(ctx context.Context, contexts []string, look func(context.Context, string) (*Standing, error)) []Standing {
 	all := make([]Standing, len(contexts))
 	var wg sync.WaitGroup

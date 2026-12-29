@@ -268,6 +268,7 @@ func (c *Cluster) enforcers(ctx context.Context) (map[string]int, error) {
 	return out, nil
 }
 
+// alert is one line of KubeArmor or Tetragon about our guards. The names of the fields are KubeArmor's.
 type alert struct {
 	NamespaceName, PolicyName, Action, ProcessName, Resource, UpdatedTime string
 
@@ -496,6 +497,8 @@ func (c *Cluster) attackApp(ctx context.Context, w Workload, gs []Guard) []Proof
 
 const marker = "diamondkube-test"
 
+// attack tries one harmless version of an attack in a running container. "absent" means that the app doesn't
+// have what the attack needs.
 func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (outcome, detail string) {
 	run := func(cmd ...string) execResult { return c.exec(ctx, pod, cmd...) }
 	var tries [][]string
@@ -552,6 +555,7 @@ func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (ou
 	}[guard]
 }
 
+// execResult is what a command in a container gave.
 type execResult struct {
 	out, stderr string
 	err         error

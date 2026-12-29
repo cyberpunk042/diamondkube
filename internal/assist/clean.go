@@ -89,6 +89,7 @@ func (m *mask) word(s string) (string, bool) {
 	return s, false
 }
 
+// hide replaces the names it knows, and everything that looks like an address, in one piece of text.
 func (m *mask) hide(s string) string {
 	s = webSite.ReplaceAllString(s, "(an address)")
 	s = token.ReplaceAllStringFunc(s, func(t string) string {
@@ -229,6 +230,7 @@ func (c *cleaner) instead(s string) {
 	}
 }
 
+// line cleans one whole line of an answer, and leaves out what the model wrote while thinking.
 func (c *cleaner) line(s string) {
 	s = visible(s)
 	for thought.MatchString(s) {

@@ -721,6 +721,7 @@ type mapping struct {
 	left     string
 }
 
+// mappedStandard is a standard, and which sides of the diamond each of its points is about.
 type mappedStandard struct {
 	Standard
 	points []mapping

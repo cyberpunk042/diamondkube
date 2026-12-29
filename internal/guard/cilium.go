@@ -48,6 +48,7 @@ var (
 	platformPrefixes = []string{"gke-", "gmp-", "openshift-"}
 )
 
+// cilium is what matters to us about a cluster's Cilium. An empty reason means that it's fine.
 type cilium struct {
 	off     string // why it follows no rules at all
 	old     string // why its own kind of rule can't do what we need

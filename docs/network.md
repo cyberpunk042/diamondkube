@@ -154,9 +154,9 @@ If your cluster has a gateway (the [Gateway API](https://gateway-api.sigs.k8s.io
 
 Your site's name must point to the gateway, at whoever manages your names. DiamondKube doesn't install a gateway.
 
-**Sometimes the port opens to everyone,** and the list says so: when we can't tell which pods make the connection, or when they use their node's network. We know the pods of Istio, Traefik, ingress-nginx, and gateways that label their pods with their name.
+**Sometimes the port opens to everyone,** and the list says so: when we can't tell which pods make the connection, or when they use their node's network. We know the pods of Istio, Traefik, Envoy Gateway, Contour, Kong, HAProxy, NGINX, ingress-nginx, and of every gateway that labels its pods with its name.
 
-CI sends real visitors through Traefik, as a gateway and as an Ingress controller, and through Istio's gateway in both modes. Before, they get nothing. After, only the right name works, and going straight to the app doesn't.
+CI sends real visitors through Traefik, as a gateway and as an Ingress controller, through Envoy Gateway, Contour and Kong, and through Istio's gateway in both modes. HAProxy, NGINX and ingress-nginx are recognised from their makers' own files, without that test. Before, they get nothing. After, only the right name works, and going straight to the app doesn't.
 
 Step 6 tests this too: a pod right next to your app tries to connect, and must be refused. To show that the app does answer, a rule that only lasts for the test lets one other test pod in.
 
@@ -242,7 +242,7 @@ These get limits too, because they hold the most valuable secrets. But they fail
 | cert-manager | Vault, if an issuer uses it. Websites and name servers outside, only if an issuer uses a service such as Let's Encrypt |
 | HashiCorp Vault, OpenBao | In: only the apps that use it, also those that get their secrets through an annotation. Out: your cloud, only if Vault opens itself with a key there |
 | Vault Secrets Operator, External Secrets | The secret store that you set up, inside or outside the cluster |
-| ingress-nginx, Traefik | Every app, because visitors arrive through it |
+| ingress-nginx, Traefik, Contour, Kong, HAProxy, NGINX, Envoy Gateway | Every app, because visitors arrive through it |
 | Argo CD, Flux, ExternalDNS, Trivy Operator, Velero | Everything outside the cluster |
 | Sealed Secrets | Nothing more |
 

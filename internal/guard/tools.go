@@ -18,6 +18,7 @@ import (
 // that's closed too far often fails weeks later, when a certificate runs out. So each one that we
 // know has its own entry here.
 
+// tool is an app that many clusters have, and what it needs that its own settings don't show.
 type tool struct {
 	name     string
 	images   []string // how the repository of its image ends
@@ -308,6 +309,7 @@ func (n *Network) collected() {
 	}
 }
 
+// metrics is why an app's numbers are collected.
 type metrics struct {
 	why  string
 	sure bool // someone set up the collecting, and it isn't just a mark

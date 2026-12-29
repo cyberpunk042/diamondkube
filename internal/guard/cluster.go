@@ -244,6 +244,8 @@ type Overview struct {
 	Managed    int                `json:"managed"` // policies this wizard applied earlier
 }
 
+// tool finds a tool by the label of its Deployments and DaemonSets. It's ready when each Deployment has a pod
+// that is, and each DaemonSet has one on every node that it wants.
 func (c *Cluster) tool(ctx context.Context, selector string) (Tool, error) {
 	var t Tool
 	o := metav1.ListOptions{LabelSelector: selector}

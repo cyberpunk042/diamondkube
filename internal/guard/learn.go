@@ -57,6 +57,7 @@ type ear struct {
 	command string // that changes that
 }
 
+// ear finds what reports this cluster's connections, or says what's missing.
 func (c *Cluster) ear(ctx context.Context) (*ear, error) {
 	find := func(label string) (*corev1.Service, error) {
 		l, err := c.kube.CoreV1().Services("").List(ctx, metav1.ListOptions{LabelSelector: label})
@@ -115,8 +116,10 @@ type forwarded struct {
 	network string
 }
 
+// Name of the network.
 func (f *forwarded) Name() string { return f.network }
 
+// Listen opens a way into the cluster, like kubectl port-forward, and listens through it.
 func (f *forwarded) Listen(ctx context.Context, since time.Time, tell func(traffic.Report)) error {
 	at, end, err := f.c.forward(ctx, f.service)
 	if err != nil {
@@ -183,6 +186,7 @@ type trafficMap struct{ c *Cluster }
 // TrafficInCluster is where the learner in the cluster keeps its notes.
 func (c *Cluster) TrafficInCluster() traffic.Keeper { return trafficMap{c} }
 
+// Load reads what was learned so far.
 func (k trafficMap) Load(ctx context.Context) ([]byte, error) {
 	m, err := k.c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, TrafficNotes, metav1.GetOptions{})
 	if err != nil {
@@ -191,6 +195,7 @@ func (k trafficMap) Load(ctx context.Context) ([]byte, error) {
 	return []byte(m.Data[trafficKey]), nil
 }
 
+// Save replaces what was learned.
 func (k trafficMap) Save(ctx context.Context, b []byte) error {
 	api := k.c.kube.CoreV1().ConfigMaps(WatcherSpace)
 	m, err := api.Get(ctx, TrafficNotes, metav1.GetOptions{})
@@ -507,6 +512,8 @@ func appAt(s traffic.Side, ws []Workload) string {
 	return best
 }
 
+// compare puts what was heard next to what the settings say, and next to the rules: what's used, what nobody
+// used, and what would be cut off.
 func (out *Learned) compare(b *traffic.Book, n *Network, ws []Workload, pods []corev1.Pod, crons []batchv1.CronJob, jobs []batchv1.Job, ranges []netip.Prefix) {
 	heard, missed := b.Heard()
 	out.Since, out.Until, out.Heard, out.Missed, out.Lost, out.Full = b.Since(), b.Last(), heard.Hours(), missed.Hours(), b.Lost, b.Full

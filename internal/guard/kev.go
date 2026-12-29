@@ -48,6 +48,8 @@ type KEV struct {
 
 var cveForm = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
 
+// parseKEV reads the list as CISA publishes it. One entry that doesn't look right makes it refuse all of it,
+// because the numbers end up in policies and web addresses.
 func parseKEV(r io.Reader) (*KEV, error) {
 	var in struct {
 		DateReleased    time.Time `json:"dateReleased"`

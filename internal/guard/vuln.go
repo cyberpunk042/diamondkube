@@ -289,6 +289,7 @@ func (c *Cluster) kubescapeReports(ctx context.Context, s *scans) error {
 	return nil
 }
 
+// kubescapeReport reads what Kubescape found in one image.
 func kubescapeReport(o *unstructured.Unstructured, k *KEV) *scan {
 	x := &scan{at: o.GetCreationTimestamp().Time}
 	x.version, _, _ = unstructured.NestedString(o.Object, "spec", "metadata", "tool", "version")

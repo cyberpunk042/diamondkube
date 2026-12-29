@@ -27,7 +27,7 @@ diamondkube export ../infra/kubernetes-protection
 
 - **The same setup gives the same files,** so Git shows only real changes. Add `-dry-run` to only see them.
 - **It never overwrites your edits.** If someone changed a file, it names the file and writes nothing at all.
-- **No secrets.** The folder's own README says how to make the watcher's. But also no settings you changed in Kyverno or KubeArmor, because those can hold secrets.
+- **No secrets.** The folder's own README says how to make the watcher's. But also no settings you changed in Kyverno, KubeArmor or Tetragon, because those can hold secrets.
 - **It only writes files.** You look at them and commit them.
 
 This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Flux reads the same `kustomization.yaml`, but isn't tested yet.

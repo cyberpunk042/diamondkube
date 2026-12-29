@@ -26,6 +26,7 @@ const (
 	whiskerDelay = 45 * time.Second
 )
 
+// whiskerFlow is one line of Whisker's answer.
 type whiskerFlow struct {
 	End      time.Time `json:"end_time"`
 	Action   string    `json:"action"`

@@ -165,6 +165,8 @@ func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, er
 	return v, nil
 }
 
+// reviewTools checks that whatever enforces the saved policies still runs. Without its tool, a policy is only
+// text.
 func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*unstructured.Unstructured) error {
 	uses := func(kinds ...string) bool {
 		for _, o := range saved {

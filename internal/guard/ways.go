@@ -67,6 +67,7 @@ type Door struct {
 	listeners []listener
 }
 
+// listener is one entrance of a gateway: a port, a name, and who may use it.
 type listener struct {
 	name, protocol, host string
 	from                 string // Same, All or Selector

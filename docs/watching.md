@@ -28,7 +28,7 @@ To put the saved policies back: diamondkube check -restore
 
 | It says | For example | Exit code |
 |---|---|:-:|
-| Not protected | A saved policy is missing or was changed. Kyverno or KubeArmor stopped. Someone added a network policy or an Istio rule that lets others in again, or a Kyverno exception to your rules | 1 |
+| Not protected | A saved policy is missing or was changed. Kyverno, KubeArmor or Tetragon stopped, or Tetragon couldn't load a policy. Someone added a network policy or an Istio rule that lets others in again, or a Kyverno exception to your rules | 1 |
 | Couldn't check | It couldn't read something it needs | 2 |
 | Take note | A new app or namespace isn't covered. An app would be refused at its next restart | 0 |
 | Tips | The apps in a namespace now follow a rule that was only reported there, so you can block it | 0 |
@@ -63,7 +63,7 @@ After saving your setup in step 7, choose Slack, email or Prometheus. **Send a t
 | It tells you | When |
 |---|---|
 | Protection stopped working, or works again | Within about a minute |
-| An attack was blocked | Within about half a minute, if you have KubeArmor |
+| An attack was blocked | Within about half a minute, if you have KubeArmor or Tetragon |
 | One of your apps has a vulnerability that attackers use, or no longer has it | Within 15 minutes after your scanner found out, if you have [a scanner](vulnerabilities.md) |
 | It can't check your cluster any more | After three failed checks in a row |
 | Everything else: new apps that nothing covers, what it couldn't check, and how often each attack was tried | Once a day, in one summary |

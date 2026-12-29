@@ -297,6 +297,7 @@ type grants struct {
 	off   map[string]bool              // accounts that don't hand out credentials
 }
 
+// grants reads who may do what in the cluster: roles, and who has them.
 func (c *Cluster) grants(ctx context.Context) (*grants, error) {
 	g, rbac, all := &grants{roles: map[string][]rbacv1.PolicyRule{}, notes: map[string]map[string]string{}, off: map[string]bool{}}, c.kube.RbacV1(), metav1.ListOptions{}
 	crs, err := rbac.ClusterRoles().List(ctx, all)

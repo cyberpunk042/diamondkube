@@ -79,6 +79,7 @@ type NamespaceNetwork struct {
 	Lost    []Lost       `json:"lost,omitempty"`    // websites that you allowed, but that don't work here now
 }
 
+// use is one side that needs a service, and how we know.
 type use struct {
 	from, why string // from "" means everyone
 	proxy     bool   // it's one of Istio's own proxies
@@ -572,6 +573,7 @@ func onNode(ws []Workload, ns string) (out []string) {
 // networkFor works out the network limits for every namespace that has apps.
 const siteWhy = "You allowed it. Others stay out of reach."
 
+// networkFor writes the network rules, and says for each namespace what stays open and why.
 func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*unstructured.Unstructured) {
 	out := []NamespaceNetwork{}
 	if n == nil || c.Network == NetworkOff {

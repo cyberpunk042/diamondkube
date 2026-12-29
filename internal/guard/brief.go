@@ -54,6 +54,8 @@ func (c *Cluster) Brief(ctx context.Context, saved bool) (*Briefing, error) {
 	return b, nil
 }
 
+// brief writes down the whole cluster for a model, in plain sentences. The most dangerous apps come first,
+// and it returns how many apps no longer fitted.
 func brief(d *Diamond, reach []Reach, refused []Refusal, holes *Vulnerabilities) (string, int) {
 	var s strings.Builder
 	say := func(format string, a ...any) { fmt.Fprintf(&s, format+"\n", a...) }
@@ -133,6 +135,7 @@ func brief(d *Diamond, reach []Reach, refused []Refusal, holes *Vulnerabilities)
 	return s.String(), 0
 }
 
+// brief writes down one app: who can reach it, what it can do, and what's known to be wrong with it.
 func (r Reach) brief(risk AppRisk) string {
 	var s strings.Builder
 	say := func(format string, a ...any) { fmt.Fprintf(&s, format+"\n", a...) }

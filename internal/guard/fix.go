@@ -467,8 +467,11 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 	return x, err
 }
 
+// adder notes what was fixed, or why a person has to decide.
 type adder func(rule, level, text string, args ...any)
 
+// fixHostAccess gives an app a network address of its own instead of the node's. Access to the node's
+// processes, and anything that runs on every node, is left to a person.
 func fixHostAccess(w Workload, b *patchBuilder, add adder) {
 	const rule = "no-host-access"
 	if w.Kind == "DaemonSet" {
@@ -507,6 +510,7 @@ func hostFileAdvice(p string) string {
 	return fmt.Sprintf("It uses %s on the node. If the data must survive, move it to a PersistentVolumeClaim. If not, an emptyDir is enough. We can't tell which, and the files there aren't moved for you.", p)
 }
 
+// fixImages ties an image to the exact copy that's running now.
 func fixImages(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	const rule = "fixed-image-version"
 	done := map[string]bool{}
@@ -544,6 +548,8 @@ func fixedVersion(image string) (bool, error) {
 	return imageRule().Passes(map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"image": image}}}})
 }
 
+// fixRoot lets an app run as an ordinary user: the one it already is, or a new one. It leaves alone what we
+// saw needing root.
 func fixRoot(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	const rule = "no-root"
 	changed, low := []string{}, false
@@ -610,6 +616,7 @@ func fixRoot(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	add(rule, FixCheck, "%s", text)
 }
 
+// fixFiles makes an app's own files read-only, and gives it folders for what we saw it write.
 func fixFiles(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	const rule = "read-only-files"
 	for _, ct := range all {

@@ -47,14 +47,16 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - For signatures made with a key, the wizard doesn't require an entry in a public log.
 - Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.
 
-### Running apps, with KubeArmor
+### Running apps, with KubeArmor or Tetragon
 
 - **On Alpine and similar images, the shell can't be blocked.** It's part of BusyBox, the same program that runs most other commands. The test in step 6 says so. The other three limits do work there.
-- KubeArmor covers a list of known attacks, not everything an attacker could do. A program with another name isn't recognised.
-- KubeArmor can't protect apps whose pods have no labels. The preview marks them.
+- They cover a list of known attacks, not everything an attacker could do. A program with another name isn't recognised.
+- They can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
+- Tetragon can refuse the reading of credentials in about 36 policies on each node, [counting yours](apps.md#kubearmor-or-tetragon). DiamondKube uses at most 30, and says which apps it only watches.
+- Tetragon's support is tested with version 1.8.0, without its runtime hooks.
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
-- KubeArmor only watches the tools that work on nodes. Blocking part of what they do could stop your other apps.
+- Tools that work on nodes are only watched. Blocking part of what they do could stop your other apps.
 
 ### The network
 
@@ -82,7 +84,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 - The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
 - Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
-- The watcher only sees attacks that KubeArmor reports. What a network rule or Kyverno refused doesn't give a message.
+- The watcher only sees attacks that KubeArmor or Tetragon reports. What a network rule or Kyverno refused doesn't give a message.
 - A watcher that you run outside the cluster can't tell DiamondKube's own test attacks from real ones, so testing gives a message.
 - Someone who is cluster admin can stop the watcher, or change what it compares with. Prometheus notices the first, but not the second. The file in your Git repository is the copy to trust.
 - Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.

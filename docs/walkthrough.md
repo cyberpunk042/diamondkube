@@ -91,7 +91,7 @@ The shop's four apps are in there, next to the tools of this cluster. Step 2 che
 |---|---|---|
 | What is this cluster for? | **Production** | All seven [rules for starting an app](apps.md#the-rules-for-starting-an-app) |
 | What about apps with problems? | **Block now** | On your own cluster, start with "Report only" or "Step by step" |
-| Protect apps while they run? | Off | It needs KubeArmor. If you have it, choose **Watch first** |
+| Protect apps while they run? | Off | It needs KubeArmor or Tetragon. If you have one, choose **Watch first** |
 | Who may apps talk to? | **App by app** | The strictest: [each app gets a rule of its own](network.md#app-by-app) |
 | Must services prove who they are? | **Only known callers** | Only if you have [Istio](identity.md) |
 
@@ -213,7 +213,7 @@ One of the two is `checkout-api`, which the storefront needs. The other is Istio
 **Where to go from here:**
 
 - Give `analytics-job` the fix that only a person can make. [The example shop shows it](https://github.com/cyberpunk042/diamondkube-example/blob/main/shop/fixed/analytics-job.yaml).
-- Install KubeArmor, and [limit what running apps can do](apps.md#the-limits-for-running-apps).
+- Install KubeArmor or Tetragon, and [limit what running apps can do](apps.md#the-limits-for-running-apps).
 - Follow the example shop to [zero trust on all eight sides](https://github.com/cyberpunk042/diamondkube-example#zero-trust).
 
 **Clean up:** click **Undo** in step 5, or delete the cluster with `kind delete cluster`.

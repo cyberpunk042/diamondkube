@@ -64,7 +64,7 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
     k.box(44, 306, 252, 62, 'Check', 'is it all still there?', 'cyan');
     k.lines(170, 402, ['One program. It leaves nothing in', 'your cluster but the policies.'], { size: 12.5, color: k.c.soft, anchor: 'middle' });
     k.area(520, 20, 420, 300, 'Your cluster');
-    [['Kyverno', 'what may start'], ['KubeArmor', 'what it may do'], ['Network rules', 'who may connect'], ['Istio', 'who is calling'], ['Your scanner', 'known holes'], ['The watcher', 'optional, only reads']]
+    [['Kyverno', 'what may start'], ['KubeArmor, Tetragon', 'what it may do'], ['Network rules', 'who may connect'], ['Istio', 'who is calling'], ['Your scanner', 'known holes'], ['The watcher', 'optional, only reads']]
       .forEach(([t, s], i) => k.box(542 + (i % 2) * 194, 60 + Math.floor(i / 2) * 82, 182, 66, t, s, i === 5 ? 'amber' : 'green'));
     k.arrow([[520, 100], [320, 100]], { label: 'reads' });
     k.arrow([[320, 257], [520, 257]], { color: 'cyan', label: 'writes policies,', at: [420, 231] });
@@ -78,7 +78,7 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
     const steps = [
       ['Its image', 'Kyverno', ['Not signed by you', 'Unknown place', 'With a hole that', 'attackers use']],
       ['It starts', 'Kyverno', ['Privileged, or as root', 'With the node’s files', 'With files it', 'could change']],
-      ['It runs', 'KubeArmor', ['Opens a shell', 'Installs a package', 'Runs a dropped tool', 'Reads credentials']],
+      ['It runs', 'KubeArmor, Tetragon', ['Opens a shell', 'Installs a package', 'Runs a dropped tool', 'Reads credentials']],
       ['It connects', 'Network rules', ['To an app that it', 'doesn’t need', 'To the internet', 'To the cloud’s keys']],
       ['It’s called', 'Istio', ['By an unknown app', 'By an impostor with', 'the right labels', 'Without encryption']],
       ['Time passes', 'The watcher', ['A rule disappears', 'A new app isn’t', 'covered', 'A new hole is found']],
@@ -90,7 +90,7 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
       k.put(`<circle cx="${x + 72}" cy="92" r="16" fill="${k.c.cyanBox}" stroke="${k.c.cyan}" stroke-width="2"/>`);
       k.words(x + 72, 97, i + 1, { size: 14, weight: 600, color: k.c.cyan, anchor: 'middle' });
       k.arrow([[x + 72, 108], [x + 72, 138]], { color: 'cyan' });
-      k.box(x, 140, 145, 48, who, [], 'green');
+      k.box(x, 140, 145, 48, who.split(', ')[0], who.split(', ').slice(1).map(t => 'or ' + t), 'green');
       k.arrow([[x + 72, 188], [x + 72, 222]], { color: last ? 'amber' : 'red' });
       k.box(x, 224, 145, 124, '', [], last ? 'amber' : 'red');
       k.words(x + 72, 248, last ? 'tells you when' : 'refuses', { size: 12.5, weight: 600, color: last ? k.c.amber : k.c.red, anchor: 'middle' });
@@ -132,6 +132,21 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
     k.box(20, 206, 290, 60, 'All is well', 'your rules are on, and Undo stays there', 'green');
     k.arrow([[938, 90], [951, 90], [951, 288], [165, 288], [165, 266]], { color: 'green' });
     k.lines(480, 326, ['Everything closes together, so no app is ever half cut off.', 'That matters most for the network, where rules also apply to apps that already run.'], { size: 13.5, color: k.c.soft, anchor: 'middle' }, 22);
+  } },
+
+  code: { size: [960, 560], about: 'From a click to a policy. The page calls the server, which calls the guard package. Workloads and Facts read the cluster. BuildPlan only computes a plan with a digest. Apply builds the same plan again, compares the digest, and writes. The record is saved, and the review compares it with the cluster later.', draw(k) {
+    k.area(20, 20, 210, 520, 'internal/web'); k.area(260, 20, 460, 520, 'internal/guard'); k.area(750, 20, 190, 520, 'Your cluster');
+    k.box(42, 62, 166, 76, 'Preview', ['app.js calls', '/api/plan'], 'cyan'); k.box(42, 304, 166, 76, 'Apply', ['/api/apply, with the', 'digest that you saw'], 'cyan'); k.box(42, 442, 166, 76, 'Check', ['also the watcher, and', 'diamondkube check'], 'cyan');
+    k.box(286, 62, 180, 76, 'Workloads, Facts', ['what is there, and', 'who needs whom']); k.box(514, 62, 180, 76, 'BuildPlan', ['only computes: policies,', 'effect and digest'], 'green');
+    k.box(286, 188, 408, 66, 'The files that write policies', 'rules, runtime, tetragon, deny, perapp, calico, mesh…');
+    k.box(286, 304, 408, 76, 'Apply', ['builds the plan again, stops if the digest differs, writes,', 'waits until it works, and puts all back if not'], 'amber');
+    k.box(286, 442, 180, 76, 'Review', ['what is missing', 'or changed'], 'green'); k.box(514, 442, 180, 76, 'Record', ['your answers and', 'the policies']);
+    k.box(770, 62, 150, 76, 'Apps, services,', ['permissions, tools']); k.box(770, 304, 150, 76, 'Policies', ['with our label']);
+    k.arrow([[208, 100], [286, 100]], { color: 'cyan' }); k.arrow([[466, 100], [514, 100]]); k.arrow([[604, 188], [604, 138]]);
+    k.arrow([[845, 138], [845, 164], [376, 164], [376, 138]], { dash: true }); k.words(735, 157, 'reads', { size: 12.5, color: k.c.soft, anchor: 'middle' });
+    k.arrow([[208, 342], [286, 342]], { color: 'cyan' }); k.arrow([[694, 342], [770, 342]], { color: 'amber', label: 'writes' });
+    k.arrow([[604, 380], [604, 442]], { label: 'saves', at: [616, 403], anchor: 'start' }); k.arrow([[514, 480], [466, 480]]); k.arrow([[208, 480], [286, 480]], { color: 'cyan' });
+    k.arrow([[845, 380], [845, 418], [376, 418], [376, 442]], { dash: true });
   } },
 
   connections: { size: [960, 500], about: 'With deny by default, only four connections are open: visitors through the gateway to the storefront, the storefront to checkout, a connection you opened from the old worker to checkout, and checkout to one website through the egress gateway. Everything else is refused.', draw(k) {
@@ -182,7 +197,7 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
 
   watching: { size: [960, 370], about: 'The watcher compares the cluster with your saved setup every minute and hears about blocked attacks. It sends Slack or email messages, or Prometheus alerts. Prometheus also notices when the watcher itself stops.', draw(k) {
     k.area(20, 20, 660, 330, 'Your cluster');
-    k.box(48, 66, 190, 66, 'Policies and apps', 'as they are now'); k.box(48, 158, 190, 66, 'KubeArmor', 'attacks it blocked'); k.box(48, 250, 190, 66, 'Your scanner', 'new vulnerabilities');
+    k.box(48, 66, 190, 66, 'Policies and apps', 'as they are now'); k.box(48, 158, 190, 66, 'KubeArmor, Tetragon', 'attacks blocked'); k.box(48, 250, 190, 66, 'Your scanner', 'new vulnerabilities');
     k.box(316, 142, 170, 98, 'The watcher', ['compares with your', 'saved setup, each', 'minute. Only reads'], 'cyan');
     k.box(516, 258, 140, 66, 'Prometheus', 'optional', 'amber');
     for (const [y, to] of [[99, 168], [191, 191], [283, 214]]) k.arrow([[238, y], [277, y], [277, to], [316, to]]);

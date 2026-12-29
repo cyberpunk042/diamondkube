@@ -179,6 +179,8 @@ func tracingPolicies(ws []Workload, guards [][]GuardResult) []*unstructured.Unst
 	return out
 }
 
+// policy writes it for Tetragon: one hook, with one selector for each guard. A selector without an action
+// only reports.
 func (g *tracingGroup) policy() *unstructured.Unstructured {
 	hook := map[string]any{"call": startCall, "syscall": false, "message": "DiamondKube: a program that this app doesn't need",
 		"args": []any{map[string]any{"index": int64(0), "type": "linux_binprm"}}}

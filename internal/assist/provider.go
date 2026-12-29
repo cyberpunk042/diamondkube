@@ -107,6 +107,7 @@ func (s Settings) Where() string {
 // Turn is one question with its answer.
 type Turn struct{ Question, Answer string }
 
+// provider is one kind of service that has a model.
 type provider interface {
 	models(context.Context) ([]string, error)
 	// ask sends the messages, which take turns and start and end with the person. It reports
@@ -135,6 +136,7 @@ func (s Settings) provider() provider {
 	return &openAI{client(), s}
 }
 
+// claude talks to Anthropic, through its own library.
 type claude struct {
 	c anthropic.Client
 	s Settings
@@ -159,6 +161,7 @@ func (p *claude) models(ctx context.Context) (out []string, err error) {
 	return out, nil
 }
 
+// ask sends one conversation and passes on the answer as it comes.
 func (p *claude) ask(ctx context.Context, system string, messages []string, emit func(string)) (bool, error) {
 	in := anthropic.BetaMessageNewParams{
 		Model: p.s.Model, MaxTokens: 16000,
@@ -212,11 +215,13 @@ func (p *claude) stream(ctx context.Context, in anthropic.BetaMessageNewParams, 
 	return cut, said, s.Err()
 }
 
+// openAI talks to everything that copied OpenAI's API, such as a model on your own computer.
 type openAI struct {
 	c *http.Client
 	s Settings
 }
 
+// do makes one call, and turns a refusal into words for people.
 func (p *openAI) do(ctx context.Context, method, path string, in any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
@@ -288,6 +293,7 @@ func (p *openAI) models(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// ask sends one conversation and passes on the answer as it comes.
 func (p *openAI) ask(ctx context.Context, system string, messages []string, emit func(string)) (cut bool, err error) {
 	type message struct {
 		Role    string `json:"role"`

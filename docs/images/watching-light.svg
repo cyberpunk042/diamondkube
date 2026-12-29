@@ -7,8 +7,8 @@
 <text x="143" y="95.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Policies and apps</text>
 <text x="143" y="114.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">as they are now</text>
 <rect x="48" y="158" width="190" height="66" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
-<text x="143" y="187.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">KubeArmor</text>
-<text x="143" y="206.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">attacks it blocked</text>
+<text x="143" y="187.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">KubeArmor, Tetragon</text>
+<text x="143" y="206.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">attacks blocked</text>
 <rect x="48" y="250" width="190" height="66" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
 <text x="143" y="279.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Your scanner</text>
 <text x="143" y="298.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">new vulnerabilities</text>

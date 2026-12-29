@@ -186,6 +186,8 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 	return nil
 }
 
+// address is where something outside the network rules' names answers: an IP address, or a range of them, and
+// a port.
 type address struct {
 	ip   string
 	port int32
