@@ -203,11 +203,11 @@ type Plan struct {
 	GlobalWhy string `json:"globalWhy,omitempty"`
 	Whisker   string `json:"whisker,omitempty"` // shows what a trial would refuse
 	WhiskerAt string `json:"whiskerAt,omitempty"`
-	CanTry    bool   `json:"canTry,omitempty"`
-	Blocked   int    `json:"blocked"`
-	Reported  int    `json:"reported"`
-	Clean     int    `json:"clean"`
-	YAML      string `json:"yaml"`
+	CanTry    bool   `json:"canTry,omitempty"` // Calico can try the network rules out first
+	Blocked   int    `json:"blocked"`          // apps that couldn't start again
+	Reported  int    `json:"reported"`         // apps that break a rule, but may start
+	Clean     int    `json:"clean"`            // apps that break none
+	YAML      string `json:"yaml"`             // every policy, as it would be applied
 	// Digest identifies this exact plan and effect. Apply refuses any other.
 	Digest string `json:"digest"`
 
@@ -451,6 +451,8 @@ func (p *Plan) Denies(rule, ns string) bool {
 		!slices.Contains(systemNamespaces, ns) && !slices.Contains(p.audit[rule], ns)
 }
 
+// policiesFor makes Kyverno's policies for one rule: one that refuses, and one that only reports in the
+// namespaces in audit.
 func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured {
 	if c.Strictness == AuditOnly {
 		return []*unstructured.Unstructured{policy(r, c, "", "Audit", "NotIn", systemNamespaces)}

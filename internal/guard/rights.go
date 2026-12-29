@@ -60,12 +60,15 @@ type granted struct {
 
 const measuredBy = "diamondkube/measured" // on a role: the days of the log, and a fingerprint of its rules
 
+// fingerprint changes when someone changes a role after it was measured.
 func fingerprint(rules []rbacv1.PolicyRule) string {
 	b, _ := json.Marshal(rules)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
 
+// isAccount tells whether a binding is for this service account. It can name the account itself, the user
+// behind it, or a group that it's in. home is the binding's own namespace.
 func isAccount(s rbacv1.Subject, home, ns, name string) bool {
 	if s.Kind == rbacv1.GroupKind {
 		return slices.Contains([]string{"system:serviceaccounts", "system:serviceaccounts:" + ns, "system:authenticated"}, s.Name)
@@ -214,6 +217,8 @@ func (g *grants) rights(ws []Workload) []Rights {
 	return out
 }
 
+// rolesOf lists the roles of an account. One for a single namespace has its name in front. Those that
+// Kubernetes gives everyone at its start aren't listed.
 func (g *grants) rolesOf(ns, name string) (out []string) {
 	for _, b := range g.wide {
 		if b.Labels["kubernetes.io/bootstrapping"] == "" && slices.ContainsFunc(b.Subjects, func(s rbacv1.Subject) bool { return isAccount(s, "", ns, name) }) {
@@ -460,6 +465,7 @@ func (u *Usage) compare(rs []Rights) {
 	}
 }
 
+// rolesFor writes the smaller roles as YAML, with a note on how they were measured.
 func rolesFor(r *Rights, rules map[string][]rbacv1.PolicyRule, days string) string {
 	name := r.Account + "-used"
 	var out []string

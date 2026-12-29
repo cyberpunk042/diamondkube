@@ -65,6 +65,8 @@ var tools = []tool{
 var collectorImages = []string{"prometheus/prometheus", "bitnami/prometheus", "victoriametrics/vmagent", "grafana/alloy", "grafana/agent",
 	"opentelemetry-collector", "opentelemetry-collector-contrib", "opentelemetry-collector-k8s", "datadog/agent", "library/telegraf", "telegraf"}
 
+// fromImage tells whether an image is one of these, whatever its version, and also from a mirror:
+// registry.example.com/mirror/envoyproxy/envoy:v1.40 ends in envoyproxy/envoy.
 func fromImage(image string, endings []string) bool {
 	image, _, _ = strings.Cut(image, "@")
 	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
@@ -73,6 +75,7 @@ func fromImage(image string, endings []string) bool {
 	return slices.ContainsFunc(endings, func(e string) bool { return image == e || strings.HasSuffix(image, "/"+e) })
 }
 
+// images lists the images of an app's own containers.
 func images(w Workload) (out []string) {
 	l, _, _ := unstructured.NestedSlice(w.Pod, "spec", "containers")
 	for _, c := range l {
@@ -101,6 +104,7 @@ type need struct {
 	ports   []any // none means all
 }
 
+// needs notes that the tools in a namespace connect to something. The first reason stays.
 func (n *Network) needs(ns string, x need) {
 	if !slices.ContainsFunc(n.tools[ns].needs, func(y need) bool { return y.to == x.to }) {
 		t := n.tools[ns]
@@ -322,6 +326,7 @@ func quietOperator(w Workload) bool {
 	return t != nil && t.name == prometheus && slices.Contains([]string{"Prometheus", "PrometheusAgent", "Alertmanager"}, w.Operator)
 }
 
+// metricsFrom notes why Prometheus reads something in a namespace. A sure reason stays.
 func (n *Network) metricsFrom(ns, why string, sure bool) {
 	if !n.metrics[ns].sure {
 		n.metrics[ns] = metrics{why, sure}
@@ -342,6 +347,7 @@ func (n *Network) allowMetrics(ns string) (*Opening, *unstructured.Unstructured)
 		"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"}, "ingress": []any{map[string]any{"from": []any{fromSpaces(from)}}}})
 }
 
+// fromSpaces is the part of a network rule that names whole namespaces.
 func fromSpaces(from []string) map[string]any {
 	var values []any
 	for _, f := range from {

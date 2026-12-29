@@ -90,7 +90,7 @@ type view struct {
 	ws     []Workload
 	spaces []string // namespaces with apps
 	ns     map[string]corev1.Namespace
-	saved  bool
+	saved  bool // this cluster has a saved setup
 }
 
 // Diamond judges every facet. It only reads. saved tells whether this cluster has a saved setup.
@@ -147,6 +147,7 @@ func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, err
 	return d, v, nil
 }
 
+// ready reads what the list for production needs, and judges it.
 func (c *Cluster) ready(ctx context.Context) ([]Ready, error) {
 	nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -209,6 +210,7 @@ func (c *Cluster) pages(ctx context.Context, gvr schema.GroupVersionResource, si
 	}
 }
 
+// appNames is a short list for a sentence.
 func appNames(ws []Workload) string {
 	var s []string
 	for _, w := range ws {
@@ -249,6 +251,8 @@ const (
 	policiesChartFor     = "v1.20."
 )
 
+// policiesCommand is the helm command for Kyverno's standard policies. For a Kyverno that we tested, it names
+// the version of the chart that belongs to it.
 func policiesCommand(verb, kyverno, extra string) string {
 	version := ""
 	if strings.HasPrefix(kyverno, policiesChartFor) {
@@ -321,6 +325,8 @@ func leftOut(chart map[string]unstructured.Unstructured) map[string]bool {
 	return out
 }
 
+// leaveOut is the part of that command for namespaces whose apps need the node. already are those that the
+// chart leaves out now: helm replaces the whole list, so they have to be in it again.
 func leaveOut(atNode map[string][]string, already map[string]bool) string {
 	all := maps.Clone(already)
 	for ns := range atNode {
@@ -1491,6 +1497,9 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 			f.say(Gap, "Nothing checks by itself. You only find out when you run the check.")
 			f.Next = &Step{Text: "Start the watcher in the last step of the wizard. It tells you by Slack, by email, or through Prometheus.", Wizard: true}
 		}
+		return nil
+	case s.Starting && s.Problem == "":
+		f.say(Info, "The watcher is starting. Its first check isn't done yet.")
 		return nil
 	case !s.Running:
 		f.say(Gap, "The watcher isn't working. %s", s.Problem)

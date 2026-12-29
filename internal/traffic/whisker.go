@@ -26,7 +26,7 @@ const (
 	whiskerDelay = 45 * time.Second
 )
 
-// whiskerFlow is one line of Whisker's answer.
+// whiskerFlow is one line of Whisker's answer. FromIn is the namespace of From, and FromIs are its labels.
 type whiskerFlow struct {
 	End      time.Time `json:"end_time"`
 	Action   string    `json:"action"`
@@ -70,6 +70,7 @@ func (w Whisker) Listen(ctx context.Context, since time.Time, tell func(Report))
 	}
 }
 
+// list asks for all the flows since a moment.
 func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/whisker-backend/flows?startTimeGte=%d", w.URL, since.Unix()), nil)
 	if err != nil {
@@ -93,6 +94,7 @@ func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, erro
 	return out.Items, nil
 }
 
+// fromWhisker translates one flow. It's nil for protocols without ports, such as ping.
 func fromWhisker(x whiskerFlow) *Flow {
 	p := strings.ToLower(x.Protocol)
 	if (p != "tcp" && p != "udp") || x.Port == 0 {
@@ -101,6 +103,7 @@ func fromWhisker(x whiskerFlow) *Flow {
 	return &Flow{At: x.End, From: calicoSide(x.From, x.FromIn, x.FromIs), To: calicoSide(x.To, x.ToIn, x.ToIs), Port: x.Port, UDP: p == "udp", Refused: x.Action == "Deny"}
 }
 
+// calicoSide says who one end is. Calico writes the names of similar pods as one, with a star at the end.
 func calicoSide(name, ns, l string) Side {
 	if ns != "" && ns != "-" {
 		s := Side{Namespace: ns, Labels: appLabels(strings.FieldsFunc(l, func(r rune) bool { return r == '|' || r == ',' }))}

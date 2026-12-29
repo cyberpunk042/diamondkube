@@ -53,6 +53,7 @@ func (l Link) caller() string {
 	return "every app in " + l.From
 }
 
+// appInWords writes shop/Deployment/web as "web in shop".
 func appInWords(id string) string {
 	p := strings.SplitN(id, "/", 3)
 	return p[len(p)-1] + " in " + p[0]

@@ -3,6 +3,7 @@
 // What the cluster's network reported over some days, next to what the apps' settings say.
 const learn = { seen: null, problem: '' };
 
+// Fetches what was learned so far. The preview doesn't need it, so an error is only shown here.
 const loadLearned = async () => {
   if (!linkable()) return;
   learn.problem = '';
@@ -14,6 +15,7 @@ const span = h => h < 1 / 60 ? 'less than a minute' : h < 1 ? count(Math.round(h
 const since = t => { const h = (Date.now() - new Date(t)) / 36e5; return h < 1 / 30 ? 'just now' : span(h) + ' ago'; };
 const terminal = s => `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(s)}</pre>`;
 
+// The panel on step 4: start to learn, see how it goes, or look at the results.
 function learned() {
   if (!linkable()) return '';
   const s = learn.seen, on = s && (s.installed || s.since), start = s && s.network === 'Cilium' && !s.why;
@@ -29,6 +31,7 @@ function learned() {
     ${s?.since ? results(s) : ''}</div>`;
 }
 
+// Connections and places that no rule allows yet. You decide about each one.
 function results(s) {
   const fresh = s.links.filter(l => !isAllowed(l)), odd = fresh.filter(l => l.refused), quiet = s.heard < 24;
   const allowed = x => [x.site, ...(x.names || [])].some(v => sitesAt(x.app).includes(v)), places = s.places.filter(x => !allowed(x));

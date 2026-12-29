@@ -58,6 +58,7 @@ var systemParts = []systemPart{
 	{"Istio's ztunnel", [2]string{"app", "ztunnel"}, []string{}, nil},
 }
 
+// partOf finds the known part of a cluster that has these labels. It's nil for all others.
 func partOf(l map[string]string) *systemPart {
 	for i, p := range systemParts {
 		if v, ok := l[p.label[0]]; ok && (v == p.label[1] || p.label[1] == "") {
@@ -255,6 +256,7 @@ func (n *Network) worldPorts(ns string, p *systemPart) []int32 {
 	return slices.Compact(out)
 }
 
+// numbered writes ports for people: port 53, or ports 53 and 9153.
 func numbered(ports []int32) string {
 	var l []string
 	for _, p := range ports {
@@ -266,6 +268,7 @@ func numbered(ports []int32) string {
 	return "ports " + strings.Join(l, " and ")
 }
 
+// inWords says where a part of the cluster may still connect to.
 func (n *Network) inWords(ns string, p *systemPart) []string {
 	out := []string{}
 	for _, need := range p.needs {
@@ -284,6 +287,7 @@ func (n *Network) inWords(ns string, p *systemPart) []string {
 	return out
 }
 
+// nameServers are the ports that the cluster's name servers ask others on. It's 53 if we don't know better.
 func (n *Network) nameServers() []int32 {
 	if len(n.dnsPorts) == 0 {
 		return []int32{53}

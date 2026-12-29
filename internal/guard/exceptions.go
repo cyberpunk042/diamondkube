@@ -98,6 +98,7 @@ func repository(image string) string {
 	return image
 }
 
+// open tells whether the name of an image is only the start of several.
 func open(image string) bool { return strings.HasSuffix(image, "/") || strings.HasSuffix(image, "-") }
 
 // covers recognises an image, and returns what an exception should name.
@@ -123,6 +124,8 @@ func (t nodeTool) covers(image string) string {
 	return ""
 }
 
+// everyImage lists the images of all containers, also of those that a mesh adds. An exception must cover all
+// of them, or an attacker would only have to add one.
 func everyImage(w Workload) (out []string) {
 	for _, k := range []string{"containers", "initContainers"} {
 		l, _, _ := unstructured.NestedSlice(w.Full(), "spec", k)
@@ -133,6 +136,7 @@ func everyImage(w Workload) (out []string) {
 	return out
 }
 
+// repositories are an app's images without their versions.
 func repositories(w Workload) []string {
 	out := []string{}
 	for _, i := range everyImage(w) {
@@ -149,6 +153,7 @@ func account(w Workload) string {
 	return "default"
 }
 
+// nodeToolOf finds the well-known tool that an app is, by its first image. It's nil for all others.
 func nodeToolOf(w Workload) *nodeTool {
 	if l := images(w); len(l) > 0 {
 		for i := range nodeTools {
@@ -255,6 +260,7 @@ var (
 	imageName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$`)
 )
 
+// validate refuses exceptions that are wider than they look, or that nobody could explain later.
 func (x Exception) validate() error {
 	bad := func(what string) error { return fmt.Errorf("an exception has %s", what) }
 	switch {
@@ -284,6 +290,7 @@ func (x Exception) over(now time.Time) bool {
 	return x.Until != "" && x.Until < now.UTC().Format(dateOnly)
 }
 
+// match tells whether an exception is for this app. Every one of its images has to be covered.
 func (x Exception) match(w Workload) bool {
 	return x.Namespace == w.Namespace && x.Account == account(w) && !slices.ContainsFunc(everyImage(w), func(i string) bool {
 		return !slices.ContainsFunc(x.Images, func(allowed string) bool {

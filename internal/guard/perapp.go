@@ -29,6 +29,7 @@ const NetworkApp = "App"
 
 const appPrefix = policyPrefix + "app-"
 
+// denies tells whether what isn't allowed is refused.
 func (c Choices) denies() bool { return c.Network == NetworkDeny || c.Network == NetworkApp }
 
 // Link is a connection that a person allowed or DiamondKube saw. Apps are written as namespace/kind/name.
@@ -51,6 +52,7 @@ func (l Link) validate() error {
 	return nil
 }
 
+// tidyLinks sorts the connections and drops double ones, so that the same choices always give the same plan.
 func tidyLinks(in []Link) []Link {
 	out := slices.Clone(in)
 	slices.SortFunc(out, func(a, b Link) int {
@@ -59,6 +61,7 @@ func tidyLinks(in []Link) []Link {
 	return slices.CompactFunc(out, func(a, b Link) bool { return a.From == b.From && a.To == b.To && a.Port == b.Port })
 }
 
+// id is how choices and links name an app: shop/Deployment/web.
 func (w Workload) id() string { return w.Namespace + "/" + w.Kind + "/" + w.Name }
 
 // AppNetwork is the preview of one app's own rule.
@@ -247,11 +250,13 @@ func (n *Network) notByApp(ns string, ws []Workload) string {
 	return ""
 }
 
+// fromApp is the part of a network rule that names one app.
 func fromApp(w Workload) map[string]any {
 	return map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": w.Namespace}},
 		"podSelector": map[string]any{"matchLabels": anyMap(w.Selector)}}
 }
 
+// anyMap is a map in the form that Kubernetes' library wants.
 func anyMap(l map[string]string) map[string]any {
 	out := map[string]any{}
 	for k, v := range l {

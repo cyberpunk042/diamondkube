@@ -76,6 +76,7 @@ func Fleet(ctx context.Context, kubeconfig string, contexts []string, setup *Rec
 	})
 }
 
+// seen keeps only what the view of several clusters shows.
 func (d *Diamond) seen(apps int, uid string) *Standing {
 	s := &Standing{Version: d.Version, Level: d.Level, Apps: apps, Sides: []Side{}, uid: uid}
 	for _, f := range d.Facets {
@@ -155,6 +156,7 @@ func fleet(ctx context.Context, contexts []string, look func(context.Context, st
 	return out
 }
 
+// sum orders clusters of the same level: the one with less protection comes first.
 func (s Standing) sum() (n int) {
 	for _, x := range s.Sides {
 		n += x.Level

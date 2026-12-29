@@ -1,5 +1,3 @@
-// Package traffic learns which apps really connect to each other, from what the cluster's network
-// reports: Cilium through Hubble Relay, and Calico through Whisker.
 package traffic
 
 import (
@@ -62,6 +60,8 @@ type Source interface {
 // Labels that the system puts on a pod, and that say nothing about which app it is.
 var ownLabels = regexp.MustCompile(`^(io\.cilium\.|io\.kubernetes\.|reserved:|gen:|cni:|container:)|(^|/)(job-name|controller-uid|chart|managed-by|resource-spec-hash|pod-template-hash|pod-template-generation|controller-revision-hash|pod-name|pod-index|job-completion-index|orchestrator|namespace|serviceaccount)$`)
 
+// appLabels leaves out the labels that differ between copies of one app, or that the network added. What's
+// left finds the app again. It's nil if nothing is left.
 func appLabels(l []string) map[string]string {
 	out := map[string]string{}
 	for _, s := range l {

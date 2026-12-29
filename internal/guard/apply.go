@@ -100,6 +100,7 @@ func (c *Cluster) client(o *unstructured.Unstructured) dynamic.ResourceInterface
 	return r
 }
 
+// key tells objects apart: kind/namespace/name.
 func key(o *unstructured.Unstructured) string {
 	return o.GetKind() + "/" + o.GetNamespace() + "/" + o.GetName()
 }
@@ -781,8 +782,8 @@ type Proof struct {
 	Outcome string `json:"outcome"`
 	Detail  string `json:"detail"`
 
-	policy    string
-	confirmed bool
+	policy    string // that should have stopped it
+	confirmed bool   // KubeArmor or Tetragon reported it, so nothing else stopped it
 }
 
 // compliantPod meets every rule. Attacks change exactly one thing in it.
@@ -797,6 +798,7 @@ func compliantPod() map[string]any {
 	}}}
 }
 
+// attackPod breaks one rule and follows all the others, so that a refusal can only come from that one.
 func attackPod(r Rule) map[string]any {
 	s := compliantPod()
 	r.violate(s, s["containers"].([]any)[0].(map[string]any))

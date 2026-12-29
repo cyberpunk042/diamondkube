@@ -209,6 +209,7 @@ func mentionedIn(ns string) string {
 	return " in " + ns + " mentions it."
 }
 
+// use notes that a namespace connects to a service. An empty from means everyone.
 func (n *Network) use(ns, name, from, why string) {
 	k := ns + "/" + name
 	if from != ns && !slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == from }) {
@@ -268,6 +269,7 @@ func (n *Network) registries(places []string, from, why string) {
 	}
 }
 
+// str reads text from inside an object. It's empty if it isn't there.
 func str(o map[string]any, path ...string) string {
 	s, _, _ := unstructured.NestedString(o, path...)
 	return s
@@ -778,6 +780,7 @@ func (n *Network) openings(ns string, byApp map[string]bool) ([]Opening, []*unst
 	return out, ps
 }
 
+// networkPolicy makes an ordinary network rule, with our label.
 func networkPolicy(ns, name string, spec map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": networkGVR.GroupVersion().String(), "kind": "NetworkPolicy",

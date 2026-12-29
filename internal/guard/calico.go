@@ -115,6 +115,7 @@ func refuseRest(spaces []NamespaceNetwork) ([]*unstructured.Unstructured, string
 
 const calicoLongest = 1024 // bytes in a selector
 
+// notIn is a condition in Calico's own language.
 func notIn(label string, names []string) string {
 	return label + ` not in {"` + strings.Join(names, `", "`) + `"}`
 }
@@ -154,6 +155,7 @@ func (n *Network) whisker() (command, address string) {
 	return fmt.Sprintf("kubectl port-forward -n calico-system service/whisker %d:%d", at, at), fmt.Sprintf("%s://localhost:%d", scheme, at)
 }
 
+// mayTryOut says why network rules can't only be tried out here. It's nil if they can.
 func (n *Network) mayTryOut() error {
 	switch {
 	case !n.calicoTrial:

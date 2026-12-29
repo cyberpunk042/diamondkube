@@ -1,4 +1,3 @@
-// Package web serves DiamondKube and its API on this computer only.
 package web
 
 import (
@@ -119,10 +118,12 @@ func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
 const TrafficFile = "diamondkube-traffic.json"
 
+// learned compares what the network reported with what the settings say.
 func (s *Server) learned(r *http.Request) (any, error) {
 	return s.cluster.Learned(r.Context(), filepath.Join(filepath.Dir(s.file), TrafficFile))
 }
 
+// stopLearning removes the learner from the cluster. Its notes stay, unless you want them gone too.
 func (s *Server) stopLearning(r *http.Request) (any, error) {
 	var in struct {
 		Forget bool `json:"forget"`
@@ -152,6 +153,8 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
+// allowed tells whether a request has the secret of the link. It takes the same time for every wrong one, so
+// nobody can guess it piece by piece.
 func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-DiamondKube-Token")), []byte(s.token)) == 1 {
 		return true
@@ -160,12 +163,14 @@ func (s *Server) allowed(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// fail writes an error for the page to show.
 func fail(w http.ResponseWriter, code int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 }
 
+// api is for what takes less than a minute.
 func (s *Server) api(f func(*http.Request) (any, error)) http.HandlerFunc {
 	return s.within(time.Minute, f)
 }
@@ -181,6 +186,7 @@ func (s *Server) slow(f func(*http.Request) (any, error)) http.HandlerFunc {
 	})
 }
 
+// within makes a handler: it asks for the secret, limits the time, and writes the result or the error as JSON.
 func (s *Server) within(limit time.Duration, f func(*http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.allowed(w, r) {
@@ -202,6 +208,7 @@ func (s *Server) within(limit time.Duration, f func(*http.Request) (any, error))
 	}
 }
 
+// decode reads a request. It refuses fields that don't exist: a typo must not silently mean "off".
 func decode(r *http.Request, v any) error {
 	d := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
 	d.DisallowUnknownFields()
@@ -216,6 +223,7 @@ type badInput struct{ error }
 // Is lets errors.Is recognise it as a mistake in the request.
 func (badInput) Is(target error) bool { return target == errInput }
 
+// plan computes the preview. It changes nothing.
 func (s *Server) plan(r *http.Request) (any, error) {
 	var c guard.Choices
 	if err := decode(r, &c); err != nil {
@@ -331,6 +339,7 @@ func (s *Server) assistant(r *http.Request) (any, error) {
 	return s.talk.Settings(), nil
 }
 
+// assistantModels lists the models that a service offers for your key.
 func (s *Server) assistantModels(r *http.Request) (any, error) {
 	var in assist.Settings
 	if err := decode(r, &in); err != nil {
@@ -402,6 +411,7 @@ func (s *Server) writeFixes(r *http.Request) (any, error) {
 	return fixes, nil
 }
 
+// saveFixes writes the patches for weak apps next to the saved setup. Nothing is applied.
 func (s *Server) saveFixes(*http.Request) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change or test is still running")
@@ -440,6 +450,7 @@ func (s *Server) saved(r *http.Request) (any, error) {
 	return out, nil
 }
 
+// save writes what was applied to the file, for the check later.
 func (s *Server) save(*http.Request) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change is still running")
@@ -578,6 +589,8 @@ func (s *Server) watcherTest(r *http.Request) (any, error) {
 	return map[string]any{"sent": names}, nil
 }
 
+// undoLast goes back to the rules that were there before the last change, if this program made one. The
+// watcher pauses meanwhile, so that it doesn't report the old rules as missing protection.
 func (s *Server) undoLast(r *http.Request) (any, error) {
 	return s.restore(r, func(ctx context.Context) error {
 		if !s.undo {
@@ -607,6 +620,7 @@ func (s *Server) remove(r *http.Request) (any, error) {
 	})
 }
 
+// restore does one step backwards, one at a time. It finishes even if you close the page halfway.
 func (s *Server) restore(r *http.Request, do func(context.Context) error) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change is still running")

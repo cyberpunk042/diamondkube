@@ -80,6 +80,7 @@ var (
 	doorName   = regexp.MustCompile(`^(gateway/[a-z0-9-]+|ingress)/[a-z0-9.-]+$`)
 )
 
+// validate tells why a way in can't be right, before the cluster is asked.
 func (w Way) validate() error {
 	switch {
 	case !doorName.MatchString(w.Door):
@@ -96,6 +97,7 @@ func (w Way) validate() error {
 	return nil
 }
 
+// tidyWays sorts the ways and drops double ones, so that the same choices always give the same plan.
 func tidyWays(in []Way) []Way {
 	if len(in) == 0 {
 		return nil
@@ -105,6 +107,7 @@ func tidyWays(in []Way) []Way {
 	return slices.Compact(out)
 }
 
+// name stays the same for the same way, so that applying again changes nothing.
 func (w Way) name() string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s %s %s %d", w.Door, w.Host, w.To, w.Port))
 	return wayPrefix + hex.EncodeToString(sum[:6])
@@ -177,6 +180,7 @@ func (c *Cluster) doors(ctx context.Context, n *Network) error {
 	return nil
 }
 
+// selectorOf reads which namespaces a gateway accepts. If that can't be read, it's none.
 func selectorOf(m map[string]any) labels.Selector {
 	s := &metav1.LabelSelector{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(m, s); err != nil {

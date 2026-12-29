@@ -16,22 +16,34 @@ For anyone who wants to change DiamondKube, or check what it really does. It's o
 |---|---|---|
 | [`main`](../main.go) | The commands: open, `check`, `report`, `clusters`, `export`, `watch` and `learn` | A little |
 | [`internal/guard`](../internal/guard/doc.go) | The core: reads the cluster, plans, applies, tests, checks | Yes |
-| [`internal/web`](../internal/web/server.go) | The local server, and the page in `static/` | No, it asks `guard` |
-| [`internal/traffic`](../internal/traffic/traffic.go) | Learns connections from Cilium and Calico | Only their two networks |
-| [`internal/assist`](../internal/assist/provider.go) | Talks to a language model, and cleans what goes in and out | No, on purpose |
-| [`internal/alert`](../internal/alert/alert.go) | Sends to Slack and email | No |
+| [`internal/web`](../internal/web/doc.go) | The local server, and the page in `static/` | No, it asks `guard` |
+| [`internal/traffic`](../internal/traffic/doc.go) | Learns connections from Cilium and Calico | Only their two networks |
+| [`internal/assist`](../internal/assist/doc.go) | Talks to a language model, and cleans what goes in and out | No, on purpose |
+| [`internal/alert`](../internal/alert/doc.go) | Sends to Slack and email | No |
 
-`internal/guard` is large, so [its guide](../internal/guard/doc.go) says what each file is for, and explains the words that the code uses. Read it in your terminal:
+**Each package has a guide**, in its `doc.go`. It says how the parts work together, what must never happen there, and what each file is for. Start with [the one of `internal/guard`](../internal/guard/doc.go), which also explains the words that the code uses. Read them in your terminal:
 
 ```bash
 go doc ./internal/guard
 ```
 
-And one function or type:
+To read about one function or type, also one that only its package uses:
 
 ```bash
 go doc -u ./internal/guard BuildPlan
 ```
+
+**Examples show how to call the main functions**, without a cluster. They run as tests, so they can't be out of date:
+
+| Example | It shows |
+|---|---|
+| [`BuildPlan`](../internal/guard/example_test.go) | What would happen to an app, and why |
+| [`Plan`'s digest](../internal/guard/example_test.go) | That a plan which changed since you saw it can't be applied |
+| [`WhyRefused`](../internal/guard/example_test.go) | An error from `kubectl` in plain words |
+| [`Recorder`](../internal/traffic/example_test.go) | How a thousand connections become one line |
+| [`New`](../internal/alert/example_test.go) | How a message handles text that an attacker chose |
+
+**The page** has its guide at the top of [`app.js`](../internal/web/static/app.js): one object holds the state, one function draws the page from it, and every button names its action.
 
 ## From a click to a policy
 
@@ -88,6 +100,6 @@ Each kind of thing has one list. Add an entry, run `go test ./...`, and the test
 | Decisions, without a cluster | `*_test.go` | On your computer, in seconds |
 | Real tools in real clusters | `*_cluster_test.go`, with the build tag `cluster` | In CI, one job for each combination of tools |
 | The page, clicked through in a browser | `ui/e2e*.js` | In CI, on the same clusters |
-| The code's own comments | [`docs_test.go`](../docs_test.go) | With the first kind. It fails if something that others use has no comment, or if the guide misses a file |
+| The code's own comments | [`docs_test.go`](../docs_test.go) | With the first kind. It fails if a function longer than a few lines has no comment, or a type, or a function of the page, or if a guide misses a file |
 
 [Development](development.md) has the commands.

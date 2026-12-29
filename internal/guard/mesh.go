@@ -103,6 +103,7 @@ type SharedAccount struct {
 // identity is how Istio names an app: by its account. The start is the mesh's own name, which can differ.
 func identity(w Workload) string { return "*/ns/" + w.Namespace + "/sa/" + account(w) }
 
+// fromAccounts is the part of Istio's rules that names callers by identity.
 func fromAccounts(ids ...string) []any {
 	var l []any
 	for _, s := range slices.Compact(slices.Sorted(slices.Values(ids))) {
@@ -495,6 +496,7 @@ func (n *Network) reachControl() (rules []any) {
 	return rules
 }
 
+// meshPolicy makes one of Istio's objects, with our label.
 func meshPolicy(gvr schema.GroupVersionResource, kind, ns, name string, spec map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": gvr.GroupVersion().String(), "kind": kind,
@@ -503,14 +505,17 @@ func meshPolicy(gvr schema.GroupVersionResource, kind, ns, name string, spec map
 	}}
 }
 
+// access is one of Istio's rules about who may call.
 func access(ns, name string, spec map[string]any) *unstructured.Unstructured {
 	return meshPolicy(accessGVR, "AuthorizationPolicy", ns, name, spec)
 }
 
+// encryption is one of Istio's rules about whether calls must be encrypted.
 func encryption(ns, name string, spec map[string]any) *unstructured.Unstructured {
 	return meshPolicy(encryptGVR, "PeerAuthentication", ns, name, spec)
 }
 
+// fromMesh is the part of Istio's rules that names callers by namespace. Only callers with an identity match.
 func fromMesh(spaces ...string) []any {
 	var l []any
 	for _, s := range spaces {
@@ -519,6 +524,7 @@ func fromMesh(spaces ...string) []any {
 	return []any{map[string]any{"source": map[string]any{"namespaces": l}}}
 }
 
+// selects is the part of a rule that says which pods it's for.
 func selects(l map[string]string) map[string]any {
 	m := map[string]any{}
 	for k, v := range l {
@@ -874,6 +880,8 @@ func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 // Full is the pod as it will start, with what Istio adds.
 func (w Workload) Full() map[string]any { return withAdded(w.Pod, w.Added) }
 
+// withAdded is a pod as it will really start, with the containers that a mesh adds. The app's own definition
+// stays as it is.
 func withAdded(pod map[string]any, added map[string][]any) map[string]any {
 	if len(added) == 0 {
 		return pod

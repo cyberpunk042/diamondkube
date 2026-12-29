@@ -15,6 +15,7 @@ const sitesAt = key => state.choices.sites?.[key] || [];
 
 const siteButton = (key, s, on) => `<button data-do="site" data-ns="${esc(key)}" data-site="${esc(s)}" aria-label="${on ? 'Stop allowing' : 'Allow'} ${esc(s)}" class="btn-soft !py-1.5 max-w-full break-all">${on ? '✕' : '+'} ${esc(s)}</button>`;
 
+// The field for a place outside the cluster.
 function siteBox(key) {
   const example = state.plan.byName ? 'api.example.com, *.example.com or 203.0.113.7:5432' : '203.0.113.7:5432 or 203.0.113.0/24';
   return `<div class="flex flex-wrap items-end gap-2 mt-3"><label class="block text-xs text-slate-400 min-w-0 flex-1">Allow a place outside the cluster, such as ${example}
@@ -35,11 +36,13 @@ function eachApp(n) {
 // Every connection between two sides that a person wants, and what it means here.
 const linkable = () => ['Separate', 'Deny', 'App'].includes(state.choices.network) || state.choices.mesh !== 'Off';
 
+// One connection, with a button to allow or close it.
 function linkRow(l, on, notes) {
   return `<li class="py-2.5"><div class="flex flex-wrap items-center justify-between gap-2"><span class="text-sm min-w-0 break-words text-slate-100">${esc(appOf(l.from))} → ${esc(appOf(l.to))}, port ${l.port}</span>
     <button data-do="link" data-from="${esc(l.from)}" data-to="${esc(l.to)}" data-port="${l.port}" data-seen="${l.seen ? 1 : ''}" class="btn-soft !py-1.5">${on ? 'Close it' : 'Allow it'}</button></div>${notes || ''}</li>`;
 }
 
+// The panel on step 4 where you open a connection between any two apps.
 function links() {
   if (!linkable()) return '';
   const p = state.plan, spaces = [...new Set(p.results.map(w => w.namespace))].sort(), ids = p.results.map(w => ({ id: `${w.namespace}/${w.kind}/${w.name}`, ports: w.ports || [] })).sort((a, b) => appOf(a.id).localeCompare(appOf(b.id)));
@@ -84,6 +87,7 @@ function seen() {
       ${f.blind.length ? `<p class="text-sm text-amber-200 mt-3">We couldn’t look inside ${esc(f.blind.map(appOf).join(', '))}, because there’s no <span class="font-mono">cat</span> in the image.</p>` : ''}` : ''}</div>`;
 }
 
+// Changes a list of what you allow. One that the server refuses isn't kept.
 function setLinks(l, what = 'links') {
   const before = state.choices[what], keep = state.picked;
   state.choices[what] = l;

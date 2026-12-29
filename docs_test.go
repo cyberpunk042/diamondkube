@@ -7,12 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 // Longer functions than this need a comment, also when only their own package uses them.
-const explainAfter = 25
+const explainAfter = 5
 
 // Everything that another package can use, every type, every long function and every package says what
 // it's for. And the guide in internal/guard/doc.go knows every file.
@@ -76,6 +77,30 @@ func TestCodeIsExplained(t *testing.T) {
 	for dir, ok := range explained {
 		if !ok {
 			t.Errorf("the package in %s has no comment", dir)
+		}
+	}
+}
+
+// The same for the page: every file says what it's for, and so does every function.
+func TestPageIsExplained(t *testing.T) {
+	files, err := filepath.Glob("internal/web/static/*.js")
+	if err != nil || len(files) == 0 {
+		t.Fatal("no scripts found:", err)
+	}
+	function := regexp.MustCompile(`^(?:async )?function (\w+)`)
+	for _, name := range files {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(b), "'use strict';\n\n// ") {
+			t.Errorf("%s doesn't start with 'use strict' and what it's for", name)
+		}
+		lines := strings.Split(string(b), "\n")
+		for i, l := range lines {
+			if m := function.FindStringSubmatch(l); m != nil && !strings.HasPrefix(lines[i-1], "// ") {
+				t.Errorf("%s:%d: %s has no comment", name, i+1, m[1])
+			}
 		}
 	}
 }

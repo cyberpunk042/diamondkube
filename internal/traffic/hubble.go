@@ -109,6 +109,7 @@ func (h Hubble) Listen(ctx context.Context, since time.Time, tell func(Report)) 
 	}
 }
 
+// relayError keeps only the message of a gRPC error, and names the relay that it came from.
 func relayError(at string, err error) error {
 	if s, ok := status.FromError(err); ok && s.Code() != codes.OK {
 		if s.Code() == codes.Canceled {
@@ -119,6 +120,7 @@ func relayError(at string, err error) error {
 	return fmt.Errorf("Hubble Relay at %s: %w", at, err) //nolint:staticcheck // it's a name
 }
 
+// fromHubble translates one flow. It's nil for what no network rule could allow or refuse.
 func fromHubble(f *hubble.Flow) *Flow {
 	out := &Flow{At: f.Time.AsTime(), From: hubbleSide(f.Source, f.IP.GetSource()), To: hubbleSide(f.Destination, f.IP.GetDestination()), Refused: f.Verdict == dropped}
 	if out.Refused && !slices.Contains(byPolicy, f.DropReasonDesc) {
@@ -137,6 +139,7 @@ func fromHubble(f *hubble.Flow) *Flow {
 	return out
 }
 
+// hubbleSide says who one end is. Cilium has names of its own, such as reserved:world, for what isn't a pod.
 func hubbleSide(e *hubble.Endpoint, ip string) Side {
 	s := Side{Namespace: e.GetNamespace(), Labels: appLabels(e.GetLabels()), Address: ip}
 	if s.Namespace != "" {

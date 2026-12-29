@@ -240,6 +240,7 @@ func (c *Cluster) TrafficIn(ctx context.Context, path string) (TrafficFile, erro
 	return TrafficFile{path, id}, err
 }
 
+// learnerParts are the objects of the learner, with its image and the address that it listens to.
 func learnerParts(image, relay string) ([]*unstructured.Unstructured, error) {
 	var out []*unstructured.Unstructured
 	d := yamlutil.NewYAMLOrJSONDecoder(bytes.NewReader(learnerYAML), 4096)

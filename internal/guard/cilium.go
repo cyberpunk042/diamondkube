@@ -97,6 +97,7 @@ func (n *Network) useCilium(x *cilium) {
 	}
 }
 
+// settings finds the ones that make Cilium ignore rules, or that it lacks for ours.
 func (x *cilium) settings(s map[string]string) {
 	switch {
 	case s["enable-policy"] == "never":
@@ -125,6 +126,7 @@ func canRefuseOne(crd map[string]any) bool {
 	})
 }
 
+// ciliumPolicy makes a rule for every pod in a namespace.
 func ciliumPolicy(ns, name string, spec map[string]any) *unstructured.Unstructured {
 	spec["endpointSelector"] = map[string]any{}
 	// Closing a namespace is the ordinary rules' work. These only add to them.
@@ -136,6 +138,7 @@ func ciliumPolicy(ns, name string, spec map[string]any) *unstructured.Unstructur
 	}}
 }
 
+// refuseCloud closes the address where clouds hand out credentials, whatever else is open.
 func refuseCloud(ns string) *unstructured.Unstructured {
 	return ciliumPolicy(ns, cloudPolicy, map[string]any{"egressDeny": []any{map[string]any{"toCIDR": []any{cloudAddress + "/32", cloudAddress6 + "/128"}}}})
 }
@@ -203,6 +206,7 @@ func (n *Network) always(api bool) (rules []any) {
 	return rules
 }
 
+// toKubernetes opens the way to Kubernetes' API, wherever it runs.
 func (n *Network) toKubernetes() map[string]any {
 	var ports []any
 	seen := map[int32]bool{}
@@ -271,6 +275,7 @@ func siteAddress(s string) (netip.Prefix, int32, bool) {
 	return p.Masked(), int32(n), err == nil && n > 0
 }
 
+// validSite tells why something can't be opened: it isn't a website or an address, or it's far too much.
 func validSite(s string) error {
 	if p, _, ok := siteAddress(s); ok {
 		switch {
@@ -295,6 +300,8 @@ func (n *Network) allowSites(ns string, sites []string) *unstructured.Unstructur
 	return ciliumPolicy(ns, sitesPolicy, map[string]any{"egress": n.toSites(sites)})
 }
 
+// toSites opens websites by name. Cilium learns their addresses from the answers of the name servers, so it
+// has to read those too. That's why the first rule is about names.
 func (n *Network) toSites(sites []string) (rules []any) {
 	for _, k := range n.dns {
 		s := n.services[k]
@@ -364,6 +371,7 @@ func (n *Network) onCilium(w Workload, names []string) *unstructured.Unstructure
 	return o
 }
 
+// ciliumPods finds an app's pods the way Cilium does, which writes where each label comes from.
 func ciliumPods(w Workload) map[string]any {
 	match := map[string]any{}
 	for k, v := range w.Selector {

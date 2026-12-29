@@ -98,6 +98,7 @@ func (s *scans) of(image string) *scan {
 	return s.by[x]
 }
 
+// add keeps the newest scan of an image. It can be found by its name and by its exact content.
 func (s *scans) add(x *scan) {
 	for _, k := range []string{x.image, x.digest} {
 		if old := s.by[k]; k != "" && (old == nil || old.at.Before(x.at)) {
@@ -117,6 +118,7 @@ func (s *scans) each(f func(*scan)) {
 	}
 }
 
+// scanner names the one that this cluster has. It's empty without one.
 func (c *Cluster) scanner() string {
 	switch {
 	case c.serves(trivyGVR):
@@ -197,6 +199,7 @@ func (x *scan) sum(l []found, k *KEV) {
 	slices.SortFunc(x.holes, func(a, b Hole) int { return cmp.Or(-strings.Compare(a.Added, b.Added), strings.Compare(a.ID, b.ID)) })
 }
 
+// trivyReport reads one report of Trivy Operator.
 func trivyReport(o *unstructured.Unstructured, k *KEV) *scan {
 	get := func(path ...string) string {
 		s, _, _ := unstructured.NestedString(o.Object, append([]string{"report"}, path...)...)
@@ -411,11 +414,13 @@ func (c *Cluster) scanJobs(ctx context.Context, deps []appsv1.Deployment) (out [
 	return out, nil
 }
 
+// isScan recognises the scanner's own jobs. They come and go, and aren't your apps.
 func isScan(w Workload) bool { return w.Name == scanJob && w.Operator == trivyOperator }
 
 // scannable leaves out the scans themselves, which the scanner doesn't scan.
 func scannable(ws []Workload) []Workload { return slices.DeleteFunc(slices.Clone(ws), isScan) }
 
+// risks puts the scans next to the apps. An app only counts as scanned when all its images are.
 func (s *scans) risks(ws []Workload) []AppRisk {
 	out := []AppRisk{}
 	for _, w := range ws {

@@ -50,10 +50,12 @@ var (
 	clusterPrefixes = []string{"calico-", "cilium", "gke-", "gmp-", "kube-", "linkerd", "openshift-"}
 )
 
+// clusterSpace tells whether a namespace belongs to the cluster itself. Closing one of those can stop everything.
 func clusterSpace(ns string) bool {
 	return slices.Contains(clusterSpaces, ns) || ns == "openshift" || slices.ContainsFunc(clusterPrefixes, func(p string) bool { return strings.HasPrefix(ns, p) })
 }
 
+// ours tells whether we made an object, or Kyverno did for us. Its name proves nothing: anyone can use that.
 func ours(o interface{ GetLabels() map[string]string }) bool {
 	l := o.GetLabels()
 	return l[managedByLabel] == managedBy || l[generatedBy] == newSpaces
@@ -193,6 +195,7 @@ type address struct {
 	port int32
 }
 
+// cidr writes a single address as a range that holds only itself.
 func (a address) cidr() string {
 	if strings.Contains(a.ip, "/") { // it can be a range too
 		return a.ip
@@ -203,6 +206,7 @@ func (a address) cidr() string {
 	return a.ip + "/32"
 }
 
+// block is a range of addresses in a network rule, with holes in it if you like.
 func block(cidr string, except ...any) map[string]any {
 	b := map[string]any{"cidr": cidr}
 	if len(except) > 0 {
@@ -351,6 +355,7 @@ func outside(ports []any) map[string]any {
 	return r
 }
 
+// denyAll closes a namespace. in says whether that's for both ways, or only for what goes out.
 func denyAll(ns string, in bool) *unstructured.Unstructured {
 	types := []any{"Ingress", "Egress"}
 	if !in {
@@ -416,6 +421,7 @@ func (n *Network) forNewNamespaces(byApp bool) (*unstructured.Unstructured, erro
 	}}, nil
 }
 
+// celString puts text into an expression of Kubernetes' rule language, so that it can't end the string.
 func celString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

@@ -1,4 +1,3 @@
-// Package alert sends short messages to people, through Slack or by email with Resend.
 package alert
 
 import (
@@ -75,6 +74,8 @@ func tidy(s string, most int) string {
 	return s
 }
 
+// text writes the items as plain lines. change escapes what the service would read as formatting, so that
+// the name of an app can't become a link.
 func (m Message) text(change func(string) string, bold, bullet string) string {
 	var b strings.Builder
 	for _, x := range m.Items {

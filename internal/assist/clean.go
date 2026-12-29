@@ -25,6 +25,7 @@ const removed = "(removed: it looked like a secret)"
 
 var digest = regexp.MustCompile(`@?sha256:[a-f0-9]{64}`)
 
+// scrub takes out what looks like a secret. It would rather take out too much.
 func scrub(s string) string {
 	s = digest.ReplaceAllString(s, "") // it says nothing to a reader, and looks like a secret
 	for _, r := range secrets {
@@ -48,9 +49,9 @@ func visible(s string) string {
 
 // mask swaps a cluster's own names for numbers, and back.
 type mask struct {
-	to   map[string]string
-	from []string
-	long []string // longest first
+	to   map[string]string // name → number
+	from []string          // number → name, starting at 1
+	long []string          // longest first
 }
 
 var (
@@ -61,6 +62,8 @@ var (
 	imageAt = regexp.MustCompile(`\b[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?/[a-z0-9][A-Za-z0-9._/@:-]*[A-Za-z0-9]`)
 )
 
+// newMask gives each name a number, in the order they come in: name-1, name-2. Longer names are tried first,
+// so that shop-api isn't read as shop.
 func newMask(names []string) *mask {
 	m := &mask{to: map[string]string{}}
 	for _, n := range names {
@@ -76,6 +79,7 @@ func newMask(names []string) *mask {
 	return m
 }
 
+// word hides one word, and tells whether it was a name. A pod keeps the number of its app: name-3-….
 func (m *mask) word(s string) (string, bool) {
 	low := strings.ToLower(s)
 	if a := m.to[low]; a != "" {
@@ -125,6 +129,7 @@ func (m *mask) hide(s string) string {
 	return address.ReplaceAllString(s, "(an address)")
 }
 
+// dots hides each part of an address such as api.shop.svc.
 func (m *mask) dots(s string) string {
 	parts := strings.Split(s, ".")
 	for i, p := range parts {
@@ -178,15 +183,17 @@ var Places = []string{"permissions", "starting", "network", "running", "images",
 type cleaner struct {
 	mask  *mask // nil if names aren't hidden
 	emit  func(string)
-	rest  string
-	fence bool
-	think bool
-	left  string // the last remark, so that it isn't repeated for every line
-	size  int
-	see   []string
-	short bool // the answer was cut off
+	rest  string   // the start of a line that isn't complete yet
+	fence bool     // inside a block of code
+	think bool     // inside what the model wrote while thinking
+	left  string   // the last remark, so that it isn't repeated for every line
+	size  int      // of what was passed on
+	see   []string // the pages that it points to
+	short bool     // the answer was cut off
 }
 
+// write takes the answer in whatever pieces it arrives. Only whole lines are judged, because half a link or
+// half a command looks harmless.
 func (c *cleaner) write(s string) {
 	c.rest += s
 	for {
@@ -204,6 +211,7 @@ func (c *cleaner) write(s string) {
 	}
 }
 
+// end cleans the last line, which may have no line's end.
 func (c *cleaner) end() {
 	if c.rest != "" {
 		c.line(c.rest)
@@ -211,6 +219,7 @@ func (c *cleaner) end() {
 	}
 }
 
+// say passes a clean line on, until the answer has reached its longest.
 func (c *cleaner) say(s string) {
 	if c.short {
 		return
@@ -223,6 +232,7 @@ func (c *cleaner) say(s string) {
 	c.emit(s + "\n")
 }
 
+// instead writes a remark in place of what was left out, once for several lines in a row.
 func (c *cleaner) instead(s string) {
 	if c.left != s {
 		c.left = s

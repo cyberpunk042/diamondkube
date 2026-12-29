@@ -72,11 +72,13 @@ type netRules struct {
 	cloudShut map[string]bool
 }
 
+// matches tells whether a selector picks these labels. One that can't be read picks nothing.
 func matches(s *metav1.LabelSelector, l labels.Set) bool {
 	x, err := metav1.LabelSelectorAsSelector(s)
 	return err == nil && x.Matches(l)
 }
 
+// inBlock tells whether an address is in a rule's range, and not in one of its holes.
 func inBlock(b *networkingv1.IPBlock, ip netip.Addr) bool {
 	p, err := netip.ParsePrefix(b.CIDR)
 	if err != nil || !p.Contains(ip) {
@@ -106,6 +108,8 @@ func (r *netRules) peer(ps []networkingv1.NetworkPolicyPeer, home string, x podN
 	})
 }
 
+// portIn tells whether a rule's list of ports has this one. No list means every port, and a name means
+// whatever the pod calls that.
 func portIn(ps []networkingv1.NetworkPolicyPort, x podNet, protocol corev1.Protocol, port int32) bool {
 	return len(ps) == 0 || slices.ContainsFunc(ps, func(p networkingv1.NetworkPolicyPort) bool {
 		if p.Protocol != nil && *p.Protocol != protocol || p.Protocol == nil && protocol != corev1.ProtocolTCP {
@@ -146,6 +150,8 @@ func (r *netRules) out(from, to podNet, protocol corev1.Protocol, port int32) bo
 	return !limited
 }
 
+// in tells whether the receiving side lets a connection in. Without any rule for a pod, everything may.
+// Once there is one, only what some rule allows.
 func (r *netRules) in(from, to podNet, protocol corev1.Protocol, port int32) bool {
 	if to.host || from.host {
 		return true // a node may always connect to its own pods
@@ -273,8 +279,10 @@ var powers = []power{
 	{"Control the nodes %s", []string{"get", "create", "update", "patch", "delete"}, []string{"/nodes/proxy"}},
 }
 
+// has knows that a star means everything.
 func has(l []string, want string) bool { return slices.Contains(l, want) || slices.Contains(l, "*") }
 
+// in tells whether a permission holds this power.
 func (p power) in(x rbacv1.PolicyRule) bool {
 	return slices.ContainsFunc(p.verbs, func(v string) bool { return has(x.Verbs, v) }) &&
 		slices.ContainsFunc(p.resources, func(k string) bool {
@@ -524,6 +532,7 @@ func bySpace(pods []corev1.Pod) map[string][]corev1.Pod {
 	return out
 }
 
+// netOf collects what network rules look at: an app's labels, ports, and the addresses of its pods.
 func netOf(w Workload, pods []corev1.Pod) (podNet, error) {
 	var spec corev1.PodSpec
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(w.Full()["spec"].(map[string]any), &spec); err != nil {

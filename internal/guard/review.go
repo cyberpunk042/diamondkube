@@ -561,6 +561,7 @@ func letsOut(p networkingv1.NetworkPolicy) bool {
 	})
 }
 
+// spacesWith are the namespaces where the setup has a network rule with one of these names.
 func spacesWith(saved map[string]*unstructured.Unstructured, names ...string) []string {
 	out := map[string]bool{}
 	for _, o := range saved {
@@ -600,6 +601,7 @@ func loosens(p networkingv1.NetworkPolicy) (in, cloud bool) {
 	return in && covers(networkingv1.PolicyTypeIngress, true), cloud && covers(networkingv1.PolicyTypeEgress, len(p.Spec.Egress) > 0)
 }
 
+// reaches tells whether a range lets a connection to this address through.
 func reaches(b networkingv1.IPBlock, address string) bool {
 	has := func(cidr string) bool {
 		n, err := netip.ParsePrefix(cidr)
@@ -654,10 +656,13 @@ func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured,
 	return out, nil
 }
 
+// exceptionRecord is what a saved setup keeps of an exception.
 func exceptionRecord(o *unstructured.Unstructured) map[string]any {
 	return map[string]any{"namespace": o.GetNamespace(), "name": o.GetName(), "spec": o.Object["spec"]}
 }
 
+// reviewExceptions looks for exceptions of Kyverno that take pods out of our rules, and weren't there when you
+// saved. The policy itself looks untouched then.
 func (c *Cluster) reviewExceptions(ctx context.Context, v *Review, r *Record, saved map[string]*unstructured.Unstructured) error {
 	l, err := c.exceptions(ctx)
 	if err != nil {
@@ -684,6 +689,7 @@ func (c *Cluster) reviewExceptions(ctx context.Context, v *Review, r *Record, sa
 	return nil
 }
 
+// trialTip says how to see what rules would do that are only being tried out.
 func trialTip(n *Network) string {
 	const tip = "They refuse nothing yet."
 	if n == nil {
@@ -890,6 +896,7 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 	}
 }
 
+// openingWhy finds the reason that a plan gives for opening a service.
 func openingWhy(p *Plan, ns, service string) string {
 	for _, n := range p.Network {
 		for _, o := range n.Open {
@@ -901,6 +908,7 @@ func openingWhy(p *Plan, ns, service string) string {
 	return ""
 }
 
+// blocks tells whether one of Kyverno's policies refuses, and doesn't only report.
 func blocks(o *unstructured.Unstructured) bool {
 	a, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "validationActions")
 	return slices.Contains(a, "Deny")
@@ -917,6 +925,7 @@ func plain(v any) any {
 	return out
 }
 
+// same compares two objects by what they say. The cluster and a file write numbers differently.
 func same(a, b any) bool { return reflect.DeepEqual(plain(a), plain(b)) }
 
 // diff lists what changed between two values, in words.

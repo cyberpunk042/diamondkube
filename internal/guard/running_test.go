@@ -1,12 +1,16 @@
 package guard
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+
+	mail "github.com/cyberpunk042/diamondkube/internal/alert"
 )
 
 // An app in a namespace that someone is deleting goes away by itself, so our rules didn't break it.
@@ -25,5 +29,44 @@ func TestDeletedAppsArentBroken(t *testing.T) {
 	}
 	if _, there := apps["old/web"]; there || !apps["shop/web"] || len(apps) != 2 {
 		t.Error(apps)
+	}
+}
+
+// Someone just clicked "Start the watcher". Its first check takes a moment, and its first message is noted
+// before it's sent. Neither is a problem yet.
+func TestWatcherJustStarted(t *testing.T) {
+	now := time.Now()
+	state := func(started, checked, message time.Time) *WatcherState {
+		n := Notes{Checked: checked}
+		if !message.IsZero() {
+			n.Waiting = []mail.Message{{At: message}}
+		}
+		b, err := json.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &Cluster{kube: kubefake.NewClientset(
+			&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: WatcherNotes, Namespace: WatcherSpace}, Status: appsv1.DeploymentStatus{ReadyReplicas: 1,
+				Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, LastUpdateTime: metav1.NewTime(started)}}}},
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: WatcherNotes, Namespace: WatcherSpace}, Data: map[string]string{notesKey: string(b)}},
+		)}
+		s, err := c.WatcherState(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	old, just := now.Add(-time.Hour), now.Add(-2*time.Second)
+	if s := state(just, time.Time{}, time.Time{}); !s.Starting || s.Problem != "" || s.Running {
+		t.Errorf("just started: %+v", s)
+	}
+	if s := state(old, time.Time{}, time.Time{}); s.Starting || s.Problem == "" {
+		t.Errorf("it never checked anything in an hour: %+v", s)
+	}
+	if s := state(just, just, just); !s.Running || s.Starting || s.Waiting != 0 || s.Told {
+		t.Errorf("its first message is on its way: %+v", s)
+	}
+	if s := state(old, just, old); s.Waiting != 1 {
+		t.Errorf("a message can't be sent for an hour: %+v", s)
 	}
 }

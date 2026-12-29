@@ -561,6 +561,7 @@ type execResult struct {
 	err         error
 }
 
+// reason is why a command didn't work, as far as anyone said.
 func (r execResult) reason() string {
 	s := strings.TrimSpace(r.stderr)
 	if r.err != nil {
@@ -569,13 +570,9 @@ func (r execResult) reason() string {
 	return s
 }
 
-func shorten(s string) string {
-	if len(s) > 300 {
-		return s[:300] + "…"
-	}
-	return s
-}
+func shorten(s string) string { return cut(s, 300) }
 
+// denied tells whether the command was refused.
 func (r execResult) denied() bool {
 	return strings.Contains(strings.ToLower(r.reason()), "permission denied")
 }
@@ -585,15 +582,18 @@ func (r execResult) killed() bool {
 	return strings.Contains(r.reason(), "exit code 137")
 }
 
+// missing tells whether the image doesn't have that program. Then its silence proves nothing.
 func (r execResult) missing() bool {
 	s := strings.ToLower(r.reason())
 	return strings.Contains(s, "no such file or directory") || strings.Contains(s, "executable file not found")
 }
 
+// exec runs a command in the first container of a pod.
 func (c *Cluster) exec(ctx context.Context, pod *corev1.Pod, cmd ...string) execResult {
 	return c.execIn(ctx, pod, pod.Spec.Containers[0].Name, 15*time.Second, cmd...)
 }
 
+// execIn runs a command in a container. It's given as separate words, so no shell reads it.
 func (c *Cluster) execIn(ctx context.Context, pod *corev1.Pod, container string, limit time.Duration, cmd ...string) execResult {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

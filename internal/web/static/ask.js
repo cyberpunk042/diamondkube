@@ -32,6 +32,7 @@ const ASK_LOAD = {
   talk: async () => { ask.set = await call('assistant', null, 'GET'); if (!ask.set) ask.facts = null; },
 };
 
+// Opens one of the four questions, and reads the cluster if it has to.
 function openAsk(tab, fresh) {
   if (state.busy) return;
   state.step = 0; state.holes = null; state.asks = true; state.error = ''; ask.tab = tab;
@@ -45,6 +46,7 @@ async function newFacts() {
   ask.facts = await call('assistant-facts', {});
 }
 
+// Sends your question, and shows the answer while it's written. If it fails, you get your question back.
 async function sendQuestion() {
   const q = ask.draft.trim(), t = { q, a: '', see: [] };
   if (!q) return void document.querySelector('[name=ask-draft]').focus();
@@ -102,6 +104,7 @@ const ASK_ACTIONS = {
 const box = (color, text) => `<p class="mb-5 p-4 rounded-xl bg-${color}-500/10 border border-${color}-500/30 text-sm text-${color}-200 break-words">${text}</p>`;
 const field = 'w-full px-3 py-2 rounded-lg bg-obsidian-900 border border-slate-700 text-sm text-slate-100';
 
+// What one app reaches, if an attacker gets into it.
 function reachView() {
   const l = ask.reach;
   if (!l) return '';
@@ -123,6 +126,7 @@ function reachView() {
     <ul class="mt-5 space-y-1 text-xs text-slate-400">${r.unsure.map(u => `<li>${esc(u)}</li>`).join('')}</ul>`;
 }
 
+// What was refused lately, and what to do about it. You can also paste a message.
 function refusedView() {
   const l = ask.refused;
   if (!l) return '';
@@ -138,6 +142,7 @@ function refusedView() {
       ${w ? `<div class="panel p-5 mt-4" id="why">${w.by ? reasons(w.by, w.reasons) : '<p class="text-sm text-slate-300">That doesn’t look like a refusal. Paste the whole message, also the part that says who denied it.</p>'}</div>` : ''}</div></div>`;
 }
 
+// Exactly what would be sent to a language model, before anything is.
 function factsView() {
   const f = ask.facts;
   return `<dl class="text-sm grid grid-cols-[auto,1fr] gap-x-4 gap-y-1"><dt class="text-slate-400">Goes to</dt><dd class="break-words min-w-0">${esc(f.where)}</dd><dt class="text-slate-400">Model</dt><dd class="font-mono break-all">${esc(f.model)}</dd>
@@ -146,6 +151,7 @@ function factsView() {
     <details class="mt-3"><summary class="text-sm text-slate-300 cursor-pointer">The instructions that go with them</summary><pre class="mt-2 p-4 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-slate-300 whitespace-pre-wrap">${esc(f.instructions)}</pre></details>`;
 }
 
+// Sets up a model, shows the facts, and only then lets you ask.
 function talkView() {
   if (!ask.set) {
     const p = PROVIDERS[ask.kind];
@@ -178,6 +184,7 @@ function talkView() {
     <div class="mt-5"><label><span class="sr-only">Your question</span><textarea name="ask-draft" rows="3" maxlength="2000" placeholder="Ask about your cluster" class="${field}" ${state.busy ? 'disabled' : ''}>${esc(ask.draft)}</textarea></label><div class="flex gap-2 mt-2"><button data-do="askSend" class="btn-main">Ask</button>${ask.stop ? '<button data-do="askAbort" class="btn-soft">Stop</button>' : ''}</div></div>`;
 }
 
+// The page around the four questions.
 function askView() {
   const fresh = ask.tab === 'talk' ? '' : '<button data-do="askFresh" class="btn-soft">Look again</button>';
   const text = ask.tab === 'rights' ? 'An app that’s hacked can do in Kubernetes whatever its account may do. So give each one only what it uses.' : ask.tab === 'talk' ? 'Optional. A language model explains what DiamondKube found. It’s off until you choose one.' : 'DiamondKube works this out itself, from your cluster’s own rules. No AI, and nothing leaves your computer.';
@@ -186,6 +193,7 @@ function askView() {
     + { reach: reachView, refused: refusedView, rights: rightsView, talk: talkView }[ask.tab]();
 }
 
+// Someone changed a field on this page.
 function askChanged(name, value, checked) {
   const k = name.slice(4);
   if (k === 'hide') ask.hide = checked;

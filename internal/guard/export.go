@@ -347,6 +347,7 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 	return b.String()
 }
 
+// argoHelp is the part of the folder's README about Argo CD.
 func argoHelp(argo map[string]any) string {
 	if argo == nil {
 		return "With Argo CD or Flux, point it at this folder instead.\n\n"
@@ -362,6 +363,7 @@ func argoHelp(argo map[string]any) string {
 		"- If the repository is private, Argo CD needs its own access to it.\n\n"
 }
 
+// secretHelp is the part of the folder's README about the one thing that isn't in the folder.
 func secretHelp(watcher map[string]string) string {
 	if len(watcher) == 0 {
 		return ""
@@ -373,6 +375,7 @@ func secretHelp(watcher map[string]string) string {
 		"For email with Resend, the secret needs `resend-key`, `email-from` and `email-to` instead.\n\n"
 }
 
+// hash notices an edit to an exported file.
 func hash(b []byte) string {
 	// Git on Windows can change line endings. That isn't an edit.
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(b), "\r\n", "\n"))))

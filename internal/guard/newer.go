@@ -36,6 +36,8 @@ var (
 	numberForm  = regexp.MustCompile(`\d+`)
 )
 
+// parseVersion reads a tag such as v1.30.2-alpine3.22. Its family is v#.#.#.-alpine#.#: only tags of the same
+// family can be compared. It gives up on dates and commits.
 func parseVersion(tag string) (version, bool) {
 	m := versionForm.FindStringSubmatch(tag)
 	if m == nil {
@@ -57,6 +59,7 @@ func parseVersion(tag string) (version, bool) {
 	return v, true
 }
 
+// compare only means something for two versions of the same family.
 func (v version) compare(o version) int {
 	return cmp.Or(slices.Compare(v.n, o.n), slices.Compare(v.more, o.more))
 }

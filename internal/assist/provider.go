@@ -1,7 +1,3 @@
-// Package assist lets a language model explain what DiamondKube found.
-//
-// The model gets text and gives text. It has no tools, so there's nothing it could do to a cluster,
-// whatever it reads or is told. What it writes is cleaned before anyone sees it.
 package assist
 
 import (
@@ -83,6 +79,7 @@ func here(host string) bool {
 	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
+// near tells whether an address stays on this computer or your own network.
 func near(host string) bool {
 	ip, err := netip.ParseAddr(host)
 	return here(host) || err == nil && ip.IsPrivate()
@@ -124,6 +121,7 @@ func client() *http.Client {
 
 var errMoved = errors.New("the service sent us to another address, and DiamondKube doesn't follow")
 
+// provider picks the client for the chosen kind of service.
 func (s Settings) provider() provider {
 	if s.Kind == Claude {
 		o := []option.RequestOption{option.WithBaseURL(s.URL), option.WithHTTPClient(client()), option.WithMaxRetries(1)}
@@ -142,6 +140,7 @@ type claude struct {
 	s Settings
 }
 
+// problem turns an error of the library into one of our own sentences.
 func (p *claude) problem(err error) error {
 	var e *anthropic.Error
 	if errors.As(err, &e) && e.StatusCode != 0 {
@@ -150,6 +149,7 @@ func (p *claude) problem(err error) error {
 	return p.s.network(err)
 }
 
+// models lists what this key may use, 200 at most.
 func (p *claude) models(ctx context.Context) (out []string, err error) {
 	l := p.c.Models.ListAutoPaging(ctx, anthropic.ModelListParams{Limit: anthropic.Int(100)})
 	for l.Next() && len(out) < 200 {
@@ -193,6 +193,8 @@ func (p *claude) ask(ctx context.Context, system string, messages []string, emit
 
 var errDeclined = errors.New("the model declined to answer this. Try asking it in another way")
 
+// stream passes the answer on as it's written. cut means that it reached its longest, and said that at least
+// some of it was shown, so that trying again would repeat it.
 func (p *claude) stream(ctx context.Context, in anthropic.BetaMessageNewParams, emit func(string)) (cut, said bool, err error) {
 	s := p.c.Beta.Messages.NewStreaming(ctx, in)
 	defer s.Close()
@@ -259,6 +261,8 @@ func (s Settings) key() string {
 	return os.Getenv(KeyVariable)
 }
 
+// reason finds the message in an error. Services with this style of API either write {"error": "text"} or
+// {"error": {"message": "text"}}.
 func reason(b []byte) string {
 	var e struct{ Error json.RawMessage }
 	if json.Unmarshal(b, &e) != nil {
@@ -273,6 +277,7 @@ func reason(b []byte) string {
 	return s
 }
 
+// models lists what the service offers, 500 at most, sorted by name.
 func (p *openAI) models(ctx context.Context) ([]string, error) {
 	resp, err := p.do(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
@@ -378,6 +383,7 @@ func (s Settings) status(code int, said string) error {
 	return errors.New(what)
 }
 
+// network says why a service couldn't be reached.
 func (s Settings) network(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("the answer took too long")
@@ -395,6 +401,7 @@ func (s Settings) network(err error) error {
 	return errors.New("couldn't reach the service: " + s.quiet(err.Error()))
 }
 
+// quiet makes someone else's text safe to show: without keys, on one line, and not too long.
 func (s Settings) quiet(said string) string {
 	for _, k := range []string{s.Key, os.Getenv(KeyVariable), os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("ANTHROPIC_AUTH_TOKEN")} {
 		if len(k) > 5 {

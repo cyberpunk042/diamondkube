@@ -220,6 +220,7 @@ func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs
 	return e
 }
 
+// imageIn returns the image of one container.
 func imageIn(p *corev1.Pod, container string) string {
 	for _, c := range slices.Concat(p.Spec.InitContainers, p.Spec.Containers) {
 		if c.Name == container {
@@ -270,6 +271,7 @@ func lines(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' })
 }
 
+// mountPoints reads /proc/mounts. What's mounted there isn't part of the image, so it needs no fix.
 func mountPoints(mounts string) []string {
 	var out []string
 	for _, l := range lines(mounts) {
@@ -500,6 +502,7 @@ func fixHostAccess(w Workload, b *patchBuilder, add adder) {
 	add(rule, FixCheck, "It gets a network address of its own instead of the node's. Check that nothing connects to it through the node's address, and that it doesn't call anything on the node's localhost.")
 }
 
+// hostFileAdvice says how an app could do without a folder of the node. There's no safe automatic fix.
 func hostFileAdvice(p string) string {
 	switch path.Clean(p) {
 	case "/proc":
@@ -650,6 +653,7 @@ func fixFiles(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	}
 }
 
+// span writes a duration for people: 5 minutes, 3 hours, 2 days.
 func span(d time.Duration) string {
 	n, unit := int(d.Minutes()), "minute"
 	if d >= 48*time.Hour {
@@ -681,6 +685,7 @@ func privileged(c corev1.Container) bool {
 	return c.SecurityContext != nil && c.SecurityContext.Privileged != nil && *c.SecurityContext.Privileged
 }
 
+// adds tells whether a container asks for one of root's powers, by either of its names.
 func adds(c corev1.Container, capability corev1.Capability) bool {
 	return c.SecurityContext != nil && c.SecurityContext.Capabilities != nil &&
 		slices.ContainsFunc(c.SecurityContext.Capabilities.Add, func(x corev1.Capability) bool {
@@ -688,6 +693,7 @@ func adds(c corev1.Container, capability corev1.Capability) bool {
 		})
 }
 
+// podValue reads a setting that the pod may not have.
 func podValue[T any](s *corev1.PodSpec, f func(*corev1.PodSecurityContext) *T) *T {
 	if s.SecurityContext == nil {
 		return nil
@@ -703,6 +709,7 @@ type patchBuilder struct {
 	volumes    []any
 }
 
+// container returns the part of the patch for one container.
 func (b *patchBuilder) container(name string) map[string]any {
 	if b.containers[name] == nil {
 		b.containers[name] = map[string]any{"name": name}
@@ -710,6 +717,7 @@ func (b *patchBuilder) container(name string) map[string]any {
 	return b.containers[name]
 }
 
+// sub returns the map inside a map, and makes it if it's missing.
 func sub(m map[string]any, k string) map[string]any {
 	if m[k] == nil {
 		m[k] = map[string]any{}
@@ -772,11 +780,13 @@ func (b *patchBuilder) folders(ct corev1.Container, dirs []string) []string {
 	return got
 }
 
+// taken tells whether a volume has this name already.
 func (b *patchBuilder) taken(volume string) bool {
 	return slices.ContainsFunc(b.spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume }) ||
 		slices.ContainsFunc(b.volumes, func(v any) bool { return v.(map[string]any)["name"] == volume })
 }
 
+// done puts the patch together. Containers without a change are left out.
 func (b *patchBuilder) done() map[string]any {
 	put := func(field string, cts []corev1.Container) {
 		var out []any
@@ -831,6 +841,7 @@ var kinds = map[string]struct {
 	"Pod":         {schema.GroupVersionResource{Version: "v1", Resource: "pods"}, nil, true},
 }
 
+// managedNote warns when a patch in the cluster wouldn't last, because something else owns the app.
 func (w Workload) managedNote() string {
 	switch {
 	case kinds[w.Kind].again:
@@ -843,6 +854,7 @@ func (w Workload) managedNote() string {
 	return ""
 }
 
+// patchFile writes a patch as YAML. Where the pod is inside the object depends on the kind.
 func patchFile(w Workload, x Fix, pod map[string]any) (string, error) {
 	k, ok := kinds[w.Kind]
 	if !ok {

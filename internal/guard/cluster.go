@@ -68,7 +68,7 @@ type Workload struct {
 	Namespace string         `json:"namespace"`
 	Kind      string         `json:"kind"`
 	Name      string         `json:"name"`
-	Pod       map[string]any `json:"-"`
+	Pod       map[string]any `json:"-"` // the pod's definition, as {"spec": …}
 	// Selector finds its pods. It is empty when nothing identifies them.
 	Selector map[string]string `json:"-"`
 	// Operator is the kind of custom object that manages it, such as a database, if any.
@@ -223,8 +223,8 @@ type Tool struct {
 type NamespaceSummary struct {
 	Name      string `json:"name"`
 	Workloads int    `json:"workloads"`
-	Affected  int    `json:"affected"`
-	TopRule   string `json:"topRule"`
+	Affected  int    `json:"affected"` // workloads that break a rule
+	TopRule   string `json:"topRule"`  // of the rules they break, the first in our list
 }
 
 // Overview is what the first step shows.
@@ -290,6 +290,7 @@ const kyvernoLabels = "app.kubernetes.io/part-of=kyverno,app.kubernetes.io/compo
 // policyAPI reports whether the cluster serves the policy type the wizard writes.
 func (c *Cluster) policyAPI() bool { return c.serves(policyGVR) }
 
+// serves tells whether the cluster has this kind of object, and so whether the tool behind it is installed.
 func (c *Cluster) serves(gvr schema.GroupVersionResource) bool {
 	l, err := c.kube.Discovery().ServerResourcesForGroupVersion(gvr.GroupVersion().String())
 	if err != nil {
@@ -403,6 +404,7 @@ type CheckItem struct {
 
 const installKyverno = "helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --namespace kyverno --create-namespace --wait"
 
+// can asks Kubernetes whether you may do something everywhere, without trying it.
 func (c *Cluster) can(ctx context.Context, verb, group, resource string) (bool, error) {
 	r, err := c.kube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
 		Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authv1.ResourceAttributes{Verb: verb, Group: group, Resource: resource}},

@@ -48,12 +48,12 @@ type Answer struct {
 type Session struct {
 	mu       sync.Mutex
 	settings *Settings
-	facts    string
-	names    []string
-	mask     *mask
-	marker   string
-	turns    []Turn
-	busy     bool
+	facts    string   // as they would be sent
+	names    []string // the cluster's own names in them
+	mask     *mask    // nil if names aren't hidden
+	marker   string   // a random word that marks where the facts end
+	turns    []Turn   // the latest questions and answers
+	busy     bool     // a question is being answered
 }
 
 // Set starts over with other settings. Nothing is sent.
@@ -113,10 +113,13 @@ func (s *Session) Brief(facts string, names []string) (*Preview, error) {
 	return s.preview(), nil
 }
 
+// wrapped puts the marker around the facts, so that the model can tell them from the question.
 func (s *Session) wrapped() string {
 	return "<" + s.marker + ">\n" + s.facts + "\n</" + s.marker + ">"
 }
 
+// preview is everything that would be sent. Its digest also covers the address and the model, so agreeing
+// to one service never sends anything to another.
 func (s *Session) preview() *Preview {
 	p := &Preview{Where: s.settings.Where(), Model: s.settings.Model, Instructions: instructions, Facts: s.wrapped()}
 	if s.mask != nil {

@@ -58,6 +58,7 @@ var podLevelChecks = []struct{ text, rule, title, fix string }{
 	{"restricted volume types", "", "Only ordinary kinds of volumes", "Use a configMap, secret, emptyDir, projected or persistentVolumeClaim volume."},
 }
 
+// ruleByID finds a rule, also one that only exists with some choices. It's nil if there is none.
 func ruleByID(id string) *Rule {
 	c := Choices{}
 	for _, l := range [][]Rule{Rules, {exploitedImages(c, nil), signedImages(c, ImageFacts{}), knownImages(c, ImageFacts{})}} {

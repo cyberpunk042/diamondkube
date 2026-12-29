@@ -243,10 +243,12 @@ func (c *Cluster) attempts(ctx context.Context, v *view) ([]Attempt, error) {
 	return slices.Concat(out...), err
 }
 
+// refusal tells a real no from an error, such as a lost connection.
 func refusal(err error) bool {
 	return apierrors.IsForbidden(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err)
 }
 
+// podContainers lists the images of an app's own containers.
 func podContainers(w Workload) (images []string) {
 	l, _, _ := unstructured.NestedSlice(w.Pod, "spec", "containers")
 	for _, x := range l {
@@ -480,6 +482,7 @@ func rightsControls(g *grants, v *view) []Control {
 	return out
 }
 
+// mentionsSecret tells whether a pod gets a secret as a variable, where it leaks more easily than from a file.
 func mentionsSecret(s corev1.PodSpec) bool {
 	return eachContainer(s, func(c corev1.Container) bool {
 		return slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool { return e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil }) ||

@@ -209,6 +209,8 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 
 const meshTest = testPrefix + "mesh"
 
+// letTestsIn opens the network for our own test pods, so that only Istio's rules can refuse them. limited
+// means that each app here has its own callers. Then our pod needs a rule that lets its namespace in.
 func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited bool) error {
 	c.keepTestsOut(ctx, ns) // from a run that was interrupted
 	pods := map[string]any{"matchLabels": map[string]any{managedByLabel: managedBy}}
@@ -225,6 +227,7 @@ func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited bool) error
 	return err
 }
 
+// keepTestsOut takes the rules for the test away again, also if the test was stopped.
 func (c *Cluster) keepTestsOut(ctx context.Context, ns string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()

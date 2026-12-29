@@ -56,6 +56,7 @@ func (w *Watcher) measure() {
 	w.turned.Store(time.Now().Unix())
 }
 
+// label writes a value the way Prometheus reads it.
 func label(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) + `"`
 }

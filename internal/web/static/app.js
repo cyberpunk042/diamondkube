@@ -1,5 +1,22 @@
 'use strict';
 
+// The whole page, without a framework. It works like this:
+//
+//   state ──► render() ──► the page
+//     ▲                      │
+//     └──── ACTIONS ◄── a click
+//
+// - `state` holds everything that the page shows. Change it, and call render(): that writes the page anew.
+// - Each step has one function in VIEWS. It returns HTML, and changes nothing. LOAD says what a step fetches.
+// - A button names its action with data-do. One listener at the end of this file finds it in ACTIONS.
+// - Whatever asks the server goes through run(). It shows what's happening, and the error if it fails.
+//
+// Names from a cluster can hold anything, also HTML that an attacker wrote. So every text goes through esc().
+// The server also forbids scripts inside the page, in case we ever forget one.
+//
+// The other files each hold one part: ask.js, rights.js, links.js, learn.js and fleet.js. They share all names.
+
+
 const STEPS = [
   ['Connect', 'What you have'], ['Check', 'What you need'], ['Choose', 'How strict to be'], ['Preview', 'What would change'],
   ['Apply', 'Turn it on'], ['Prove it', 'Test attacks'], ['Finish', 'Your report'],
@@ -37,10 +54,13 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
+// request sends the token along. Without it, the server answers nobody.
 function request(path, body, method = 'POST', signal) {
   return fetch('api/' + path, { method, headers: { 'X-DiamondKube-Token': token }, body: body && JSON.stringify(body), signal })
     .catch(() => { throw new Error('The wizard stopped answering. Is it still running in your terminal?'); });
 }
+
+// call asks the server, and returns the answer. An error becomes the words to show.
 async function call(path, body, method) {
   const r = await request(path, body, method);
   const v = await r.json();
@@ -87,6 +107,7 @@ const tile = (label, value, note, color = 'text-white') => `<div class="panel p-
 const guard = id => state.plan.guards.find(g => g.id === id);
 const rule = id => state.plan.rules.find(r => r.id === id);
 
+// Step 1: what we found.
 function connect() {
   const o = state.overview;
   if (!o) return '';
@@ -107,6 +128,7 @@ function connect() {
       <button data-do="remove" class="btn-risk !py-2">Remove them</button></div>` : ''}`;
 }
 
+// Step 2: what each tool needs before anything can change.
 function check() {
   if (!state.checks) return '';
   const look = { pass: ['green', 'Ready'], warn: ['amber', 'Take note'], fail: ['red', 'Needs action'], unknown: ['grey', 'Can’t tell'] };
@@ -116,6 +138,7 @@ function check() {
       ${c.help ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c.help)}</pre>` : ''}</div>`).join('')}</div>`;
 }
 
+// Step 3: your answers. What this cluster can't do is shown, but can't be picked.
 function choose() {
   const armor = state.overview.keeper.ready, keeper = state.overview.keeperName, istio = state.overview.istio;
   const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
@@ -161,6 +184,7 @@ function choose() {
     + '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems.</p>';
 }
 
+// The details for image signatures: whose they must be, and from where images may come.
 function signing() {
   const c = state.choices, strict = c.images === 'Known';
   if (c.images === 'Off') return '';
@@ -192,6 +216,7 @@ function missing() {
 // What the server gets: only the signer that is chosen.
 const answers = () => ({ ...state.choices, signKey: state.signer === 'key' ? state.choices.signKey : '', signGitHub: state.signer === 'github' ? state.choices.signGitHub : '' });
 
+// What protects one app while it runs, and what we left out for it, with the reason.
 function running(w) {
   if (state.choices.runtime === 'Off') return '';
   const title = '<h3 class="label mt-6 pt-5 border-t border-slate-800">While it runs</h3>';
@@ -201,6 +226,7 @@ function running(w) {
     <p class="text-sm text-slate-400 mt-1">${esc(g.why || guard(g.guard).why)}</p></div>`).join('') + '</div>';
 }
 
+// What the network rules do for the namespace of one app.
 function networking(w) {
   const n = state.plan.network.find(n => n.namespace === w.namespace);
   if (!n) return '';
@@ -243,6 +269,7 @@ function websites(n) {
     ${each ? (n.byName?.length ? '' : '<p class="text-sm text-slate-300 mt-1">None. Allow them for a single app above.</p>') : siteBox(n.namespace)}`;
 }
 
+// Who may still connect, namespace by namespace, and why.
 function connections() {
   const p = state.plan;
   if (!denies()) return '';
@@ -271,6 +298,7 @@ function mayMove() {
       <input name="range" maxlength="60" autocomplete="off" spellcheck="false" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label><button data-do="addRange" class="btn-soft">Add it</button></div></div>`;
 }
 
+// Changes the addresses of Kubernetes itself. Addresses that the server refuses aren't kept.
 function setRanges(l) {
   const before = state.choices.kubernetesRanges, keep = state.picked;
   state.choices.kubernetesRanges = l;
@@ -321,6 +349,8 @@ function sharedAccount(x) {
 
 // Who may break a rule, which one, and why.
 const IMAGE_RULES = ['signed-images', 'known-images'];
+
+// Every exception: which rules, for whom, and who decided it.
 function exceptions() {
   const p = state.plan, refused = state.choices.refused || [];
   if (!p.exceptions.length && !refused.length && !p.expired) return '';
@@ -351,6 +381,7 @@ function askException(w, f) {
     <div class="flex gap-2 mt-3"><button data-do="except" class="btn-main !py-2">Allow it</button><button data-do="unask" class="btn-soft !py-2">Cancel</button></div></div>`;
 }
 
+// What an exception allows this one app.
 function allowed(w) {
   if (!w.allowed?.length) return '';
   return `<h4 class="label mt-5">Allowed by an exception</h4><ul class="mt-2 space-y-2 text-sm">${w.allowed.map(a => `<li><span class="text-slate-200">${esc(rule(a.rule).title)}.</span> <span class="text-slate-400 break-words">${esc(a.why)}${a.until ? ` Until ${esc(a.until)}.` : ''}</span></li>`).join('')}</ul>`;
@@ -370,6 +401,7 @@ const fixFor = w => state.fixes?.find(f => f.namespace === w.namespace && f.kind
 const FIX = { ready: ['green', 'Ready'], check: ['amber', 'Check first'], yours: ['grey', 'Left for you'] };
 const fixLine = c => `<div class="flex items-start gap-2 mt-2.5"><span class="shrink-0">${chip(...FIX[c.level])}</span><p class="text-sm text-slate-200 min-w-0 break-words">${esc(c.text)}</p></div>`;
 
+// Over the list of apps: write all the fixes at once, and save them.
 function fixBar() {
   const weak = state.plan.results.filter(r => r.findings.length).length;
   if (!weak) return '';
@@ -383,6 +415,7 @@ function fixBar() {
       <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : '');
 }
 
+// One fix as a patch, and whether the cluster accepted it when we tried.
 function patchView(f) {
   if (!f.patch) return '';
   const tried = { yes: ['green', 'Your cluster accepts it'], no: ['red', 'Your cluster refuses it'], unknown: ['grey', 'Not tried'] }[f.accepted];
@@ -397,6 +430,7 @@ const waits = r => r.blocked && r.findings.filter(f => f.blocked).every(f => f.f
 const blockedNow = () => state.plan.results.filter(r => r.blocked && !waits(r)).length;
 const status = r => waits(r) ? ['amber', `Would be blocked from ${shortDay(r.findings.filter(f => f.blocked).map(f => f.from).sort()[0])}`] : r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
 
+// Step 4: what would happen to each app.
 function preview() {
   const p = state.plan;
   if (!p) return '';
@@ -425,6 +459,7 @@ function preview() {
     </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
 }
 
+// Step 5: turn it on. While that runs, it shows every step.
 function apply() {
   const p = state.plan;
   if (!p) return '';
@@ -444,6 +479,7 @@ const OUTCOME = {
   allowed: ['red', 'Not stopped'], absent: ['grey', 'Not possible here'], invalid: ['grey', 'Test not valid'], 'not-tested': ['grey', 'Not tested'],
 };
 
+// Step 6: attack it. This is for apps that start.
 function prove() {
   return heading('Would it stop an unsafe app?', 'We ask your cluster to start harmless test pods that break one rule each. Every check runs, but no pod is created.',
     `<button data-do="prove" class="btn-main">${state.proof ? 'Run again' : 'Run test attacks'}</button>`)
@@ -453,6 +489,7 @@ function prove() {
     + proveRuntime() + proveNetwork();
 }
 
+// Step 6, for programs inside running apps.
 function proveRuntime() {
   const top = '<div class="mt-10 pt-8 border-t border-slate-800">', mode = state.choices.runtime;
   if (mode !== 'Block') return top + heading('What about someone inside a running app?', mode === 'Off' ? 'Not tested. Protection for running apps is off. You can change that in step 3.'
@@ -462,6 +499,7 @@ function proveRuntime() {
     + byApp(state.runtimeProof, 'No app has a blocking limit, so there was nothing to test.') + '</div>';
 }
 
+// Step 6, for connections between apps.
 function proveNetwork() {
   const top = '<div class="mt-10 pt-8 border-t border-slate-800">';
   const mesh = state.choices.mesh !== 'Off';
@@ -472,6 +510,7 @@ function proveNetwork() {
     + byApp(state.networkProof, 'No namespace has a network limit, so there was nothing to test.') + '</div>';
 }
 
+// Results of tests, grouped by app.
 function byApp(proofs, none) {
   if (!proofs) return '';
   if (!proofs.length) return `<p class="text-sm text-slate-400">${none}</p>`;
@@ -481,12 +520,14 @@ function byApp(proofs, none) {
         <p class="text-sm text-slate-400 mt-1 break-words">${esc(p.detail)}</p></div>`).join('')}</div>`).join('')}</div>`;
 }
 
+// Counts the results of all tests. What couldn't be tested never counts as stopped.
 function tally() {
   const all = [...state.proof || [], ...state.runtimeProof || [], ...state.networkProof || []];
   const n = o => all.filter(p => o.includes(p.outcome)).length;
   return { stopped: n(['blocked', 'blocked-by-other']), tested: n(['blocked', 'blocked-by-other', 'reported', 'allowed']), run: all.length > 0, open: n(['reported', 'allowed']), untested: n(['not-tested', 'invalid']) };
 }
 
+// Step 7: the report, what to fix next, and how it stays true.
 function finish() {
   const p = state.plan, t = tally(), on = p && state.applied === p.digest;
   if (!on) return heading('Nothing is turned on yet', 'Go back to step 5 to turn on your rules. Then this page shows your report.');
@@ -505,6 +546,7 @@ function finish() {
     <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
 }
 
+// Save the setup, so that a check can compare it with the cluster later.
 function keepIt() {
   const name = state.savedTo.split(/[\\/]/).pop();
   return `<div class="panel p-5 mb-6"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Will this still be true in a month?</h3>
@@ -551,6 +593,7 @@ function watchIt() {
     <p class="text-xs text-slate-400 mt-3">${w.installed ? 'Leave the address or key empty to keep the one that’s there. ' : ''}The address and key are kept in a Kubernetes Secret, and never in your saved setup or the export.</p>`);
 }
 
+// What the form about alerts asks for. It only sends the fields of the way that you picked.
 const wish = () => {
   const a = state.alerts, zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return { slack: a.via === 'slack' ? a.slack : '', key: a.via === 'email' ? a.key : '', from: a.via === 'email' && a.key ? a.from : '', to: a.via === 'email' && a.key ? a.to : '', daily: a.daily, zone };
@@ -574,6 +617,7 @@ function exportIt() {
 
 const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'App' ? [...state.plan.network.some(n => !n.apps?.length) ? ['connections inside some namespaces'] : [], 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures'], ...state.overview?.scanner ? ['vulnerabilities that your scanner doesn’t know, or in images it can’t open'] : ['known vulnerabilities in your images'], ...state.choices.exploited === 'Off' ? [] : ['a new image, until your scanner has looked at it']];
 
+// The report of step 7 as a file.
 function reportText() {
   const p = state.plan, t = tally();
   return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}\n- Exploited vulnerabilities: ${EXPLOITED[state.choices.exploited]}\n`
@@ -584,6 +628,7 @@ function reportText() {
     + `\n## Not covered\n\n${uncovered().map(u => `- ${u}`).join('\n')}\n`;
 }
 
+// Gives you a text as a download.
 function save(name, text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text]));
@@ -611,6 +656,7 @@ async function useSaved() {
   state.signer = state.choices.signGitHub ? 'github' : 'key';
 }
 
+// Computes the preview. Results of tests are dropped if it differs from what was applied.
 async function loadPlan() {
   state.plan = await call('plan', answers());
   state.fixes = state.fixesAt = null;
@@ -621,6 +667,7 @@ async function loadPlan() {
   if (state.applied !== state.plan.digest) { state.proof = state.runtimeProof = state.networkProof = null; state.percent = 0; state.log = []; }
 }
 
+// Opens a step. You can go back anywhere, but only one step further than you've been.
 function go(step) {
   if (state.busy || step > state.reached + 1) return;
   const gap = state.step === 3 && step > 3 && missing();
@@ -634,6 +681,7 @@ function go(step) {
   $('content').focus({ preventScroll: true });
 }
 
+// Applies exactly the plan on the screen: the server compares its digest.
 async function applyPlan() {
   state.log = []; state.percent = 0;
   const r = await request('apply', { choices: answers(), digest: state.plan.digest });
@@ -841,6 +889,7 @@ function gem(d) {
 
 const MARK = { good: ['text-emerald-400', '✓', 'Good'], gap: ['text-rose-400', '✕', 'Gap'], info: ['text-slate-400', 'i', 'Note'] };
 
+// The page with every app's known vulnerabilities.
 function vulnerabilities() {
   const v = state.holes, hot = v.apps.filter(a => a.exploited), blind = v.apps.filter(a => !a.scanned);
   const day = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -864,6 +913,7 @@ function vulnerabilities() {
     <p class="text-xs text-slate-400 mt-3">“Serious” means critical or high. Reachable from outside only counts what we can see: services and web routes.</p>`;
 }
 
+// The home screen: the diamond, and the facet that you clicked.
 function home() {
   if (state.asks) return askView();
   if (state.holes) return vulnerabilities();
@@ -912,6 +962,7 @@ function production(d, step) {
       ${r.next ? `<details class="mt-2"><summary class="text-cyan-300 cursor-pointer">What to do</summary><div class="mt-2">${step(r.next)}</div></details>` : ''}</div></li>`).join('')}</ul></div>`;
 }
 
+// The list of steps at the side.
 function steps() {
   return STEPS.map(([title, text], i) => {
     const n = i + 1, on = n === state.step, done = n < state.step;
@@ -922,6 +973,7 @@ function steps() {
   }).join('');
 }
 
+// Writes the page from the state. The button that you used keeps the focus, so the keyboard keeps working.
 function render() {
   const active = document.activeElement?.dataset?.do && { ...document.activeElement.dataset };
   $('steps').innerHTML = steps();

@@ -134,6 +134,7 @@ func (c *Cluster) monitoring(ctx context.Context, sends bool) (*monitoring, erro
 	return m, nil
 }
 
+// monitoringPart makes one of the Prometheus operator's objects, where that Prometheus looks for them.
 func monitoringPart(kind string, p picker, spec map[string]any) *unstructured.Unstructured {
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind, "spec": spec}}
 	o.SetName(WatcherNotes)
@@ -143,6 +144,7 @@ func monitoringPart(kind string, p picker, spec map[string]any) *unstructured.Un
 	return o
 }
 
+// serviceMonitor tells Prometheus to read the watcher's numbers.
 func serviceMonitor(p picker) *unstructured.Unstructured {
 	return monitoringPart("ServiceMonitor", p, map[string]any{
 		"selector":          map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/name": WatcherNotes}},

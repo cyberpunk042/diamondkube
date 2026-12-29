@@ -136,7 +136,7 @@ func (c *Cluster) kyvernoStays(ctx context.Context, pods []corev1.Pod, add func(
 	on, space, release, chart := map[string]bool{}, "kyverno", "kyverno", ""
 	n := 0
 	for _, p := range pods {
-		if mine.Matches(labels.Set(p.Labels)) && isReady(p) {
+		if mine.Matches(labels.Set(p.Labels)) && ready(&p) {
 			on[p.Spec.NodeName], space = true, p.Namespace
 			release = cmp.Or(p.Labels["app.kubernetes.io/instance"], release)
 			if v := p.Labels["app.kubernetes.io/version"]; v != "" && v[0] != 'v' { // the chart puts its own version here
@@ -269,12 +269,6 @@ func (c *Cluster) budgeted(ctx context.Context, ns string, mine labels.Selector)
 	}), nil
 }
 
-func isReady(p corev1.Pod) bool {
-	return p.DeletionTimestamp == nil && slices.ContainsFunc(p.Status.Conditions, func(x corev1.PodCondition) bool {
-		return x.Type == corev1.PodReady && x.Status == corev1.ConditionTrue
-	})
-}
-
 // without names the nodes that run apps, but none of these pods. there is false if there are none at all.
 func without(label string, pods []corev1.Pod) (nodes []string, there bool) {
 	k, v, _ := strings.Cut(label, "=")
@@ -282,7 +276,7 @@ func without(label string, pods []corev1.Pod) (nodes []string, there bool) {
 	for _, p := range pods {
 		if p.Labels[k] == v {
 			there = true
-			has[p.Spec.NodeName] = has[p.Spec.NodeName] || isReady(p)
+			has[p.Spec.NodeName] = has[p.Spec.NodeName] || ready(&p)
 		} else if !clusterSpace(p.Namespace) && p.Spec.NodeName != "" && p.Status.Phase == corev1.PodRunning && !p.Spec.HostNetwork {
 			apps[p.Spec.NodeName] = true
 		}
@@ -350,6 +344,7 @@ func within(a address, l []netip.Prefix) bool {
 	return err == nil && slices.ContainsFunc(l, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
+// lost are the addresses that these ranges don't cover.
 func lost(at []address, l []netip.Prefix) (out []string) {
 	for _, a := range at {
 		if !within(a, l) {

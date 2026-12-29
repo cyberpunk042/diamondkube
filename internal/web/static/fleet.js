@@ -1,3 +1,5 @@
+'use strict';
+
 // All your clusters side by side, the weakest first. It only asks them when you say so.
 const FLEET_ACTIONS = {
   fleet: () => run('Looking at your clusters…', async () => { state.fleet = await call('fleet', { contexts: state.contexts.names }); }),
@@ -5,6 +7,7 @@ const FLEET_ACTIONS = {
 
 const DOTS = ['bg-rose-500/15 text-rose-300 border-rose-500/30', 'bg-amber-500/15 text-amber-300 border-amber-500/30', 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30', 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'];
 
+// The card on the home screen. It only shows if your kubeconfig has several contexts.
 function fleetCard() {
   const c = state.contexts, l = state.fleet;
   if (!c || c.names.length < 2) return '';
@@ -15,6 +18,7 @@ function fleetCard() {
       <p class="text-sm text-slate-400 mt-3">To open another one, stop DiamondKube and start it with <code class="font-mono text-cyan-200">-context</code> and its name.</p>` : ''}</div>`;
 }
 
+// One cluster: its level, each side, and what to do first.
 function fleetRow(s) {
   const here = s.context === state.contexts.here || s.also?.includes(state.contexts.here);
   if (s.problem) return `<li class="py-4"><div class="flex flex-wrap items-center gap-2"><span class="font-semibold text-slate-100 break-all">${esc(s.context)}</span>${chip('grey', 'Not known')}</div><p class="text-sm text-slate-300 mt-1 break-words">${esc(s.problem)}</p></li>`;

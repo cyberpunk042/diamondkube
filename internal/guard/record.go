@@ -86,6 +86,7 @@ func (c *Cluster) record(ctx context.Context, p *Plan) (*Record, error) {
 	return r, nil
 }
 
+// policies are the saved ones, in the form that the cluster uses.
 func (r *Record) policies() []*unstructured.Unstructured {
 	out := make([]*unstructured.Unstructured, len(r.Policies))
 	for i, p := range r.Policies {

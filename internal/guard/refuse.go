@@ -59,6 +59,7 @@ type refusedImage struct {
 	Seen   time.Time `json:"seen"`  // when a report last said so
 }
 
+// grace is how long an image may still start after its vulnerability was found.
 func (c Choices) grace() time.Duration {
 	if c.Exploited == ExploitedLater {
 		return graceDays * day
@@ -247,6 +248,7 @@ func refusedListParts() (out []*unstructured.Unstructured, err error) {
 	return out, err
 }
 
+// refusedListFile is the list as YAML for the export. It's empty there: the watcher fills it.
 func refusedListFile() (string, error) {
 	parts, err := refusedListParts()
 	if err != nil {

@@ -86,8 +86,12 @@ type tracingGroup struct {
 	apps           []int
 }
 
+// reads tells whether the group is about reading the credentials. Those need another hook, so they never share a
+// policy with programs.
 func (g *tracingGroup) reads() bool { return g.guards[0] == "no-credentials" }
 
+// name is made from what the policy holds. A changed one is a new policy, so that the old one keeps working
+// until the new one is loaded.
 func (g *tracingGroup) name() string {
 	b, _ := json.Marshal([]any{g.key, g.fixed, g.guards, g.block})
 	sum, prefix, mode := sha256.Sum256(b), programsPrefix, "watch-"
@@ -269,6 +273,7 @@ func tracingGuards(o *unstructured.Unstructured, ws []Workload) map[string]bool 
 	return out
 }
 
+// tetragonPods are the running agents, one on each node.
 func (c *Cluster) tetragonPods(ctx context.Context) ([]corev1.Pod, error) {
 	l, err := c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: tetragon.pods})
 	if err != nil {
@@ -344,6 +349,8 @@ func (c *Cluster) tetragonSaid(ctx context.Context, p corev1.Pod, ps []*unstruct
 	return failedPolicies(b, ps), nil
 }
 
+// failedPolicies reads from an agent's log which policies it couldn't load. Older lines are about an earlier
+// version of the policy, so they don't count.
 func failedPolicies(log []byte, ps []*unstructured.Unstructured) (wrong []string) {
 	for _, o := range ps {
 		changed := o.GetCreationTimestamp().Time
@@ -379,6 +386,8 @@ func tetragonHelp(why string) string {
 	return ""
 }
 
+// tetragonAgents finds Tetragon, and how its log is set up. allowed means that the log gets what our policies
+// report, and exports that we can read it. space is empty if there's no Tetragon.
 func (c *Cluster) tetragonAgents(ctx context.Context) (space string, allowed, exports bool, err error) {
 	l, err := c.kube.AppsV1().DaemonSets("").List(ctx, metav1.ListOptions{LabelSelector: tetragon.pods})
 	if err != nil {
@@ -420,6 +429,7 @@ func exportsOurs(settings map[string]string) bool {
 // exportContainer writes Tetragon's events to its log, where we can read them.
 const exportContainer = "export-stdout"
 
+// tetragonExports tells whether we can read what Tetragon saw.
 func (c *Cluster) tetragonExports(ctx context.Context) (bool, error) {
 	_, allowed, exports, err := c.tetragonAgents(ctx)
 	return allowed && exports, err

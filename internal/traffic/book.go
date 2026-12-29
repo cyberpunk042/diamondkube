@@ -113,6 +113,7 @@ func Read(notes []byte) (*Book, error) {
 	return b, nil
 }
 
+// key is the same for all copies of an app, and differs for everything else.
 func (s Side) key() string {
 	b := &strings.Builder{}
 	fmt.Fprintf(b, "%s|%s|%s", s.Place, s.Namespace, s.Pod)
@@ -214,6 +215,8 @@ func extend(l []Span, s Span, joined bool) []Span {
 	return l
 }
 
+// at returns the place of a side in the book, and adds it when it's new. It's -1 when the book is full.
+// Addresses aren't kept: they change, and they would tell who visited.
 func (r *Recorder) at(s Side) int {
 	s.Address, s.Names = "", nil
 	k := s.key()

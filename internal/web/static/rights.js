@@ -5,6 +5,7 @@ const rights = { audited: null };
 
 const accountName = r => `${r.account}-roles`;
 
+// Every account with rights: what's too much, and the smaller role if we know it.
 function rightsView() {
   const a = rights.audited, l = a?.rights || ask.rights;
   if (!l) return '';
@@ -47,6 +48,7 @@ const RIGHTS_ACTIONS = {
   rightsSave: d => { const r = (rights.audited?.rights || ask.rights)[d.i]; save(accountName(r) + '.yaml', r.yaml); },
 };
 
+// Sends an audit log to the server on your own computer. It isn't kept.
 function readLog(files) {
   if (!files.length) return;
   run('Reading your audit log…', async () => {

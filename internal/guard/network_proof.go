@@ -219,6 +219,7 @@ func (c *Cluster) connectsOut(ctx context.Context, p Proof, from *corev1.Pod, to
 	return p
 }
 
+// attackOut tries to send data out of a namespace. free says why that's allowed there. Then nothing is tried.
 func (c *Cluster) attackOut(ctx context.Context, ns string, to target, free string) Proof {
 	p := Proof{Namespace: ns, Rule: "out", Name: "Send data out of the namespace"}
 	if free != "" {
@@ -449,6 +450,8 @@ func (c *Cluster) targets(ctx context.Context, ns string, public []labels.Select
 	return out, nil
 }
 
+// tcpPort is the port on which a service's pod really listens. A service can name it instead of a number.
+// It's 0 if there is none.
 func tcpPort(s corev1.Service, p corev1.Pod) int32 {
 	for _, sp := range s.Spec.Ports {
 		if sp.Protocol != corev1.ProtocolTCP {

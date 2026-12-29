@@ -80,6 +80,7 @@ type Notes struct {
 	Waiting  []mail.Message      `json:"waiting,omitempty"`
 }
 
+// say puts a message in the queue. If too many wait, the oldest go.
 func (n *Notes) say(now time.Time, title string, items []mail.Item, next string) {
 	n.Waiting = append(n.Waiting, mail.New(now, title, items, next))
 	if len(n.Waiting) > maxWaiting {
@@ -87,6 +88,7 @@ func (n *Notes) say(now time.Time, title string, items []mail.Item, next string)
 	}
 }
 
+// problemID stays the same as long as the problem does, so that you hear about it once.
 func problemID(x Notice) string {
 	id := x.Level + "/" + cmp.Or(x.id, x.Title)
 	if x.policy != nil {
@@ -524,6 +526,17 @@ func after(as []alert, start time.Time) []alert {
 	})
 }
 
+// stuck counts the messages that should have been sent by now. Each one waits for a moment first, because the
+// notes are saved before it goes out.
+func (n *Notes) stuck(now time.Time) (count int) {
+	for _, m := range n.Waiting {
+		if now.Sub(m.At) > time.Minute {
+			count++
+		}
+	}
+	return count
+}
+
 // save writes the notes when something in them matters, and otherwise only now and then.
 func (w *Watcher) save(ctx context.Context) error {
 	n := *w.notes
@@ -638,6 +651,7 @@ type notesMap struct{ c *Cluster }
 // NotesInCluster keeps the notes in the watcher's own config map.
 func (c *Cluster) NotesInCluster() Keeper { return notesMap{c} }
 
+// get reads the config map with the watcher's notes.
 func (k notesMap) get(ctx context.Context) (*corev1.ConfigMap, error) {
 	m, err := k.c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {

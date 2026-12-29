@@ -149,6 +149,7 @@ func (s *kevSource) now(ctx context.Context) (list *KEV, why string) {
 	return s.list, ""
 }
 
+// get downloads the list from one address, and refuses one that can't be right.
 func (s *kevSource) get(ctx context.Context, address string) (*KEV, error) {
 	body, err := s.fetch(ctx, address)
 	if err != nil {

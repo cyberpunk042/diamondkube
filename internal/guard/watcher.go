@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -119,6 +120,8 @@ func watcherRef(ctx context.Context) (string, error) {
 	return watcherImage + ":" + commit + "@" + d.Digest.String(), nil // an exact copy, which nobody can swap
 }
 
+// commitOf is the commit that this program was built from, which is also the tag of its image. It's empty if
+// the code had other changes: no image matches those.
 func commitOf(i *debug.BuildInfo) string {
 	if i == nil {
 		return ""
@@ -165,6 +168,7 @@ func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstruc
 	}
 }
 
+// mark adds our label. Without it, we never touch an object again.
 func mark(o *unstructured.Unstructured) {
 	l := o.GetLabels()
 	if l == nil {
@@ -174,6 +178,7 @@ func mark(o *unstructured.Unstructured) {
 	o.SetLabels(l)
 }
 
+// watcherClient returns the API for one of the watcher's parts.
 func (c *Cluster) watcherClient(kind, ns string) dynamic.ResourceInterface {
 	r := c.dyn.Resource(watcherKinds[kind])
 	if ns != "" {
@@ -316,6 +321,7 @@ func (c *Cluster) welcome(ctx context.Context, parts []*unstructured.Unstructure
 	return nil
 }
 
+// setupMap is the config map with your setup, which the watcher compares the cluster with.
 func setupMap(r *Record) (*unstructured.Unstructured, error) {
 	b, err := yaml.Marshal(r)
 	if err != nil {
@@ -347,6 +353,7 @@ func setupParts(b []byte) (text string, packed []byte, err error) {
 	return "", packed, err
 }
 
+// pack makes a large setup small enough. A config map holds 1 MiB at most.
 func pack(b []byte) ([]byte, error) {
 	var out bytes.Buffer
 	z, _ := gzip.NewWriterLevel(&out, gzip.BestCompression)
@@ -412,6 +419,7 @@ func (c *Cluster) RemoveWatcher(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// setup reads that config map. It's nil, without an error, if there is none.
 func (c *Cluster) setup(ctx context.Context) (*corev1.ConfigMap, error) {
 	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherSetup, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -476,6 +484,7 @@ func (c *Cluster) note(ctx context.Context, v map[string]string) error {
 	return c.patchSetup(ctx, map[string]any{"data": data})
 }
 
+// patchSetup changes a part of that config map, and leaves the rest.
 func (c *Cluster) patchSetup(ctx context.Context, change map[string]any) error {
 	b, err := json.Marshal(change)
 	if err != nil {
@@ -606,6 +615,7 @@ const (
 	monitoringFile = "monitoring/monitoring.yaml"
 )
 
+// documents writes several objects as one YAML file.
 func documents(parts []*unstructured.Unstructured) (string, error) {
 	b := &strings.Builder{}
 	b.WriteString(exportHeader)
@@ -628,13 +638,27 @@ type WatcherState struct {
 	Running   bool      `json:"running"` // it checked not long ago
 	Checked   time.Time `json:"checked,omitzero"`
 	Through   []string  `json:"through"`
-	Waiting   int       `json:"waiting"`          // messages it couldn't send
+	Starting  bool      `json:"starting"`         // too early to expect a check
+	Waiting   int       `json:"waiting"`          // messages it couldn't send, not those of this minute
 	Told      bool      `json:"told"`             // its first message went out
 	Scanned   time.Time `json:"scanned,omitzero"` // when it last read what the scanner found
 	Broken    int       `json:"broken"`
 	Failing   bool      `json:"failing"`
 	Problem   string    `json:"problem,omitempty"` // why it doesn't run
 	Prom      PromState `json:"prometheus"`
+}
+
+// firstCheck is how long the watcher's first check may take: the longest that it tries, and some more.
+const firstCheck = 4 * time.Minute
+
+// startedAt is when Kubernetes last started pods of a deployment.
+func startedAt(d *appsv1.Deployment) (at time.Time) {
+	for _, x := range d.Status.Conditions {
+		if x.Type == appsv1.DeploymentProgressing {
+			at = x.LastUpdateTime.Time
+		}
+	}
+	return at
 }
 
 // WatcherState reads how the watcher is doing.
@@ -660,12 +684,13 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 	if err == nil && m.Data[notesKey] != "" {
 		_ = json.Unmarshal([]byte(m.Data[notesKey]), &n) // damaged notes also stop the watcher
 	}
-	s.Checked, s.Waiting, s.Failing = n.Checked, len(n.Waiting), n.Failed >= maxFailed
+	s.Checked, s.Waiting, s.Failing = n.Checked, n.stuck(time.Now()), n.Failed >= maxFailed
 	s.Through = append(s.Through, n.Through...)
 	s.Told = !n.Summary.IsZero() && len(n.Waiting) == 0
 	s.Running = d.Status.ReadyReplicas > 0 && time.Since(n.Checked) < 15*time.Minute
 	s.Scanned = n.Scanned
-	if d.Status.ReadyReplicas > 0 && !s.Running {
+	s.Starting = !s.Running && startedAt(d).After(time.Now().Add(-firstCheck))
+	if d.Status.ReadyReplicas > 0 && !s.Running && !s.Starting {
 		s.Problem = "It runs, but none of its checks has worked yet, or not lately."
 	}
 	for _, p := range n.Problems {

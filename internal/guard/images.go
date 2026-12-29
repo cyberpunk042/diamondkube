@@ -78,6 +78,7 @@ func placePattern(p string) string {
 	return regexp.QuoteMeta(p) + `([:@].*)?`
 }
 
+// placesPattern matches an image from any of these places, and nothing around it.
 func placesPattern(places []string) string {
 	out := make([]string, len(places))
 	for i, p := range places {
@@ -109,6 +110,7 @@ type Place struct {
 	Apps int    `json:"apps"`
 }
 
+// placesOf counts how many apps use images from each place.
 func placesOf(ws []Workload) []Place {
 	n := map[string]int{}
 	for _, w := range ws {
@@ -314,6 +316,7 @@ var (
 	testImagesRE = regexp.MustCompile(testImages)
 )
 
+// mustBeSigned tells whether an image needs a signature. Our own test pods don't.
 func mustBeSigned(places *regexp.Regexp, image string) bool {
 	return places.MatchString(image) && !testImagesRE.MatchString(image)
 }
@@ -341,6 +344,7 @@ func (c *Cluster) registry(ctx context.Context) ([]remote.Option, []string, erro
 	return []remote.Option{remote.WithAuthFromKeychain(keys), remote.WithUserAgent(managedBy)}, names, nil
 }
 
+// kyvernoNamespace finds where Kyverno runs. It's empty if it doesn't.
 func (c *Cluster) kyvernoNamespace(ctx context.Context) (string, error) {
 	l, err := c.kube.AppsV1().Deployments("").List(ctx, metav1.ListOptions{LabelSelector: kyvernoLabels})
 	if err != nil || len(l.Items) == 0 {
@@ -425,6 +429,8 @@ type verifier struct {
 	remote []remote.Option
 }
 
+// newVerifier prepares the check of signatures. With your own key, no public log is asked. For GitHub, the
+// signature must come from a workflow of the account that you named.
 func newVerifier(c Choices, opts []remote.Option) (*verifier, error) {
 	v := &verifier{remote: opts}
 	if c.SignKey != "" {
