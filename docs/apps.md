@@ -87,7 +87,7 @@ If neither is there, DiamondKube suggests Tetragon on a cluster with Cilium, bec
 | Reading the credentials | is refused | is refused |
 | Policies | one for each app and limit | apps with the same limits share one |
 | Whether a policy works | only the test in step 6 shows it | DiamondKube asks Tetragon after each change, and in [every check](watching.md) |
-| When a limit changes | | there's a gap of about a second, because Tetragon first removes the old one |
+| When a limit changes | we didn't measure it | there's a gap of about a second, because Tetragon first removes the old one |
 
 **Why Tetragon's policies are shared.** We measured Tetragon 1.8.0 on Linux 7.0, with one policy for each app:
 
@@ -108,5 +108,7 @@ To see what Tetragon really loaded:
 ```bash
 kubectl exec -n kube-system daemonset/tetragon -c tetragon -- tetra tracingpolicy list
 ```
+
+**If you installed Tetragon yourself,** step 2 of the wizard checks what it writes to its log. Its usual settings leave out attacks that come in through `kubectl exec`, because Tetragon can't tell which pod those are in. DiamondKube's policies report the container, so it can. The attacks are stopped either way, but nobody would hear about them.
 
 **A pod that just started** was protected from its first moment in our measurements, but Tetragon doesn't promise that. Its [runtime hooks](https://tetragon.io/docs/concepts/runtime-hooks/) do. They can also stop new pods from starting while Tetragon is down, so DiamondKube leaves that choice to you.
