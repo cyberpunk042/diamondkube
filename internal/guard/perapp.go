@@ -326,10 +326,14 @@ func (n *Network) appRules(ns string, ws []Workload, byApp map[string]bool, link
 				in = append(in, map[string]any{"from": []any{fromApp(from)}, "ports": ports})
 			}
 		}
-		addresses, names := n.sitesOf(sites[w.id()])
+		addresses, names := n.sitesOf(ns, sites[w.id()])
 		a.Sites, eg = slices.Concat(addresses, names), append(eg, toAddresses(addresses)...)
 		for _, s := range a.Sites {
 			a.Calls = append(a.Calls, Exit{s, siteWhy})
+		}
+		if len(names) > 0 && n.byGateway() {
+			n.ask(fromAccounts(identity(w)), names)
+			eg = append(eg, toGateway())
 		}
 		if n.cilium != nil {
 			if o := n.onCilium(w, names); o != nil {

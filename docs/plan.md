@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](../README.md#open-a-connection), [ways in for visitors](../README.md#a-way-in-for-visitors) and [Argo CD](../README.md#with-argo-cd) are built. The egress gateway is next. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](../README.md#open-a-connection), [ways in for visitors](../README.md#a-way-in-for-visitors) and [Argo CD](../README.md#with-argo-cd) are built, and so is [the egress gateway](../README.md#an-egress-gateway). Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -172,7 +172,7 @@ Internet addresses depend on the cluster:
 | Your cluster has | An app can be limited to |
 |---|---|
 | Cilium | Names, such as `api.stripe.com` |
-| Istio with an egress gateway, plus network rules | Names. Without both, an app can go around the mesh |
+| Istio in ambient mode | Names, through [an egress gateway](../README.md#an-egress-gateway) plus network rules. Without both, an app can go around the mesh |
 | Open source Calico, or any other plugin | Address ranges only. Its documentation for open source has no rule for names |
 
 Where only ranges are possible, DiamondKube says so. It never turns a name into today's addresses, because those change and the app would break later.
@@ -209,12 +209,12 @@ Once everything is closed, opening one thing has to be easy. Otherwise people op
 | Between two apps, or from a whole namespace to an app | **Built** |
 | From the mesh to an app outside it, and the other way around | **Built.** A caller outside the mesh can't prove who it is. So only that one port opens, and the network rule limits who may use it |
 | From one app to an address outside the cluster | **Built** |
-| From one app to a website by its name | **Built with Cilium.** With Istio, to come: an egress gateway |
+| From one app to a website by its name | **Built,** with Cilium, or with [an egress gateway](../README.md#an-egress-gateway) of Istio in ambient mode |
 | From everyone to one app | **Built** |
 | A way in for visitors, through the gateway or Ingress controller that you have, in the mesh too | **Built.** DiamondKube writes the route, and only the gateway may reach the app |
 | Argo CD closed and still deploying, and keeping our rules in the cluster | **Built** |
 
-**The egress gateway.** Istio can send calls to a website through a gateway of its own, which checks who calls and which name they ask for. That only holds if the apps can't go around it, so the network rules let them reach the gateway and nothing else outside. DiamondKube would make both together, or neither.
+**The egress gateway.** Istio sends calls to a website's name through a gateway of its own, which checks who calls. That only holds if the apps can't go around it, so the network rules let them reach the gateway and nothing else outside. DiamondKube makes both together, or neither. If the gateway doesn't start, everything is put back. It needs Istio's ambient mode: with sidecars, names still need Cilium.
 
 ## The standard Kubernetes policies
 

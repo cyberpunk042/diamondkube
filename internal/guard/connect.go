@@ -131,7 +131,7 @@ func (n *Network) linkRules(ns string, byID map[string]Workload, links []Link, i
 // siteRules opens places outside the cluster for single apps, in a namespace that shares one rule.
 func (n *Network) siteRules(ns string, ws []Workload, sites map[string][]string) (exits []Exit, ps []*unstructured.Unstructured) {
 	for _, w := range ws {
-		addresses, names := n.sitesOf(sites[w.id()])
+		addresses, names := n.sitesOf(ns, sites[w.id()])
 		if w.Namespace != ns || len(w.Selector) == 0 || onItsNode(w) || len(addresses)+len(names) == 0 {
 			continue
 		}
@@ -139,9 +139,14 @@ func (n *Network) siteRules(ns string, ws []Workload, sites map[string][]string)
 			exits = append(exits, Exit{s, "Only " + w.Name + ". " + siteWhy})
 		}
 		name := linkPrefix + "sites-" + strings.TrimPrefix(appPolicyName(w), appPrefix)
-		if len(addresses) > 0 {
-			o := networkPolicy(ns, name, map[string]any{"podSelector": map[string]any{"matchLabels": anyMap(w.Selector)}, "policyTypes": []any{"Egress"}, "egress": toAddresses(addresses)})
-			o.SetAnnotations(map[string]string{linkNote: w.Name + " to " + strings.Join(addresses, ", ")})
+		rules, what := toAddresses(addresses), addresses
+		if len(names) > 0 && n.byGateway() {
+			n.ask(fromAccounts(identity(w)), names)
+			rules, what, names = append(rules, toGateway()), slices.Concat(addresses, names), nil
+		}
+		if len(rules) > 0 {
+			o := networkPolicy(ns, name, map[string]any{"podSelector": map[string]any{"matchLabels": anyMap(w.Selector)}, "policyTypes": []any{"Egress"}, "egress": rules})
+			o.SetAnnotations(map[string]string{linkNote: w.Name + " to " + strings.Join(what, ", ")})
 			ps = append(ps, o)
 		}
 		if len(names) > 0 {

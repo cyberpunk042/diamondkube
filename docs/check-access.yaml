@@ -71,7 +71,7 @@ rules:
     resources: [authorizationpolicies, peerauthentications]
     verbs: [get, list]
   - apiGroups: [networking.istio.io]
-    resources: [gateways, virtualservices]
+    resources: [gateways, serviceentries, virtualservices]
     verbs: [get, list]
   - apiGroups: [monitoring.coreos.com]
     resources: [servicemonitors, podmonitors]

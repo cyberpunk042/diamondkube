@@ -291,7 +291,7 @@ All app namespaces close in one step. Before anything changes, the preview lists
 | An app in another namespace | Its settings, or a config map in its namespace, mention that address |
 | Kubernetes itself | Its service account has permissions there |
 | An address or a range outside, such as `203.0.113.7:5432` | Only if you allow it |
-| A website, by its name | Only if you allow it. This needs [Cilium](#with-cilium) |
+| A website, by its name | Only if you allow it. This needs [Cilium](#with-cilium), or [Istio in ambient mode](#an-egress-gateway) |
 | Everything outside the cluster | Only if you allow it for that namespace. If its settings mention a website, the preview says so |
 
 **Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
@@ -355,7 +355,7 @@ In step 4, "Open a connection" takes two sides and a port, and DiamondKube write
 | An app, or a whole namespace | An app | Out of the first and into the second, only on that port. Only a side that is closed needs a rule |
 | Everyone, also from outside the cluster | An app | Into that app, only on that port |
 | Visitors of your site, by its name | An app | [A way in](#a-way-in-for-visitors), through a gateway or an Ingress controller |
-| An app | A place outside the cluster | Out of that app only. A website by name needs [Cilium](#with-cilium). Otherwise, give an address |
+| An app | A place outside the cluster | Out of that app only. A website by name needs [Cilium](#with-cilium), or [Istio in ambient mode](#an-egress-gateway). Otherwise, give an address |
 
 **In and out of Istio's mesh.** With [Istio's rules](#who-is-calling-with-istio) on, the same click also covers the mesh:
 
@@ -394,6 +394,28 @@ DiamondKube finds out whether your network is Calico, and then uses two things t
 Both need Calico's `projectcalico.org/v3` API, which new installations have. The trial needs Calico 3.30 or later. In older installations, [its API server](https://docs.tigera.io/calico/latest/operations/install-apiserver) has to be on. Without it, you still get the ordinary rules. DiamondKube never writes to Calico's internal storage, because its makers ask others not to.
 
 CI does this on a cluster with the real Calico: the trial refuses nothing and Calico reports what it would have refused. Then the limits go on, the test deletes every rule in one namespace, and the namespace must stay closed.
+
+#### An egress gateway
+
+Without Cilium, network rules only know addresses, and a website's addresses change. If your apps are in Istio's mesh in ambient mode, DiamondKube can allow websites by name anyway. It sets up one gateway that makes those connections for them.
+
+You do nothing special: allow a website by its name, and the gateway comes with it. It goes again with the last website.
+
+| Part | What it does |
+|---|---|
+| The gateway, in a namespace of its own: `diamondkube-egress` | It's Istio's own proxy. Only the mesh gets in, and it can't reach the cloud's credentials |
+| A `ServiceEntry` for each website | Istio sends calls to that name to the gateway |
+| An `AuthorizationPolicy` for each website | Only the apps that you chose get through, on the port that you chose. They prove who they are |
+| The network rules | Those apps can reach the gateway, but not the website's own address. So nobody goes around it |
+
+- **Encryption stays whole.** The gateway passes the connection on. It can't read what's inside.
+- **Apps that you don't limit keep working.** Istio sends their calls to these websites through the gateway too, and they may use it.
+- **It needs whole names.** `*.example.com` only works with Cilium.
+- **It says when it can't,** for example if the app isn't in the mesh, or if someone already made a `ServiceEntry` for that website.
+- **An app may need a restart** if it looked the name up long ago and keeps the old address.
+- **Undo removes it all.** If someone put an app of their own in that namespace, the namespace stays.
+
+CI does this with the real Istio 1.32.2 and two real websites. One app gets one website. It must not reach the other one, the first one's address, or let another app of the same namespace in. Then it's closed again, and the gateway must be gone.
 
 #### With Cilium
 
@@ -668,6 +690,7 @@ CI runs the real Argo CD: closed and restarted, it must still deploy a new commi
 - The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.
 - An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
 - Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
+- With the egress gateway, Istio tells apps apart by their service account. If two apps share one and both may use the gateway, each can also use the other's websites. The identity step shows which apps share an account.
 - On Cilium, a website allowed by name is only as safe as the name. Whoever controls its DNS decides where it leads, and other sites on the same address can be reached too.
 - With Cilium, a service of the cluster's own that isn't in DiamondKube's list, and that you install later, starts closed. Run the wizard again after installing one.
 - Cilium together with Istio, Cilium's own ingress, IPv6, and the Cilium that cloud providers run for you haven't been tested.

@@ -76,6 +76,7 @@ type NamespaceNetwork struct {
 	Outside bool         `json:"outside,omitempty"` // may connect to anything outside the cluster
 	Sites   []string     `json:"sites,omitempty"`   // web addresses that its settings mention
 	ByName  []string     `json:"byName,omitempty"`  // websites that it may connect to
+	Lost    []Lost       `json:"lost,omitempty"`    // websites that you allowed, but that don't work here now
 }
 
 type use struct {
@@ -93,6 +94,9 @@ type Network struct {
 	doors    []Door                       // what can let visitors in
 	classes  map[string]string            // the controller behind each kind of Ingress. "" is the usual one
 	gates    map[string]string            // the controller behind each gateway, by namespace/name
+	asked    []asker                      // who connects through the egress gateway
+	waypoint bool                         // Istio can make an egress gateway
+	trial    bool                         // the rules are only tried out
 	fronts   map[string][]string          // where a known controller's pods run. None if a rule can't name them
 	labels   map[string]map[string]string // of each namespace, if a gateway may ask for them
 	shared   map[string]string            // namespaces that something we can't pin down connects to
@@ -469,6 +473,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 	if n.istio, err = c.readIstio(ctx, n, pods.Items); err != nil {
 		return nil, err
 	}
+	if err := c.readEgress(ctx, n); err != nil {
+		return nil, err
+	}
 	for i, m := range meshes {
 		if c.serves(m.gvr) && (i > 0 || n.istio == nil) {
 			n.mesh = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
@@ -573,6 +580,9 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		return ""
 	}
+	n.asked, n.trial = nil, c.Trial
+	var closed []string                              // may not connect outside the cluster freely
+	loose := map[string]*unstructured.Unstructured{} // and those that may
 	var spaces []string
 	for _, w := range ws {
 		spaces = append(spaces, w.Namespace)
@@ -605,7 +615,8 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				r.Outside = slices.Contains(c.Outside, ns)
 				var addresses, names []string
 				if !r.Outside {
-					addresses, names = n.sitesOf(c.Sites[ns])
+					addresses, names = n.sitesOf(ns, c.Sites[ns])
+					r.Lost = n.lost(ns, c.Sites)
 					r.ByName = slices.Concat(addresses, names)
 				}
 				exits, o := n.exits(ns, r.Outside, byApp[ns])
@@ -615,7 +626,16 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 						ps = append(ps, x)
 					}
 				}
-				if len(names) > 0 {
+				if r.Outside || len(n.tools[ns].needs) > 0 {
+					loose[ns] = o
+				} else {
+					closed = append(closed, ns)
+				}
+				if len(names) > 0 && n.byGateway() {
+					n.ask(fromMesh(ns), names)
+					spec := o.Object["spec"].(map[string]any)
+					spec["egress"] = append(spec["egress"].([]any), toGateway())
+				} else if len(names) > 0 {
 					ps = append(ps, n.allowSites(ns, names))
 				}
 				if len(addresses) > 0 {
@@ -688,6 +708,16 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		out = append(out, r)
 	}
 	n.overIstio(ps)
+	// Istio also sends the calls of namespaces that may connect anywhere through the gateway.
+	if door := n.egress(closed); door != nil {
+		for ns, o := range loose {
+			if n.istio.out[ns] == "" {
+				spec := o.Object["spec"].(map[string]any)
+				spec["egress"] = append(spec["egress"].([]any), toGateway())
+			}
+		}
+		ps = append(door, ps...) // its namespace has to be there first
+	}
 	return out, ps
 }
 

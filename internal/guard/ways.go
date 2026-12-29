@@ -120,6 +120,7 @@ func (c *Cluster) doors(ctx context.Context, n *Network) error {
 	}); err != nil && !apierrors.IsForbidden(err) {
 		return err
 	}
+	n.waypoint = classes[waypoints] != ""
 	if _, err := c.each(ctx, doorGVR, func(o unstructured.Unstructured) {
 		if strings.HasSuffix(str(o.Object, "spec", "gatewayClassName"), "waypoint") { // that one is between apps
 			return

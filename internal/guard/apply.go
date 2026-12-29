@@ -34,6 +34,24 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
+	// The egress gateway. Its namespace comes first, so that it's there before the rest, and goes last.
+	if ns, err := c.dyn.Resource(spaceGVR).Get(ctx, egressSpace, metav1.GetOptions{}); err == nil && ours(ns) && ns.GetDeletionTimestamp() == nil {
+		out = append(out, ns)
+		for _, gvr := range []schema.GroupVersionResource{doorGVR, siteGVR} {
+			if !c.serves(gvr) {
+				continue
+			}
+			l, err := c.dyn.Resource(gvr).Namespace(egressSpace).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+			if err != nil {
+				return nil, err
+			}
+			for i := range l.Items {
+				out = append(out, &l.Items[i])
+			}
+		}
+	} else if err != nil && !apierrors.IsNotFound(err) {
+		return nil, err
+	}
 	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, routeGVR, ingressGVR} {
 		if !c.serves(gvr) {
 			continue
@@ -196,7 +214,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	// In reverse, a namespace's network limit goes before the exceptions to it.
 	for _, old := range slices.Backward(before) {
 		if !keep[key(old)] {
-			if err := c.client(old).Delete(ctx, old.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			if err := c.remove(ctx, old); err != nil && !apierrors.IsNotFound(err) {
 				return fail(fmt.Errorf("remove old policy %s: %w", old.GetName(), err))
 			}
 			emit(Event{"info", "Removed " + old.GetName() + ", no longer needed", 72})
@@ -208,6 +226,12 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if err := c.ciliumTook(ctx, p.policies); err != nil {
 		return fail(err)
+	}
+	if slices.ContainsFunc(p.policies, func(o *unstructured.Unstructured) bool { return o.GetNamespace() == egressSpace }) {
+		emit(Event{"info", "Waiting for the egress gateway to start…", 78})
+		if err := c.gatewayTook(ctx, p.policies); err != nil {
+			return fail(err)
+		}
 	}
 	silent, err := c.routesTaken(ctx, p.policies)
 	if err != nil {
@@ -222,7 +246,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if len(pauses) > 0 {
 		for _, o := range pauses {
-			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 				return fail(fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err))
 			}
 		}
@@ -251,7 +275,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	n := map[string]int{}
 	for _, o := range p.policies {
-		n[o.GetKind()]++
+		if o.GetNamespace() != egressSpace || o.GetKind() == "ServiceEntry" { // the gateway counts by its websites
+			n[o.GetKind()]++
+		}
 	}
 	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]+n["GeneratingPolicy"]), 100})
 	if g := n["KubeArmorPolicy"]; g > 0 {
@@ -268,6 +294,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Istio received %d rules. Step 6 tests them.", g), 100})
+	}
+	if g := n["ServiceEntry"]; g > 0 {
+		emit(Event{"ok", plural(g, "website goes", "websites go") + " through the egress gateway.", 100})
 	}
 	if g := n["HTTPRoute"] + n["Ingress"]; g > 0 {
 		emit(Event{"ok", plural(g, "way in for visitors is open.", "ways in for visitors are open."), 100})
@@ -295,6 +324,11 @@ func asOurs(o *unstructured.Unstructured) *unstructured.Unstructured {
 // put makes a policy exactly this. Anything others added to it goes, because an added
 // condition can switch a policy off without touching our own fields.
 func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
+	if o.GetKind() == "Namespace" {
+		if err := c.afterLeaving(ctx); err != nil {
+			return err
+		}
+	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
 		if byKyverno(o) && (apierrors.IsNotFound(err) || (err == nil && !byKyverno(cur))) {
@@ -453,13 +487,13 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	}
 	for _, o := range slices.Backward(now) {
 		if !keep[key(o)] && pauses[key(o)] == nil {
-			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 				return fmt.Errorf("remove %s: %w", o.GetName(), err)
 			}
 		}
 	}
 	for _, o := range pauses {
-		if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("remove %s: %w", o.GetName(), err)
 		}
 	}

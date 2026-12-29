@@ -229,7 +229,7 @@ function trial() {
 // Websites that the settings mention, and that aren't allowed by name yet.
 const unnamed = n => (n.sites || []).filter(s => !n.byName?.includes(s));
 
-// Single websites and addresses for a whole namespace. Names need Cilium. Where each app has its own
+// Single websites and addresses for a whole namespace. Names need Cilium, or Istio in ambient mode. Where each app has its own
 // rule, new ones are allowed there instead.
 function websites(n) {
   const p = state.plan, left = unnamed(n), some = left.slice(0, 5), more = left.length > 5 ? ` and ${left.length - 5} more` : '', each = n.apps?.length;
@@ -237,7 +237,7 @@ function websites(n) {
   const lost = (state.choices.sites?.[n.namespace] || []).filter(s => !n.byName?.includes(s));
   const mentions = left.length ? `<p class="text-sm text-amber-200 mt-2 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it${each ? ' for that app above' : ''}.</p>` : '';
   return `<h4 class="label mt-4">Places outside the cluster${each ? ', for all apps here' : ''}</h4>
-    ${lost.length ? `<p class="text-sm text-amber-200 mt-2 break-words">You allowed ${esc(lost.join(', '))} by name, but that doesn’t work here now, so it’s refused.</p>` : ''}${mentions}
+    ${lost.length ? `<p class="text-sm text-amber-200 mt-2 break-words">You allowed ${esc(lost.join(', '))} by name, but that doesn’t work here now, so it’s refused. ${esc(p.byName ? lostWhy(n.namespace, lost[0]) : '')}</p>` : ''}${mentions}
     ${!p.byName && (left.length || lost.length) ? `<p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')} Until then, allow an address or a range.</p>` : ''}
     <div class="flex flex-wrap gap-2 mt-2">${(n.byName || []).map(s => siteButton(n.namespace, s, true)).join('')}${p.byName && !each ? some.map(s => siteButton(n.namespace, s, false)).join('') : ''}</div>
     ${each ? (n.byName?.length ? '' : '<p class="text-sm text-slate-300 mt-1">None. Allow them for a single app above.</p>') : siteBox(n.namespace)}`;

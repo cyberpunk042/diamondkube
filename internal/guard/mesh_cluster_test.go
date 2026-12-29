@@ -60,7 +60,7 @@ spec: {selector: {app: mesh-ledger}, ports: [{name: http, port: 80, targetPort: 
 apiVersion: v1
 kind: Service
 metadata: {name: mesh-admin, namespace: payments}
-spec: {selector: {app: mesh-ledger}, ports: [{name: http-admin, port: 9001}, {name: http-main, port: 9000}]}
+spec: {selector: {app: mesh-ledger}, ports: [{name: admin, port: 9001}, {name: main, port: 9000}]}
 ---
 apiVersion: v1
 kind: ServiceAccount

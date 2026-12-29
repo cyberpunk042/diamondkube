@@ -233,10 +233,11 @@ func (n *Network) reachOnCilium(ns string, byApp bool) *unstructured.Unstructure
 }
 
 // noNames says why websites can't be allowed by name here.
-func (n *Network) noNames() string {
+// noNames says why websites can't be allowed by name in a namespace, or in any if it's "".
+func (n *Network) noNames(ns string) string {
 	switch {
 	case n.cilium == nil:
-		return "Allowing single websites by name needs Cilium."
+		return n.noGateway(ns)
 	case n.cilium.off+n.cilium.old != "":
 		return cmp.Or(n.cilium.off, n.cilium.old)
 	case n.cilium.noNames != "":
@@ -329,11 +330,11 @@ func toAddresses(sites []string) (rules []any) {
 }
 
 // sitesOf splits what someone allowed into addresses and names. Names only count if they can work here.
-func (n *Network) sitesOf(l []string) (addresses, names []string) {
+func (n *Network) sitesOf(ns string, l []string) (addresses, names []string) {
 	for _, s := range l {
 		if _, _, ok := siteAddress(s); ok {
 			addresses = append(addresses, s)
-		} else if n.noNames() == "" {
+		} else if n.refusesSite(ns, s) == "" {
 			names = append(names, s)
 		}
 	}

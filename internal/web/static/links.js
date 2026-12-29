@@ -63,8 +63,11 @@ function links() {
     ${p.ways.length || p.links.length || sites.length ? `<h4 class="label mt-5">You opened these</h4><ul class="divide-y divide-slate-800">${p.ways.map((w, i) => `<li class="py-2.5"><div class="flex flex-wrap items-center justify-between gap-2"><span class="text-sm min-w-0 break-words text-slate-100">Visitors of ${esc(w.host)} → ${esc(appOf(w.to))}, port ${w.port}</span>
         <button data-do="way" data-at="${i}" class="btn-soft !py-1.5">Close it</button></div><p class="text-sm text-slate-400 mt-1">${esc(doorName(w.door))}${p.doors.find(d => d.id === w.door)?.at?.length ? ', at ' + esc(p.doors.find(d => d.id === w.door).at.join(', ')) : ''}.</p>${note(w)}</li>`).join('')}
       ${p.links.map(l => linkRow(l, true, note(l))).join('')}
-      ${sites.map(([k, s]) => `<li class="py-2.5 flex flex-wrap items-center justify-between gap-2"><span class="text-sm text-slate-100 min-w-0 break-all">${esc(appOf(k))} → ${esc(s)}${/^[[\d]/.test(s) || p.byName ? '' : ` <span class="text-amber-200">Names don’t work here now, so it’s refused.</span>`}</span><button data-do="site" data-ns="${esc(k)}" data-site="${esc(s)}" class="btn-soft !py-1.5">Close it</button></li>`).join('')}</ul>` : ''}</div>` + seen();
+      ${sites.map(([k, s]) => `<li class="py-2.5 flex flex-wrap items-center justify-between gap-2"><span class="text-sm text-slate-100 min-w-0 break-all">${esc(appOf(k))} → ${esc(s)}${lostWhy(k, s) ? ` <span class="text-amber-200">This doesn’t work now. ${esc(lostWhy(k, s))}</span>` : ''}</span><button data-do="site" data-ns="${esc(k)}" data-site="${esc(s)}" class="btn-soft !py-1.5">Close it</button></li>`).join('')}</ul>` : ''}</div>` + seen();
 }
+
+// Why a website that you allowed doesn't work now, or ''.
+const lostWhy = (k, s) => state.plan.network.flatMap(n => n.lost || []).find(l => l.for === k && l.site === s)?.why || '';
 
 // Connections that no setting mentions, but that are open right now.
 function seen() {

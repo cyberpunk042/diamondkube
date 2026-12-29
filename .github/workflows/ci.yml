@@ -223,6 +223,32 @@ jobs:
           kubectl logs -n traefik deployment/traefik --tail=40 || true
           kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
 
+  # Websites by name without Cilium: through an egress gateway that Istio runs
+  egress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, start the demo shop, and put it into the mesh
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          demo/istio.sh ambient
+      - name: Allow one website for one app, and try to reach the rest
+        run: DIAMONDKUBE_TEST_SITES="example.com:80 example.org:80" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestEgressOnTheCluster ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,gateways,networkpolicies -A
+          kubectl get serviceentries,authorizationpolicies,gateways,networkpolicies -n diamondkube-egress -o yaml || true
+          kubectl logs -n diamondkube-egress deployment/egress --tail=40 || true
+          kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
+
   # The real Argo CD: closed, still deploying, and keeping our own rules in the cluster from Git
   argo:
     runs-on: ubuntu-24.04
@@ -563,7 +589,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -66,6 +66,7 @@ type istio struct {
 	root       string            // the namespace whose rules apply to the whole mesh
 	control    []string          // its control plane, as services
 	ambient    bool              // calls may travel through port 15008
+	sites      map[string]string // websites that someone else told Istio about, and where
 	out        map[string]string // namespaces that aren't in the mesh, or only partly, and why
 	waypoints  map[string]string // the waypoint in front of a service, both as services
 	access     map[string]string // namespaces with access rules of their own. "" is the whole mesh

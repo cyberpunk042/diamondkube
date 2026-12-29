@@ -110,7 +110,7 @@ type systemPod struct {
 func systemPods(pods []corev1.Pod) map[string][]systemPod {
 	out := map[string][]systemPod{}
 	for _, p := range pods {
-		if !clusterSpace(p.Namespace) || strings.HasPrefix(p.Name, testPrefix) || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+		if !clusterSpace(p.Namespace) || p.Namespace == egressSpace || strings.HasPrefix(p.Name, testPrefix) || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			continue
 		}
 		x := systemPod{podName(p), p.Labels, p.Spec.HostNetwork}

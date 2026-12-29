@@ -38,10 +38,11 @@ var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
 	"HTTPRoute": routeGVR, "Ingress": ingressGVR,
+	"Namespace": spaceGVR, "Gateway": doorGVR, "ServiceEntry": siteGVR, // only for the egress gateway
 	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR}
 
 // systemNamespaces are never checked or covered by a policy.
-var systemNamespaces = []string{"kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
+var systemNamespaces = []string{egressSpace, "kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
 
 // Choices are the answers given in the wizard.
 type Choices struct {
@@ -51,7 +52,7 @@ type Choices struct {
 	Network    string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
 	Outside    []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
 	// Sites are the websites and addresses that a namespace, or one app as namespace/kind/name, may
-	// connect to. Only Cilium knows names.
+	// connect to. Names need Cilium, or Istio in ambient mode.
 	Sites map[string][]string `json:"sites,omitempty"`
 	// System are the cluster's own namespaces that deny connections by default too, such as kube-system.
 	System []string `json:"system,omitempty"`
@@ -378,7 +379,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		} else if f.Network.calicoOld {
 			p.GlobalWhy = "Calico could also hold one rule for the whole cluster, but its projectcalico.org/v3 API is off here."
 		}
-		p.ByNameWhy = f.Network.noNames()
+		p.ByNameWhy = f.Network.noNames("")
 		p.ByName = p.ByNameWhy == ""
 	}
 	if f.Network != nil && c.Network != NetworkOff {

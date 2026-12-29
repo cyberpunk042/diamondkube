@@ -754,6 +754,13 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 	if names && p.ByNameWhy != "" {
 		v.add(Broken, "Your apps can't reach the websites you allowed by name", p.ByNameWhy+" Fix that, or run the wizard again and choose another way.")
 	}
+	for _, x := range p.Network {
+		for _, l := range x.Lost {
+			if p.ByNameWhy == "" { // otherwise we just said it for all of them
+				v.add(Broken, "An app can't reach "+l.Site+", which you allowed", l.For+": "+l.Why)
+			}
+		}
+	}
 	for i, res := range p.Results {
 		var why []string
 		for _, f := range res.Findings {
