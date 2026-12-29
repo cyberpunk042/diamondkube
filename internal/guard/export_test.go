@@ -32,7 +32,7 @@ func TestExport(t *testing.T) {
 	defer root.Close()
 	run := func(r *Record, fixes map[string]string) (map[string][]string, error) {
 		t.Helper()
-		files, err := exportFiles(r, "#!/bin/sh\n", fixes)
+		files, err := exportFiles(r, "#!/bin/sh\n", fixes, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +108,7 @@ func TestExport(t *testing.T) {
 func TestExportStaysInItsFolder(t *testing.T) {
 	r := exportRecord()
 	r.Policies[1]["metadata"].(map[string]any)["name"] = "../../evil"
-	if _, err := exportFiles(r, "", nil); err == nil {
+	if _, err := exportFiles(r, "", nil, nil); err == nil {
 		t.Error("a name with a path was accepted")
 	}
 	dir, outside := t.TempDir(), t.TempDir()
@@ -117,7 +117,7 @@ func TestExportStaysInItsFolder(t *testing.T) {
 	}
 	root, _ := os.OpenRoot(dir)
 	defer root.Close()
-	files, _ := exportFiles(exportRecord(), "", nil)
+	files, _ := exportFiles(exportRecord(), "", nil, nil)
 	plan, err := compareExport(root, files)
 	if err == nil {
 		err = writeExport(root, files, plan)

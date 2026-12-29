@@ -44,6 +44,7 @@ var tools = []tool{
 	{name: "Flux", images: []string{"fluxcd/source-controller", "fluxcd/kustomize-controller", "fluxcd/helm-controller", "fluxcd/notification-controller"}, outside: "Flux reads your Git repositories."},
 	{name: "Trivy Operator", images: []string{"trivy-operator"}, outside: "Trivy downloads its list of known vulnerabilities, and the images it scans."},
 	{name: "Velero", images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},
+	{name: "DiamondKube", images: []string{"diamondkube"}, outside: "Its watcher sends you messages."},
 	{name: "Sealed Secrets", images: []string{"sealed-secrets-controller"}},
 	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 	{name: "Traefik", images: []string{"traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},

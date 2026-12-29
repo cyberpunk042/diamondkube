@@ -1,0 +1,276 @@
+package guard
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// Prometheus as run by its operator, which most clusters use. A Prometheus only accepts rules and
+// targets with certain labels, and silently ignores the rest.
+
+var prometheusGVR = schema.GroupVersionResource{Group: "monitoring.coreos.com", Version: "v1", Resource: "prometheuses"}
+
+const (
+	stoppedAlert  = "DiamondKubeWatcherStopped"
+	dashboardName = "diamondkube-dashboard"
+)
+
+// PromState is what the screen shows about Prometheus.
+type PromState struct {
+	Found  bool   `json:"found"`         // there's a Prometheus that can take our rules
+	Name   string `json:"name"`          // namespace/name
+	Why    string `json:"why,omitempty"` // why it can't take them
+	Loaded bool   `json:"loaded"`        // it really has our rules now
+	Routed bool   `json:"routed"`        // and an Alertmanager that has somewhere to send them
+	Route  string `json:"route,omitempty"`
+}
+
+type monitoring struct {
+	PromState
+	parts []*unstructured.Unstructured
+}
+
+type picker struct {
+	labels    map[string]string
+	namespace string
+}
+
+// pick finds labels and a namespace that a selector accepts.
+func pick(sel, space *metav1.LabelSelector, own string, spaces map[string]map[string]string) (picker, bool) {
+	if sel == nil { // that means none at all
+		return picker{}, false
+	}
+	p := picker{labels: map[string]string{}}
+	for k, v := range sel.MatchLabels {
+		p.labels[k] = v
+	}
+	for _, e := range sel.MatchExpressions {
+		switch {
+		case e.Operator == metav1.LabelSelectorOpIn && len(e.Values) > 0:
+			p.labels[e.Key] = e.Values[0]
+		case e.Operator == metav1.LabelSelectorOpExists && p.labels[e.Key] == "":
+			p.labels[e.Key] = managedBy
+		}
+	}
+	l := labels.Set{managedByLabel: managedBy}
+	for k, v := range p.labels {
+		l[k] = v
+	}
+	if s, err := metav1.LabelSelectorAsSelector(sel); err != nil || !s.Matches(l) || l[managedByLabel] != managedBy {
+		return p, false
+	}
+	for _, ns := range []string{WatcherSpace, own} {
+		if space == nil && ns != own {
+			continue
+		}
+		if space != nil {
+			if s, err := metav1.LabelSelectorAsSelector(space); err != nil || !s.Matches(labels.Set(spaces[ns])) {
+				continue
+			}
+		}
+		p.namespace = ns
+		return p, true
+	}
+	return p, false
+}
+
+// monitoring works out what to add for Prometheus and Grafana. sends says whether the watcher sends
+// messages itself. Then Prometheus only guards the watcher, so nobody hears the same thing twice.
+func (c *Cluster) monitoring(ctx context.Context, sends bool) (*monitoring, error) {
+	m := &monitoring{}
+	var all []unstructured.Unstructured
+	if _, err := c.each(ctx, prometheusGVR, func(o unstructured.Unstructured) { all = append(all, o) }); err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		return m, nil
+	}
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	spaces := map[string]map[string]string{WatcherSpace: {"kubernetes.io/metadata.name": WatcherSpace, managedByLabel: managedBy}}
+	for _, n := range nss.Items {
+		if n.Name != WatcherSpace {
+			spaces[n.Name] = n.Labels
+		}
+	}
+	for _, o := range all {
+		var spec struct {
+			RuleSelector                    *metav1.LabelSelector `json:"ruleSelector"`
+			RuleNamespaceSelector           *metav1.LabelSelector `json:"ruleNamespaceSelector"`
+			ServiceMonitorSelector          *metav1.LabelSelector `json:"serviceMonitorSelector"`
+			ServiceMonitorNamespaceSelector *metav1.LabelSelector `json:"serviceMonitorNamespaceSelector"`
+		}
+		s, _, _ := unstructured.NestedMap(o.Object, "spec")
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(s, &spec); err != nil {
+			return nil, fmt.Errorf("read Prometheus %s: %w", o.GetName(), err)
+		}
+		rules, ok1 := pick(spec.RuleSelector, spec.RuleNamespaceSelector, o.GetNamespace(), spaces)
+		target, ok2 := pick(spec.ServiceMonitorSelector, spec.ServiceMonitorNamespaceSelector, o.GetNamespace(), spaces)
+		if !ok1 || !ok2 {
+			m.Name, m.Why = o.GetNamespace()+"/"+o.GetName(), "its settings don't accept rules or targets from others"
+			continue
+		}
+		m.PromState = PromState{Found: true, Name: o.GetNamespace() + "/" + o.GetName()}
+		dash, err := dashboard()
+		if err != nil {
+			return nil, err
+		}
+		m.parts = []*unstructured.Unstructured{serviceMonitor(target), alertRules(rules, sends), dash}
+		return m, nil
+	}
+	return m, nil
+}
+
+func monitoringPart(kind string, p picker, spec map[string]any) *unstructured.Unstructured {
+	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind, "spec": spec}}
+	o.SetName(WatcherNotes)
+	o.SetNamespace(p.namespace)
+	o.SetLabels(p.labels)
+	mark(o)
+	return o
+}
+
+func serviceMonitor(p picker) *unstructured.Unstructured {
+	return monitoringPart("ServiceMonitor", p, map[string]any{
+		"selector":          map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/name": WatcherNotes}},
+		"namespaceSelector": map[string]any{"matchNames": []any{WatcherSpace}},
+		"endpoints":         []any{map[string]any{"port": "metrics", "interval": "30s"}},
+	})
+}
+
+func alertRules(p picker, sends bool) *unstructured.Unstructured {
+	rule := func(name, expr, wait, severity, summary, detail string) any {
+		r := map[string]any{"alert": name, "expr": expr, "labels": map[string]any{"severity": severity},
+			"annotations": map[string]any{"summary": summary, "description": detail}}
+		if wait != "" {
+			r["for"] = wait
+		}
+		return r
+	}
+	const last = "diamondkube_last_check_timestamp_seconds"
+	rules := []any{rule(stoppedAlert, "absent("+last+") or time() - max("+last+") > 900", "5m", "critical", "DiamondKube's watcher has stopped",
+		"Nobody would hear about missing protection. Look at the pods in the namespace "+WatcherSpace+".")}
+	if sends {
+		rules = append(rules, rule("DiamondKubeCannotSend", "max(diamondkube_messages_waiting) > 0", "15m", "warning", "DiamondKube can't send its messages",
+			"Look at the log of deployment/"+WatcherNotes+" in the namespace "+WatcherSpace+"."))
+	} else {
+		rules = append(rules,
+			rule("DiamondKubeNotProtected", `max(diamondkube_problems{level="broken"}) > 0`, "", "critical", "{{ $value }} of your protections stopped working",
+				"To see which: diamondkube check. To put your saved rules back: diamondkube check -restore"),
+			rule("DiamondKubeAttackBlocked", `time() - max by (app, attack) (diamondkube_attack_last_timestamp_seconds{stopped="true"}) < 900`, "", "critical", "Blocked in {{ $labels.app }}: {{ $labels.attack }}",
+				"KubeArmor stopped it. If it wasn't you, treat the app as broken into."),
+			rule("DiamondKubeCannotCheck", `max(diamondkube_problems{level="unsure"}) > 0`, "30m", "warning", "DiamondKube can't check everything", "To see what: diamondkube check"))
+	}
+	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}})
+}
+
+// dashboard is a config map that Grafana's helper loads by its label.
+func dashboard() (*unstructured.Unstructured, error) {
+	id := 0
+	panel := func(kind, title, expr, legend, unit string, x, y, w, h int, steps ...any) any {
+		id++
+		p := map[string]any{"id": id, "type": kind, "title": title, "gridPos": map[string]any{"x": x, "y": y, "w": w, "h": h},
+			"datasource": map[string]any{"type": "prometheus", "uid": "${source}"},
+			"targets":    []any{map[string]any{"refId": "A", "expr": expr, "legendFormat": legend}}}
+		d := map[string]any{"unit": unit, "color": map[string]any{"mode": "palette-classic"}}
+		if len(steps) > 0 {
+			d["color"] = map[string]any{"mode": "thresholds"}
+			d["thresholds"] = map[string]any{"mode": "absolute", "steps": steps}
+		}
+		p["fieldConfig"] = map[string]any{"defaults": d, "overrides": []any{}}
+		return p
+	}
+	step := func(color string, from any) any { return map[string]any{"color": color, "value": from} }
+	b, err := json.MarshalIndent(map[string]any{
+		"title": "DiamondKube", "uid": "diamondkube", "schemaVersion": 39, "tags": []any{"security"}, "refresh": "1m", "time": map[string]any{"from": "now-7d", "to": "now"},
+		"templating": map[string]any{"list": []any{map[string]any{"name": "source", "label": "Prometheus", "type": "datasource", "query": "prometheus"}}},
+		"panels": []any{
+			panel("stat", "Protections not working", `max(diamondkube_problems{level="broken"})`, "", "none", 0, 0, 6, 5, step("green", nil), step("red", 1)),
+			panel("stat", "Not covered yet", `max(diamondkube_problems{level="warning"})`, "", "none", 6, 0, 6, 5, step("green", nil), step("orange", 1)),
+			panel("stat", "Rules compared", "max(diamondkube_rules)", "", "none", 12, 0, 6, 5),
+			panel("stat", "Since the last check", "time() - max(diamondkube_last_check_timestamp_seconds)", "", "s", 18, 0, 6, 5, step("green", nil), step("red", 900)),
+			panel("timeseries", "Open problems", "max by (level) (diamondkube_problems)", "{{level}}", "none", 0, 5, 24, 8),
+			panel("timeseries", "Attacks that KubeArmor saw in the last 15 minutes", "count by (app, attack, stopped) (time() - diamondkube_attack_last_timestamp_seconds < 900)", "{{app}}: {{attack}} (stopped: {{stopped}})", "none", 0, 13, 24, 8),
+		},
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": dashboardName, "namespace": WatcherSpace, "labels": map[string]any{"grafana_dashboard": "1"}},
+		"data":     map[string]any{"diamondkube.json": string(b) + "\n"}}}
+	mark(o)
+	return o, nil
+}
+
+// ask reads from a program in the cluster, through the API server.
+func (c *Cluster) ask(ctx context.Context, p *corev1.Pod, port, path string, into any) error {
+	b, err := c.kube.CoreV1().RESTClient().Get().Namespace(p.Namespace).Resource("pods").Name(p.Name + ":" + port).SubResource("proxy").Suffix(path).DoRaw(ctx)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, into)
+}
+
+// prometheus reads whether Prometheus really uses our rules, and where its alerts would go. What
+// can't be read counts as a no.
+func (c *Cluster) prometheus(ctx context.Context) (PromState, error) {
+	m, err := c.monitoring(ctx, false)
+	if err != nil || !m.Found {
+		return m.state(), err
+	}
+	s := m.PromState
+	ns, _, _ := strings.Cut(s.Name, "/")
+	pods, err := c.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name in (prometheus, alertmanager)"})
+	if err != nil {
+		return s, err
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		switch p.Labels["app.kubernetes.io/name"] {
+		case "prometheus":
+			var a struct {
+				Data struct {
+					Groups []struct {
+						Rules []struct{ Name string }
+					}
+				}
+			}
+			if ready(p) && c.ask(ctx, p, "9090", "api/v1/rules", &a) == nil {
+				for _, g := range a.Data.Groups {
+					for _, r := range g.Rules {
+						s.Loaded = s.Loaded || r.Name == stoppedAlert
+					}
+				}
+			}
+		case "alertmanager":
+			var a []struct{ Name string }
+			if ready(p) && c.ask(ctx, p, "9093", "api/v2/receivers", &a) == nil {
+				i := slices.IndexFunc(a, func(x struct{ Name string }) bool { return x.Name != "null" && x.Name != "" })
+				if i >= 0 && !s.Routed {
+					s.Routed, s.Route = true, a[i].Name
+				}
+			}
+		}
+	}
+	return s, nil
+}
+
+func (m *monitoring) state() PromState {
+	if m == nil {
+		return PromState{}
+	}
+	return m.PromState
+}

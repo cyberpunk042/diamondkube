@@ -250,7 +250,11 @@ func (c *Cluster) enforcers(ctx context.Context) (map[string]int, error) {
 	return out, nil
 }
 
-type alert struct{ NamespaceName, PolicyName, Action, ProcessName, Resource, UpdatedTime string }
+type alert struct {
+	NamespaceName, PolicyName, Action, ProcessName, Resource, UpdatedTime string
+
+	id [sha256.Size]byte // the same line gives the same one
+}
 
 var errNoAlerts = errors.New("KubeArmor's alerts can't be read")
 
@@ -284,6 +288,7 @@ func (c *Cluster) alerts(ctx context.Context, since time.Duration) ([]alert, err
 			}
 			var a alert
 			if json.Unmarshal(s.Bytes()[i:], &a) == nil {
+				a.id = sha256.Sum256(s.Bytes()[i:])
 				out = append(out, a)
 			}
 		}
@@ -348,6 +353,7 @@ func (c *Cluster) ProveRuntime(ctx context.Context) ([]Proof, error) {
 	if !c.guardAPI() {
 		return out, nil
 	}
+	defer c.testing(ctx)()
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, err

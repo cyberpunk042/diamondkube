@@ -38,7 +38,9 @@ type Notice struct {
 // Review compares a cluster with what was saved.
 type Review struct {
 	Notices []Notice
-	Checked int // policies compared
+	Checked int  // policies compared
+	quick   int  // how many notices came from the quick part
+	full    bool // the rest was compared too
 }
 
 func (v *Review) add(level, title, detail string) {
@@ -61,6 +63,11 @@ var ErrOtherCluster = errors.New("this file was saved for another cluster. Pick 
 
 // Review looks for protection that has gone missing since the file was saved. It only reads.
 func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
+	return c.review(ctx, r, true)
+}
+
+// review can leave out the slower part, which looks at your apps, their images and their connections.
+func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, error) {
 	if ok, err := c.Is(ctx, r); err != nil {
 		return nil, err
 	} else if !ok {
@@ -89,6 +96,10 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 	}
 	if err := c.reviewExceptions(ctx, v, r, saved); err != nil {
 		return nil, err
+	}
+
+	if v.quick = len(v.Notices); !full {
+		return v, nil
 	}
 
 	// The rest compares with what the wizard would do today, for the same answers.
@@ -128,6 +139,7 @@ func (c *Cluster) Review(ctx context.Context, r *Record) (*Review, error) {
 			}
 		}
 	}
+	v.full = true
 	return v, nil
 }
 

@@ -1,0 +1,617 @@
+package guard
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/dynamic"
+	"sigs.k8s.io/yaml"
+)
+
+// Installing the watcher, and keeping it in step with what the wizard does.
+
+const (
+	watcherImage = "ghcr.io/cyberpunk042/diamondkube"
+	// WatcherSetup is the config map with the saved setup.
+	WatcherSetup = "diamondkube-setup"
+	// WatcherSecret holds the addresses and keys for sending messages.
+	WatcherSecret = "diamondkube-alerts"
+
+	setupKey    = "diamondkube.yaml"
+	changingKey = "changing-until"
+	testFromKey = "test-from"
+	testToKey   = "test-to"
+)
+
+//go:embed watcher.yaml
+var watcherYAML []byte
+
+var watcherKinds = map[string]schema.GroupVersionResource{
+	"Namespace":          {Version: "v1", Resource: "namespaces"},
+	"ServiceAccount":     {Version: "v1", Resource: "serviceaccounts"},
+	"ConfigMap":          {Version: "v1", Resource: "configmaps"},
+	"Secret":             {Version: "v1", Resource: "secrets"},
+	"Service":            {Version: "v1", Resource: "services"},
+	"Deployment":         {Group: "apps", Version: "v1", Resource: "deployments"},
+	"ClusterRole":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
+	"ClusterRoleBinding": {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterrolebindings"},
+	"Role":               {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"},
+	"RoleBinding":        {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"},
+	"ServiceMonitor":     {Group: "monitoring.coreos.com", Version: "v1", Resource: "servicemonitors"},
+	"PrometheusRule":     {Group: "monitoring.coreos.com", Version: "v1", Resource: "prometheusrules"},
+}
+
+// WatcherWish is what the person chose. Empty addresses and keys keep the ones that are there.
+type WatcherWish struct {
+	Slack string `json:"slack"`
+	Key   string `json:"key"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Daily string `json:"daily"` // 08:00
+	Zone  string `json:"zone"`  // Europe/Paris
+}
+
+// Settings returns the wish the way the senders read it.
+func (w WatcherWish) Settings(name string) (string, error) {
+	return map[string]string{"slack-webhook": w.Slack, "resend-key": w.Key, "email-from": w.From, "email-to": w.To}[name], nil
+}
+
+// Clock reads a time of day, such as 08:00.
+func Clock(s string) (time.Duration, error) {
+	t, err := time.Parse("15:04", s)
+	if err != nil {
+		return 0, fmt.Errorf("%q isn't a time of day, such as 08:00", s)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
+}
+
+// Validate checks the summary's time. The senders check the rest.
+func (w WatcherWish) Validate() error {
+	if _, err := Clock(w.Daily); err != nil {
+		return err
+	}
+	if _, err := time.LoadLocation(w.Zone); err != nil || w.Zone == "" || w.Zone == "Local" {
+		return fmt.Errorf("%q isn't a time zone, such as Europe/Paris", w.Zone)
+	}
+	return nil
+}
+
+// watcherRef finds the image that was made from the same code as this program.
+func watcherRef(ctx context.Context) (string, error) {
+	if s := os.Getenv("DIAMONDKUBE_IMAGE"); s != "" {
+		return s, nil
+	}
+	i, _ := debug.ReadBuildInfo()
+	commit := commitOf(i)
+	if commit == "" {
+		return "", errors.New("this program was built from changed code, so no published image matches it. Name one with the DIAMONDKUBE_IMAGE environment variable")
+	}
+	ref, err := name.ParseReference(watcherImage + ":" + commit)
+	if err != nil {
+		return "", err
+	}
+	d, err := remote.Head(ref, remote.WithContext(ctx))
+	if err != nil {
+		return "", fmt.Errorf("can't find the watcher's image %s: %w", ref, err)
+	}
+	return watcherImage + ":" + commit + "@" + d.Digest.String(), nil // an exact copy, which nobody can swap
+}
+
+func commitOf(i *debug.BuildInfo) string {
+	if i == nil {
+		return ""
+	}
+	v := map[string]string{}
+	for _, s := range i.Settings {
+		v[s.Key] = s.Value
+	}
+	c := v["vcs.revision"]
+	if c == "" { // go install writes v0.0.0-20261228120000-4f85f3b47f25
+		if p := strings.Split(i.Main.Version, "-"); len(p) >= 3 {
+			c = p[len(p)-1]
+		}
+	}
+	if v["vcs.modified"] == "true" || len(c) < 12 || strings.Trim(c[:12], "0123456789abcdef") != "" {
+		return ""
+	}
+	return c[:12]
+}
+
+// watcherParts reads the built-in manifest, and fills in the image, the name and the time.
+func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstructured, error) {
+	var out []*unstructured.Unstructured
+	d := yamlutil.NewYAMLOrJSONDecoder(bytes.NewReader(watcherYAML), 4096)
+	for {
+		o := &unstructured.Unstructured{}
+		if err := d.Decode(&o.Object); errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, err
+		}
+		mark(o)
+		if o.GetKind() == "Deployment" {
+			l, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+			ct := l[0].(map[string]any)
+			ct["image"] = image
+			ct["args"] = append(list(ct["args"]), "-name="+cluster, "-daily="+w.Daily)
+			ct["env"] = append(list(ct["env"]), map[string]any{"name": "TZ", "value": w.Zone})
+			if err := unstructured.SetNestedSlice(o.Object, l, "spec", "template", "spec", "containers"); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, o)
+	}
+}
+
+func mark(o *unstructured.Unstructured) {
+	l := o.GetLabels()
+	if l == nil {
+		l = map[string]string{}
+	}
+	l[managedByLabel] = managedBy
+	o.SetLabels(l)
+}
+
+func (c *Cluster) watcherClient(kind, ns string) dynamic.ResourceInterface {
+	r := c.dyn.Resource(watcherKinds[kind])
+	if ns != "" {
+		return r.Namespace(ns)
+	}
+	return r
+}
+
+// write creates or updates one part. Fields that others own, such as the notes, stay.
+func (c *Cluster) write(ctx context.Context, o *unstructured.Unstructured) error {
+	b, err := json.Marshal(o.Object)
+	if err != nil {
+		return err
+	}
+	force := true
+	if _, err = c.watcherClient(o.GetKind(), o.GetNamespace()).Patch(ctx, o.GetName(), types.ApplyPatchType, b, metav1.PatchOptions{FieldManager: managedBy, Force: &force}); err != nil {
+		return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
+	}
+	return nil
+}
+
+// InstallWatcher puts the watcher in the cluster, or updates it. told says whether it sends
+// messages itself.
+func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, told []string) error {
+	if ok, err := c.Is(ctx, r); err != nil {
+		return err
+	} else if !ok {
+		return ErrOtherCluster
+	}
+	image, err := watcherRef(ctx)
+	if err != nil {
+		return err
+	}
+	parts, err := watcherParts(image, c.Context, w)
+	if err != nil {
+		return err
+	}
+	core := c.kube.CoreV1()
+	ns, err := core.Namespaces().Get(ctx, WatcherSpace, metav1.GetOptions{})
+	if err == nil && ns.Labels[managedByLabel] != managedBy {
+		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", WatcherSpace)
+	} else if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	old, err := core.Secrets(WatcherSpace).Get(ctx, WatcherSecret, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	fresh := len(told) > 0
+	sends := fresh || err == nil && len(old.Data) > 0
+	mon, err := c.monitoring(ctx, sends)
+	if err != nil {
+		return err
+	}
+	if len(mon.parts) == 0 && !sends {
+		if mon.Why != "" {
+			return errors.New("nobody would hear from it. Prometheus can't be used here, because " + mon.Why + ". Fill in Slack or email")
+		}
+		return errors.New("nobody would hear from it. Fill in Slack or email")
+	}
+	setup, err := setupMap(r)
+	if err != nil {
+		return err
+	}
+	put := func(o *unstructured.Unstructured) error { return c.write(ctx, o) }
+	if err := put(parts[0]); err != nil { // the namespace, which the rest needs
+		return err
+	}
+	// Your own rules may refuse it. Then the pod would never start, and nobody would know why.
+	if err := c.welcome(ctx, parts); err != nil {
+		return err
+	}
+	if fresh {
+		data := map[string]any{}
+		for _, k := range []string{"slack-webhook", "resend-key", "email-from", "email-to"} {
+			if v, _ := w.Settings(k); v != "" {
+				data[k] = v
+			}
+		}
+		s := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+			"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": data}}
+		mark(s)
+		if old.Name != "" { // what isn't used any more must go
+			if err := core.Secrets(WatcherSpace).Delete(ctx, WatcherSecret, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+		if err := put(s); err != nil {
+			return err
+		}
+	}
+	for _, o := range slices.Concat([]*unstructured.Unstructured{setup}, parts[1:], mon.parts) {
+		if o.GetKind() == "Deployment" && fresh { // it reads the secret only when it starts
+			if err := unstructured.SetNestedField(o.Object, time.Now().UTC().Format(time.RFC3339), "spec", "template", "metadata", "annotations", "diamondkube/started"); err != nil {
+				return err
+			}
+		}
+		if err := put(o); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// welcome asks the cluster whether it would accept the watcher's pod.
+func (c *Cluster) welcome(ctx context.Context, parts []*unstructured.Unstructured) error {
+	for _, o := range parts {
+		if o.GetKind() != "Deployment" {
+			continue
+		}
+		t, _, _ := unstructured.NestedMap(o.Object, "spec", "template")
+		spec := t["spec"].(map[string]any)
+		delete(spec, "serviceAccountName") // it doesn't exist yet
+		p := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": t["metadata"], "spec": spec}}
+		p.SetName("diamondkube-watcher-trial")
+		p.SetNamespace(o.GetNamespace())
+		var err error
+		for range 10 { // a new namespace needs a moment for its own account
+			_, err = c.dyn.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(o.GetNamespace()).Create(ctx, p, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+			if err == nil || !strings.Contains(err.Error(), "serviceaccount") {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("your cluster refuses the watcher. If one of your own rules does, change it in the wizard first: %w", err)
+		}
+	}
+	return nil
+}
+
+func setupMap(r *Record) (*unstructured.Unstructured, error) {
+	b, err := yaml.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > 1000<<10 {
+		return nil, errors.New("your setup is too large to keep in the cluster, which takes 1 MB at most")
+	}
+	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": WatcherSetup, "namespace": WatcherSpace}, "data": map[string]any{setupKey: recordHeader + string(b)}}}
+	mark(o)
+	return o, nil
+}
+
+// RemoveWatcher takes it out again. The namespace stays, in case you keep other things in it.
+func (c *Cluster) RemoveWatcher(ctx context.Context) error {
+	parts, err := watcherParts("", "", WatcherWish{})
+	if err != nil {
+		return err
+	}
+	for _, kind := range []string{"PrometheusRule", "ServiceMonitor"} {
+		if !c.serves(watcherKinds[kind]) {
+			continue
+		}
+		l, err := c.dyn.Resource(watcherKinds[kind]).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+		if err != nil {
+			return err
+		}
+		for i := range l.Items {
+			parts = append(parts, &l.Items[i])
+		}
+	}
+	for _, x := range [][2]string{{"ConfigMap", WatcherSetup}, {"ConfigMap", dashboardName}, {"Secret", WatcherSecret}} {
+		o := &unstructured.Unstructured{Object: map[string]any{"kind": x[0]}}
+		o.SetName(x[1])
+		o.SetNamespace(WatcherSpace)
+		parts = append(parts, o)
+	}
+	slices.Reverse(parts)
+	var errs []error
+	for _, o := range parts {
+		if o.GetKind() == "Namespace" {
+			continue
+		}
+		if err := c.watcherClient(o.GetKind(), o.GetNamespace()).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Cluster) setup(ctx context.Context) (*corev1.ConfigMap, error) {
+	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherSetup, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	return m, err
+}
+
+// Setup is the saved setup that the watcher uses. While the wizard works, it returns ErrChanging.
+func (c *Cluster) Setup(ctx context.Context) (*Record, error) {
+	m, err := c.setup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, fmt.Errorf("the config map %s in %s is missing", WatcherSetup, WatcherSpace)
+	}
+	if t, err := time.Parse(time.RFC3339, m.Data[changingKey]); err == nil && time.Until(t) > 0 && time.Until(t) < time.Hour {
+		return nil, ErrChanging
+	}
+	r, err := ParseRecord([]byte(m.Data[setupKey]))
+	if err != nil {
+		return nil, fmt.Errorf("the setup in the cluster can't be used: %w", err)
+	}
+	return r, nil
+}
+
+// Tested tells when DiamondKube last ran its own test attacks. Clocks may differ a little.
+func (c *Cluster) Tested(ctx context.Context) (from, to time.Time) {
+	const drift = 5 * time.Second
+	m, err := c.setup(ctx)
+	if err != nil || m == nil {
+		return from, to
+	}
+	from, err = time.Parse(time.RFC3339, m.Data[testFromKey])
+	if err != nil {
+		return time.Time{}, time.Time{}
+	}
+	if to, err = time.Parse(time.RFC3339, m.Data[testToKey]); err != nil {
+		return time.Time{}, time.Time{}
+	}
+	return from.Add(-drift), to.Add(drift)
+}
+
+// note writes values into the watcher's setup, if there's a watcher. An empty value removes one.
+func (c *Cluster) note(ctx context.Context, v map[string]string) error {
+	m, err := c.setup(ctx)
+	if err != nil || m == nil {
+		return err
+	}
+	data := map[string]any{}
+	for k, s := range v {
+		data[k] = s
+		if s == "" {
+			data[k] = nil
+		}
+	}
+	b, err := json.Marshal(map[string]any{"data": data})
+	if err != nil {
+		return err
+	}
+	_, err = c.kube.CoreV1().ConfigMaps(WatcherSpace).Patch(ctx, WatcherSetup, types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy})
+	return err
+}
+
+func soon(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
+
+// testing tells the watcher that the attacks from now on are ours, until the returned function runs.
+// Someone who may only read can also run tests, so it's no problem if this fails.
+func (c *Cluster) testing(ctx context.Context) func() {
+	_ = c.note(ctx, map[string]string{testFromKey: soon(0), testToKey: soon(4 * time.Minute)})
+	return func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = c.note(ctx, map[string]string{testToKey: soon(0)})
+	}
+}
+
+// PauseWatcher keeps the watcher quiet while the wizard changes things. The returned function ends
+// that, and gives it the new setup if there is one. It returns the setup from before, if any.
+func (c *Cluster) PauseWatcher(ctx context.Context) (before []byte, end func([]byte) error, err error) {
+	m, err := c.setup(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m == nil {
+		return nil, func([]byte) error { return nil }, nil
+	}
+	if err := c.note(ctx, map[string]string{changingKey: soon(10 * time.Minute)}); err != nil {
+		return nil, nil, fmt.Errorf("pause the watcher: %w", err)
+	}
+	return []byte(m.Data[setupKey]), func(now []byte) error {
+		v := map[string]string{changingKey: ""}
+		if now != nil {
+			v[setupKey] = string(now)
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		if err := c.note(ctx, v); err != nil {
+			return fmt.Errorf("tell the watcher: %w", err)
+		}
+		return nil
+	}, nil
+}
+
+// Bytes is the setup as a file.
+func (r *Record) Bytes() ([]byte, error) {
+	b, err := yaml.Marshal(r)
+	return append([]byte(recordHeader), b...), err
+}
+
+// exportWatcher returns the watcher's files for an export, by path. It holds no
+// secrets.
+func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) {
+	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var w WatcherWish
+	ct := d.Spec.Template.Spec.Containers[0]
+	cluster := c.Context
+	for _, a := range ct.Args {
+		if v, ok := strings.CutPrefix(a, "-daily="); ok {
+			w.Daily = v
+		} else if v, ok := strings.CutPrefix(a, "-name="); ok {
+			cluster = v
+		}
+	}
+	for _, e := range ct.Env {
+		if e.Name == "TZ" {
+			w.Zone = e.Value
+		}
+	}
+	parts, err := watcherParts(ct.Image, cluster, w)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if out[watcherFile], err = documents(parts); err != nil {
+		return nil, err
+	}
+	_, err = c.kube.CoreV1().Secrets(WatcherSpace).Get(ctx, WatcherSecret, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, err
+	}
+	sends := err == nil
+	m, err := c.monitoring(ctx, sends)
+	if err != nil {
+		return nil, err
+	}
+	if m.Found {
+		out[monitoringFile], err = documents(m.parts)
+		return out, err
+	}
+	// Another kind of Prometheus can load these by hand.
+	b, err := yaml.Marshal(alertRules(picker{}, sends).Object["spec"])
+	if err != nil {
+		return nil, err
+	}
+	out["monitoring/alert-rules.yaml"] = exportHeader + string(b)
+	dash, err := dashboard()
+	if err != nil {
+		return nil, err
+	}
+	out["monitoring/dashboard.json"] = str(dash.Object, "data", "diamondkube.json")
+	return out, nil
+}
+
+const (
+	watcherFile    = "watcher/watcher.yaml"
+	monitoringFile = "monitoring/monitoring.yaml"
+)
+
+func documents(parts []*unstructured.Unstructured) (string, error) {
+	b := &strings.Builder{}
+	b.WriteString(exportHeader)
+	for i, o := range parts {
+		if i > 0 {
+			b.WriteString("---\n")
+		}
+		y, err := yaml.Marshal(o.Object)
+		if err != nil {
+			return "", err
+		}
+		b.Write(y)
+	}
+	return b.String(), nil
+}
+
+// WatcherState is what the screen shows about the watcher.
+type WatcherState struct {
+	Installed bool      `json:"installed"`
+	Running   bool      `json:"running"` // it checked not long ago
+	Checked   time.Time `json:"checked,omitzero"`
+	Through   []string  `json:"through"`
+	Waiting   int       `json:"waiting"` // messages it couldn't send
+	Told      bool      `json:"told"`    // its first message went out
+	Broken    int       `json:"broken"`
+	Failing   bool      `json:"failing"`
+	Problem   string    `json:"problem,omitempty"` // why it doesn't run
+	Prom      PromState `json:"prometheus"`
+}
+
+// WatcherState reads how the watcher is doing.
+func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
+	s := &WatcherState{Through: []string{}}
+	var err error
+	if s.Prom, err = c.prometheus(ctx); err != nil {
+		return nil, err
+	}
+	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the watcher: %w", err)
+	}
+	s.Installed = true
+	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("read the watcher's notes: %w", err)
+	}
+	n := Notes{}
+	if err == nil && m.Data[notesKey] != "" {
+		_ = json.Unmarshal([]byte(m.Data[notesKey]), &n) // damaged notes also stop the watcher
+	}
+	s.Checked, s.Waiting, s.Failing = n.Checked, len(n.Waiting), n.Failed >= maxFailed
+	s.Through = append(s.Through, n.Through...)
+	s.Told = !n.Summary.IsZero() && len(n.Waiting) == 0
+	s.Running = d.Status.ReadyReplicas > 0 && time.Since(n.Checked) < 15*time.Minute
+	for _, p := range n.Problems {
+		if p.Level == Broken && p.Gone.IsZero() {
+			s.Broken++
+		}
+	}
+	if d.Status.ReadyReplicas == 0 {
+		pods, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + WatcherNotes})
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pods.Items {
+			for _, x := range p.Status.ContainerStatuses {
+				if w := x.State.Waiting; w != nil && w.Reason != "ContainerCreating" {
+					s.Problem = w.Reason + ". " + w.Message
+					if t := x.LastTerminationState.Terminated; t != nil && strings.TrimSpace(t.Message) != "" {
+						said := strings.Split(strings.TrimSpace(t.Message), "\n")
+						s.Problem = "It says: " + said[len(said)-1]
+					}
+					s.Problem = shorten(s.Problem)
+				}
+			}
+		}
+	}
+	return s, nil
+}

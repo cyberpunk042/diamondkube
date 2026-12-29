@@ -130,7 +130,7 @@ jobs:
   # Kyverno and KubeArmor. This uses k3s, which KubeArmor itself is tested on.
   kubearmor:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       # KubeArmor's AppArmor mode doesn't work on 1.37.3 or later yet: kubernetes/kubernetes#143312
       K3S: v1.37.2+k3s1
@@ -167,13 +167,20 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRuntime|TestWatch$' ./internal/guard/
       - name: Restart the demo shop, so nothing from the last test is left
         run: |
           kubectl rollout restart deployment/kubearmor-relay -n kubearmor
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - name: Build the watcher's image
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
+          docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
+      - name: Watch the cluster, delete a rule, and open shells
+        run: DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
       - name: Run the exported install script
         run: |
           script=shots/diamondkube-infra/tools/install.sh
@@ -288,3 +295,80 @@ jobs:
           kubectl get tigerastatus || true
           kubectl get globalnetworkpolicies.projectcalico.org,stagedglobalnetworkpolicies.projectcalico.org,networkpolicies.projectcalico.org -A -o yaml || true
           kubectl logs -n calico-system deployment/whisker --all-containers --tail=30 || true
+
+  # The watcher together with the usual Prometheus, Alertmanager and Grafana. Alertmanager starts
+  # without a receiver, as most do. Then it gets one.
+  prometheus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, Prometheus and the demo shop
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          helm install mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --create-namespace --wait --timeout 8m
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Build the watcher's image
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
+          kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
+      - name: Watch the cluster, and stop the watcher
+        run: go build -o diamondkube . && npm --prefix ui ci && DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+      - name: Give Alertmanager a receiver, and do it again
+        run: |
+          mv shots/watch shots/watch-without-receiver
+          helm upgrade mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --reuse-values --wait --timeout 5m \
+            --set-json 'alertmanager.config.receivers=[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]'
+          for _ in $(seq 40); do kubectl get --raw /api/v1/namespaces/monitoring/services/alertmanager-operated:9093/proxy/api/v2/receivers | grep -q team && break; sleep 3; done
+          DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-prometheus, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get prometheusrules,servicemonitors -n diamondkube -o yaml || true
+          kubectl logs -n diamondkube deployment/diamondkube-watcher --tail=40 || true
+
+  # The watcher's image. It only comes out when every test above passed.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, node-tools, kyverno, tools, kubearmor, istio, cilium, calico, prometheus]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # signs the image as this workflow, without a key
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.3}
+      - name: Build it for both kinds of processor, publish it, and sign it
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          for a in amd64 arm64; do CGO_ENABLED=0 GOARCH=$a go build -trimpath -ldflags='-s -w' -o "dist/diamondkube-$a" .; done
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --push --metadata-file "$RUNNER_TEMP/image.json" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:${GITHUB_SHA:0:12}" .
+          image="$IMAGE@$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/image.json")"
+          cosign sign --yes "$image"
+          cosign verify "$image" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" >/dev/null
+          echo "Published and signed: $image"

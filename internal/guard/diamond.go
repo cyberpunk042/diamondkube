@@ -152,7 +152,7 @@ var facets = []struct {
 		Goals: [3]string{"Your apps are in a service mesh", "Calls must be encrypted", "Calls are denied unless allowed"}}, judgeIdentity},
 	{Facet{ID: "permissions", Title: "Permissions and secrets", Limit: LevelIntermediary, Why: "An app that is cluster admin can switch off everything else.",
 		Goals: [3]string{"No app is cluster admin", "Apps get no Kubernetes credentials unless they need them", "Only the permissions they use, and encrypted secrets"}}, judgePermissions},
-	{Facet{ID: "watching", Title: "Watching", Limit: LevelBaseline, Why: "You find out when protection disappears.",
+	{Facet{ID: "watching", Title: "Watching", Limit: LevelZeroTrust, Why: "You find out when protection disappears.",
 		Goals: [3]string{"A saved setup that you can check", "It checks by itself, and tells you", "It also tells you when it stops"}}, judgeWatching},
 }
 
@@ -1087,7 +1087,60 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 		}
 	}
 	if len(names) > 0 {
-		f.say(Info, "Found %s. DiamondKube can't send its results there yet.", strings.Join(names, ", "))
+		f.say(Info, "Found %s.", strings.Join(names, ", "))
+	}
+	s, err := v.c.WatcherState(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !s.Installed:
+		if v.saved {
+			f.say(Gap, "Nothing checks by itself. You only find out when you run the check.")
+			f.Next = &Step{Text: "Start the watcher in the last step of the wizard. It tells you by Slack, by email, or through Prometheus.", Wizard: true}
+		}
+		return nil
+	case !s.Running:
+		f.say(Gap, "The watcher isn't working. %s", s.Problem)
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		return nil
+	case s.Failing:
+		f.say(Gap, "The watcher runs, but its checks don't work.")
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		return nil
+	}
+	told := s.Through
+	if s.Prom.Loaded && s.Prom.Routed {
+		told = append(told, "Prometheus")
+	}
+	switch {
+	case len(told) == 0:
+		f.say(Gap, "The watcher runs, but nobody hears from it. Your Alertmanager has nowhere to send its alerts.")
+		f.Next = &Step{Text: "Add Slack or email in the last step of the wizard, or give your Alertmanager a receiver.", Wizard: true}
+		return nil
+	case s.Waiting > 0:
+		f.say(Gap, "The watcher can't send its messages: %s waiting.", plural(s.Waiting, "is", "are"))
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		return nil
+	}
+	f.say(Good, "The watcher checks every minute, and tells you through %s.", strings.Join(told, " and "))
+	if !v.saved {
+		return nil // the first gap is above
+	}
+	f.Level = LevelIntermediary
+	if s.Prom.Loaded && s.Prom.Routed {
+		f.Level = LevelZeroTrust
+		f.say(Good, "If the watcher stops, Prometheus tells you.")
+		return nil
+	}
+	f.say(Gap, "If the watcher stops, only a missing daily summary shows it.")
+	switch {
+	case s.Prom.Loaded:
+		f.Next = &Step{Text: "Prometheus has the alert for this, but your Alertmanager has nowhere to send it. Give it a receiver."}
+	case s.Prom.Found:
+		f.Next = &Step{Text: "You have Prometheus, but it doesn't use the watcher's rules. Start the watcher again in the last step of the wizard.", Wizard: true}
+	default:
+		f.Next = &Step{Text: "Install Prometheus with its operator, then start the watcher again. Something outside the watcher has to notice when it stops."}
 	}
 	return nil
 }

@@ -6,7 +6,7 @@ Protection for Kubernetes from every side, with the tools you already have. Diam
 
 It runs on your computer. When you open it, it [looks at eight sides](#your-diamond) of your cluster's protection, and tells you what to do first. It only reads, and needs no AI for this.
 
-For most of the fixes there's the **wizard**. It turns a few answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. [Istio](https://istio.io), if you have it, checks who is calling. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there.
+For most of the fixes there's the **wizard**. It turns a few answers into policies. [Kyverno](https://kyverno.io) decides what may start, and checks who built it. [KubeArmor](https://kubearmor.io), if you have it, limits what apps can do once they run. Kubernetes' own network policies limit who they can talk to. [Istio](https://istio.io), if you have it, checks who is calling. Before the wizard changes anything, it shows which apps would be affected. Afterwards, [one command](#is-it-still-protected) tells you whether the protection is still there, or [the watcher](#hear-about-it) tells you by itself, through Slack, email or Prometheus.
 
 ![The home screen](docs/home.png)
 
@@ -25,7 +25,7 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 | Network | Which namespaces refuse connections by default, in and out |
 | Service identity | Istio or Linkerd, encryption, and whether calls are denied by default |
 | Permissions and secrets | Which apps are cluster admin, or have Kubernetes credentials they don't need |
-| Watching | Your saved setup, Prometheus, Alertmanager and Grafana |
+| Watching | Your saved setup, the [watcher](#hear-about-it), and whether something notices when the watcher stops |
 
 For each one, you see what it found, the next step and what could go wrong. It never runs these commands itself. If it can't judge something, it says so, and doesn't count it as protected.
 
@@ -44,7 +44,7 @@ For each one, you see what it found, the next step and what could go wrong. It n
 | 4. Preview | Tests every app against the same rules Kyverno will use, and shows what KubeArmor would block or only watch, which connections stay open and why, and which images aren't signed. [Writes the fixes](#fixing-the-weak-apps) for apps that break a rule |
 | 5. Apply | Turns the policies on. Puts everything back if a step fails |
 | 6. Prove it | Asks the cluster to accept up to nine kinds of dangerous pod, without creating any. If you agree, also tries real attacks inside your running apps, and real connections between them |
-| 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file |
+| 7. Finish | Reports the measured results, and what wasn't tested. Saves your setup to a file, and starts [the watcher](#hear-about-it) |
 
 ## Try it
 
@@ -349,6 +349,73 @@ kubectl apply -f docs/check-access.yaml
 
 A scheduled job in the repository that holds the file can then use a kubeconfig for that account. It fails when protection is missing. `-prove` and `-restore` need more rights than that account has.
 
+## Hear about it
+
+The **watcher** runs the check by itself, and tells you when something changes. It's a small program in your cluster, and it's optional: without it, DiamondKube leaves no program of its own there.
+
+After saving your setup in step 7, choose Slack, email or Prometheus. **Send a test message** shows at once whether the address works. Then **Start the watcher**.
+
+![Starting the watcher](docs/watcher.png)
+
+| It tells you | When |
+|---|---|
+| Protection stopped working, or works again | Within about a minute |
+| An attack was blocked | Within about half a minute, if you have KubeArmor |
+| It can't check your cluster any more | After three failed checks in a row |
+| Everything else: new apps that nothing covers, what it couldn't check, and how often each attack was tried | Once a day, in one summary |
+
+- **One message per problem, not per event.** A thousand blocked shells are one message, and a count in the daily summary. A problem that keeps coming back goes quiet after three messages, until it has been fine for a day.
+- **No alarm about yourself.** While the wizard changes your rules or runs its test attacks, the watcher waits. Afterwards it compares with your new rules.
+- **No secrets in messages.** They name the app and the program, never a full command line, because that can contain a password.
+- **It can only read.** It has [the same rights as the check](docs/check-access.yaml), and can write only its own notes. It can't read Secrets through Kubernetes. Its own one is handed to it as files.
+- **Your own rules apply to it too.** With "Only known places", its image is let in, but only tied to its exact content. Run the wizard once more after starting it, and its namespace gets your network limits as well.
+- **The address and key stay in a Kubernetes Secret,** and never go into your saved setup or the export.
+
+### With Slack
+
+Make a Slack app with an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) for one channel, and paste its address. Whoever has that address can post in the channel, so treat it like a password.
+
+### With email
+
+[Resend](https://resend.com) sends the email. It needs an API key and a domain that you verified there. A key that can only send is enough.
+
+### With Prometheus and Grafana
+
+If your cluster runs the Prometheus Operator, for example through `kube-prometheus-stack`, the watcher also gets alert rules, and Grafana a dashboard. Prometheus silently ignores rules without the right labels, so DiamondKube reads which ones yours accepts, and later asks it whether it really loaded them.
+
+- **If you chose Slack or email,** Prometheus only guards the watcher: it warns when the watcher stops, or can't send. So nobody gets the same message twice.
+- **If you chose only Prometheus,** all alerts go through your Alertmanager. Many have no receiver at first, and then nobody hears anything. The home screen says so.
+
+**What if the watcher itself stops?** Prometheus notices after about 20 minutes. Without Prometheus, the only sign is that the daily summary doesn't come. That's why Watching only reaches zero trust with Prometheus and a receiver.
+
+### Without putting it in the cluster
+
+The same program can run anywhere that can reach your cluster, next to your saved setup:
+
+```bash
+read -rsp 'Slack webhook address: ' DIAMONDKUBE_SLACK_WEBHOOK && export DIAMONDKUBE_SLACK_WEBHOOK
+```
+
+```bash
+diamondkube watch -test
+```
+
+```bash
+diamondkube watch
+```
+
+For email, set `DIAMONDKUBE_RESEND_KEY`, `DIAMONDKUBE_EMAIL_FROM` and `DIAMONDKUBE_EMAIL_TO` instead.
+
+### Its image
+
+CI builds the watcher's image from this repository after all tests pass, and signs it. The wizard uses the image that was made from the same commit as your program, by its exact digest. For your own build, name an image with `DIAMONDKUBE_IMAGE`. To check the signature:
+
+```bash
+cosign verify ghcr.io/cyberpunk042/diamondkube@sha256:DIGEST \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/cyberpunk042/diamondkube/.github/workflows/ci.yml@refs/heads/main
+```
+
 ## Export it all to your infrastructure repository
 
 After saving, step 7 also shows **Keep it all in your infrastructure repository**. It lists the files first, and writes them only after you agree. Or use a command, with any folder:
@@ -363,12 +430,14 @@ diamondkube export ../infra/kubernetes-protection
 | `kustomization.yaml` | All the policies together, so that `kubectl apply -k` can apply them |
 | `tools/install.sh` | Installs the same tools on a new cluster. It skips the ones already there |
 | `fixes/` | The fixes you saved, if any |
+| `watcher/` | The watcher, if you started it |
+| `monitoring/` | Its alert rules for Prometheus, and the dashboard for Grafana |
 | `diamondkube.yaml` | Your saved setup, for `diamondkube check` |
 | `README.md` | How to use the folder |
 
 - **The same setup gives the same files,** so Git shows only real changes. Add `-dry-run` to only see them.
 - **It never overwrites your edits.** If someone changed a file, it names the file and writes nothing at all.
-- **No secrets.** But also no settings you changed in Kyverno or KubeArmor, because those can hold secrets.
+- **No secrets.** The folder's own README says how to make the watcher's. But also no settings you changed in Kyverno or KubeArmor, because those can hold secrets.
 - **It only writes files.** You look at them and commit them.
 
 This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Argo CD and Flux read the same `kustomization.yaml`, but aren't tested yet.
@@ -419,7 +488,11 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - Fixes can only be based on what an app did since its container last started. The wizard can't look inside apps that aren't running, such as scheduled jobs, or images without tools like `find`. Then it says so.
 - Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.
-- The check compares settings. It doesn't watch the cluster, so it can't tell who changed something, or notice a change that was undone before it ran.
+- The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
+- Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
+- The watcher only sees attacks that KubeArmor reports. What a network rule or Kyverno refused doesn't give a message.
+- Someone who is cluster admin can stop the watcher, or change what it compares with. Prometheus notices the first, but not the second. The file in your Git repository is the copy to trust.
+- Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.
 - The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
 - If other people's Calico rules cover the whole cluster, DiamondKube adds no network limits, because it can't judge how the two would work together.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
@@ -447,6 +520,8 @@ Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS`
 ```bash
 go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 ```
+
+`npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 
 After changing the interface, rebuild its styles:
 

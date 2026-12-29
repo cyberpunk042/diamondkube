@@ -191,7 +191,7 @@ func facetOf(o *unstructured.Unstructured) string {
 }
 
 // exportFiles makes the files for a saved setup. The same setup always gives the same files.
-func exportFiles(r *Record, install string, fixes map[string]string) (map[string]string, error) {
+func exportFiles(r *Record, install string, fixes, watcher map[string]string) (map[string]string, error) {
 	if len(r.Policies) == 0 {
 		return nil, errors.New("your saved setup has no policies, so there's nothing to export")
 	}
@@ -223,7 +223,21 @@ func exportFiles(r *Record, install string, fixes map[string]string) (map[string
 	}
 	slices.Sort(policies)
 	slices.Sort(spaces)
-	k, err := yaml.Marshal(map[string]any{"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization", "resources": policies})
+	all := map[string]any{"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization"}
+	for p, text := range watcher {
+		out[p] = text
+		if p == watcherFile || p == monitoringFile {
+			policies = append(policies, p)
+		}
+	}
+	if len(watcher) > 0 {
+		slices.Sort(policies)
+		// The watcher compares the cluster with the same file.
+		all["configMapGenerator"] = []any{map[string]any{"name": WatcherSetup, "namespace": WatcherSpace, "files": []any{setupKey},
+			"options": map[string]any{"disableNameSuffixHash": true, "labels": map[string]any{managedByLabel: managedBy}}}}
+	}
+	all["resources"] = policies
+	k, err := yaml.Marshal(all)
 	if err != nil {
 		return nil, err
 	}
@@ -231,11 +245,11 @@ func exportFiles(r *Record, install string, fixes map[string]string) (map[string
 	for name, text := range fixes {
 		out["fixes/"+name] = text
 	}
-	out["README.md"] = exportReadme(spaces, len(fixes))
+	out["README.md"] = exportReadme(spaces, len(fixes), watcher)
 	return out, nil
 }
 
-func exportReadme(spaces []string, fixes int) string {
+func exportReadme(spaces []string, fixes int, watcher map[string]string) string {
 	b := &strings.Builder{}
 	b.WriteString(`# Kubernetes protection
 
@@ -252,6 +266,14 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 	if fixes > 0 {
 		b.WriteString("| `fixes/` | Patches for your apps. They belong with the apps themselves, so `kustomization.yaml` leaves them out |\n")
 	}
+	if len(watcher) > 0 {
+		b.WriteString("| `watcher/` | The watcher, which checks by itself and tells you |\n")
+		if watcher[monitoringFile] != "" {
+			b.WriteString("| `monitoring/` | Alert rules for Prometheus, and a dashboard for Grafana |\n")
+		} else {
+			b.WriteString("| `monitoring/` | Alert rules and a dashboard, to load into Prometheus and Grafana yourself. `kustomization.yaml` leaves them out |\n")
+		}
+	}
 	b.WriteString("\n## Use it\n\n1. On a new cluster, install the tools: `sh tools/install.sh`\n")
 	if len(spaces) > 0 {
 		fmt.Fprintf(b, "2. Some policies protect one namespace, so these must exist: `%s`\n", strings.Join(spaces, "`, `"))
@@ -262,10 +284,21 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 		"With Argo CD or Flux, point it at this folder instead.\n\n" +
 		"## Check it\n\n```sh\ndiamondkube check -file diamondkube.yaml\n```\n\n" +
 		"This works for the cluster that the setup was saved for. On another cluster, run the wizard there and save.\n\n" +
-		"## Good to know\n\n" +
+		secretHelp(watcher) + "## Good to know\n\n" +
 		"- To remove a policy, turn it off in the wizard too. `kubectl apply` doesn't delete what's no longer here.\n" +
 		"- There are no secrets in here. But it does show your apps' names and what protects them, so think twice before making it public.\n")
 	return b.String()
+}
+
+func secretHelp(watcher map[string]string) string {
+	if len(watcher) == 0 {
+		return ""
+	}
+	return "## The watcher's secret\n\n" +
+		"The address and keys for its messages aren't in here. On a new cluster, make the secret yourself. This asks for the address, so it doesn't end up in your shell's history:\n\n" +
+		"```bash\nread -rsp 'Slack webhook address: ' address\nprintf %s \"$address\" | kubectl create secret generic " + WatcherSecret + " -n " + WatcherSpace + " --from-file=slack-webhook=/dev/stdin\n" +
+		"kubectl rollout restart deployment/" + WatcherNotes + " -n " + WatcherSpace + "\n```\n\n" +
+		"For email with Resend, the secret needs `resend-key`, `email-from` and `email-to` instead.\n\n"
 }
 
 func hash(b []byte) string {
@@ -392,7 +425,11 @@ func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, writ
 		}
 		patches[e.Name()] = string(b)
 	}
-	files, err := exportFiles(r, install, patches)
+	watcher, err := c.exportWatcher(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("export the watcher: %w", err)
+	}
+	files, err := exportFiles(r, install, patches, watcher)
 	if err != nil {
 		return nil, err
 	}

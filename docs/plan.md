@@ -226,7 +226,9 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
 
 ## Watching and notifications
 
-Today you have to run `diamondkube check` yourself. Leap 3 adds a **watcher**: a small program in the cluster that can read but not change anything.
+**Built**, except for new vulnerabilities, which come with leap 4. The README explains [how to use it](../README.md#hear-about-it).
+
+Before, you had to run `diamondkube check` yourself. The **watcher** is a small program in the cluster that can read but not change anything.
 
 | It notices | For example |
 |---|---|
@@ -278,7 +280,7 @@ It works with a provider you choose: Claude, any service with an OpenAI-style AP
 
 ## Exporting to an infrastructure repository
 
-One button, or `diamondkube export <folder>`, writes everything to files. `monitoring/` comes with leap 3, and the extra files for Argo CD and Flux come later in leap 1. The rest works:
+One button, or `diamondkube export <folder>`, writes everything to files. The extra files for Argo CD and Flux come later in leap 1. The rest works:
 
 ```text
 infra/
@@ -286,13 +288,14 @@ infra/
 ├── tools/install.sh        Kyverno, KubeArmor, Trivy Operator: the versions you run
 ├── policies/               one folder per facet
 ├── fixes/                  patches for your apps
+├── watcher/                the watcher, if you use it
 ├── monitoring/             alert rules and the dashboard
 └── kustomization.yaml      puts it all in the right order
 ```
 
 - **It works with plain `kubectl`, Argo CD or Flux.** Extra files for the last two are added if DiamondKube finds them.
 - **The same choices always give the same files,** so Git shows only real changes.
-- **No secrets.** From leap 3 on, some are needed. They'll be named, with instructions for creating them.
+- **No secrets.** The watcher needs one. The folder's README names it, with instructions for creating it.
 - **It never overwrites your edits.** It shows the differences first.
 - **It's tested by using it:** export, delete every policy, apply the folder, and `diamondkube check` must find no difference.
 
@@ -366,4 +369,4 @@ Read in December 2026, from the projects' own documentation unless noted.
 - Known exploited vulnerabilities: [KEV data](https://github.com/cisagov/kev-data)
 - Prometheus Operator: [alerting](https://github.com/prometheus-operator/prometheus-operator/blob/main/Documentation/developer/alerting.md)
 - K8sGPT: [the 2026 flaw](https://github.com/advisories/GHSA-rp7v-4384-hfrp)
-- Limits of [Slack](https://docs.slack.dev/apis/web-api/rate-limits) and [Resend](https://resend.com/docs/api-reference/rate-limit): from search results only. Their sites couldn't be opened, so leap 3 checks them again first.
+- Limits of [Slack](https://docs.slack.dev/apis/web-api/rate-limits) and [Resend](https://resend.com/docs/api-reference/rate-limit): from search results only, because their sites couldn't be opened. How to send comes from their makers' own code: Slack's [Node](https://github.com/slackapi/node-slack-sdk/blob/main/packages/webhook/src/IncomingWebhook.ts) and [Python](https://github.com/slackapi/python-slack-sdk/blob/main/docs/english/webhook.md) clients, and Resend's [API description](https://github.com/resend/resend-openapi/blob/main/resend.yaml).

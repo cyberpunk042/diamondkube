@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build": "tailwindcss -c tailwind.config.js -i app.css -o ../internal/web/static/app.css --minify && cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2 node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2 ../internal/web/static/ && cp node_modules/@fontsource-variable/inter/LICENSE ../internal/web/static/inter-LICENSE.txt && cp node_modules/@fontsource-variable/jetbrains-mono/LICENSE ../internal/web/static/jetbrains-mono-LICENSE.txt",
-    "e2e": "node e2e.js"
+    "e2e": "node e2e.js",
+    "e2e-watch": "node e2e-watch.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",

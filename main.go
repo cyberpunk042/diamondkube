@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the watcher's image has no time zones of its own
 
+	"github.com/cyberpunk042/diamondkube/internal/alert"
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 	"github.com/cyberpunk042/diamondkube/internal/web"
 )
@@ -23,6 +25,7 @@ const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
+  diamondkube watch    keep checking, and tell you by Slack or email
 
 Add -h to any of them for its options.
 `
@@ -35,6 +38,13 @@ func main() {
 	if len(args) > 0 && args[0] == "export" {
 		if err := export(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube export:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) > 0 && args[0] == "watch" {
+		if err := watch(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube watch:", err)
 			os.Exit(1)
 		}
 		return
@@ -61,7 +71,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check and export", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export and watch", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -193,4 +203,77 @@ func check(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// watch checks again and again, and tells people what it finds.
+func watch(args []string) error {
+	var o options
+	f := flag.NewFlagSet("diamondkube watch", flag.ExitOnError)
+	o.flags(f)
+	inside := f.Bool("in-cluster", false, "keep the setup and the notes in the cluster. The watcher that the wizard installs uses this")
+	settings := f.String("settings", "", "folder with one file per setting: slack-webhook, or resend-key, email-from and email-to\n(default: DIAMONDKUBE_SLACK_WEBHOOK and so on, from the environment)")
+	notes := f.String("notes", "diamondkube-watch.json", "file that remembers what you were told")
+	title := f.String("name", "", "what to call the cluster in messages (default: its context)")
+	daily := f.String("daily", "08:00", "when to send the daily summary")
+	listen := f.String("listen", "", "address for Prometheus, such as :9464 (default: none)")
+	try := f.Bool("test", false, "send one test message and stop")
+	f.Usage = func() {
+		fmt.Fprint(f.Output(), "Usage:\n  diamondkube watch [options]\n\nOptions:\n")
+		f.PrintDefaults()
+	}
+	_ = f.Parse(args)
+	if f.NArg() > 0 {
+		return fmt.Errorf("unexpected %q", f.Arg(0))
+	}
+	at, err := guard.Clock(*daily)
+	if err != nil {
+		return err
+	}
+	tell, err := alert.Senders(alert.Settings(*settings))
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *try {
+		if len(tell) == 0 {
+			return errors.New("there's nobody to tell. Set DIAMONDKUBE_SLACK_WEBHOOK, or DIAMONDKUBE_RESEND_KEY, DIAMONDKUBE_EMAIL_FROM and DIAMONDKUBE_EMAIL_TO")
+		}
+		for _, s := range tell {
+			if err := s.Send(ctx, alert.Test(time.Now())); err != nil {
+				return fmt.Errorf("%s: %w", s.Name(), err)
+			}
+			fmt.Println("Sent through " + s.Name() + ".")
+		}
+		return nil
+	}
+	if len(tell) == 0 && *listen == "" {
+		return errors.New("nobody would hear from it. Set DIAMONDKUBE_SLACK_WEBHOOK, or DIAMONDKUBE_RESEND_KEY, DIAMONDKUBE_EMAIL_FROM and DIAMONDKUBE_EMAIL_TO, or let Prometheus read it with -listen")
+	}
+	c, err := guard.Connect(o.kubeconfig, o.context)
+	if err != nil {
+		return err
+	}
+	w := &guard.Watcher{Cluster: c, Name: *title, Tell: tell, Daily: at, Tested: c.Tested,
+		Log:  func(s string) { fmt.Println(time.Now().Format(time.RFC3339), s) },
+		Load: func(context.Context) (*guard.Record, error) { return guard.LoadRecord(o.file) }, Keep: guard.NotesFile(*notes)}
+	if w.Name == "" {
+		w.Name = c.Context
+	}
+	if *inside {
+		w.Load, w.Keep = c.Setup, c.NotesInCluster()
+	} else if _, err := guard.LoadRecord(o.file); err != nil {
+		return err
+	}
+	if *listen != "" {
+		l, err := net.Listen("tcp", *listen)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: w, ReadHeaderTimeout: 10 * time.Second}
+		defer srv.Close()
+		go func() { _ = srv.Serve(l) }()
+	}
+	w.Log("Watching " + w.Name)
+	return w.Run(ctx)
 }

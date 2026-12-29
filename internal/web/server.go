@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cyberpunk042/diamondkube/internal/alert"
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
 
@@ -38,6 +40,7 @@ type Server struct {
 	undo   bool          // before holds a snapshot that can be restored
 	record *guard.Record // what is on now, if this program turned it on
 	fixes  []guard.Fix   // the last ones written, not saved yet
+	setup  []byte        // what the watcher used before the last change
 }
 
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
@@ -58,6 +61,15 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
 	mux.HandleFunc("POST /api/save-fixes", s.api(s.saveFixes))
+	mux.HandleFunc("GET /api/watcher", s.api(func(r *http.Request) (any, error) { return s.cluster.WatcherState(r.Context()) }))
+	mux.HandleFunc("POST /api/watcher", s.slow(s.watcher))
+	mux.HandleFunc("POST /api/watcher-test", s.api(s.watcherTest))
+	mux.HandleFunc("POST /api/watcher-remove", s.slow(func(r *http.Request) (any, error) {
+		if err := s.cluster.RemoveWatcher(r.Context()); err != nil {
+			return nil, err
+		}
+		return s.cluster.WatcherState(r.Context())
+	}))
 	mux.HandleFunc("POST /api/apply", s.apply)
 	mux.HandleFunc("POST /api/undo", s.api(s.undoLast))
 	mux.HandleFunc("POST /api/remove", s.api(s.remove))
@@ -288,42 +300,120 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	out, flush := json.NewEncoder(w), http.NewResponseController(w)
 	emit := func(e guard.Event) { _ = out.Encode(e); _ = flush.Flush() }
+	// Otherwise the watcher would raise the alarm about the wizard's own changes.
+	setup, end, err := s.cluster.PauseWatcher(ctx)
+	if err != nil {
+		_ = out.Encode(map[string]any{"done": true, "error": err.Error()})
+		return
+	}
 	before, record, err := s.cluster.Apply(ctx, in.Choices, in.Digest, emit)
 	if err != nil {
+		if stuck := end(nil); stuck != nil {
+			err = errors.Join(err, stuck)
+		}
 		_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
 		return
 	}
-	s.before, s.undo, s.record = before, true, record
+	s.before, s.undo, s.record, s.setup = before, true, record, setup
+	now, err := record.Bytes()
+	if err == nil {
+		err = end(now)
+	}
+	if err != nil {
+		emit(guard.Event{Level: "error", Message: "Your rules are on, but the watcher still has the earlier ones: " + err.Error(), Percent: 100})
+	} else if setup != nil {
+		emit(guard.Event{Level: "ok", Message: "The watcher now compares your cluster with these rules.", Percent: 100})
+	}
 	_ = out.Encode(map[string]any{"done": true})
 }
 
-func (s *Server) undoLast(r *http.Request) (any, error) {
-	return s.restore(r, func() (guard.Snapshot, error) {
-		if !s.undo {
-			return nil, errors.New("there is nothing to undo since the wizard started")
+// watcher installs the watcher, or changes it. It uses the saved setup.
+func (s *Server) watcher(r *http.Request) (any, error) {
+	var in guard.WatcherWish
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	if err := in.Validate(); err != nil {
+		return nil, badInput{err}
+	}
+	to, err := alert.Senders(in.Settings)
+	if err != nil {
+		return nil, badInput{err}
+	}
+	var names []string
+	for _, x := range to {
+		names = append(names, x.Name())
+	}
+	saved, err := guard.LoadRecord(s.file)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.cluster.InstallWatcher(r.Context(), saved, in, names); err != nil {
+		return nil, err
+	}
+	return s.cluster.WatcherState(r.Context())
+}
+
+// watcherTest sends one message from this computer, so a wrong address shows up before anything
+// is installed.
+func (s *Server) watcherTest(r *http.Request) (any, error) {
+	var in guard.WatcherWish
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	to, err := alert.Senders(in.Settings)
+	if err != nil {
+		return nil, badInput{err}
+	}
+	if len(to) == 0 {
+		return nil, badInput{errors.New("fill in Slack or email first")}
+	}
+	names := []string{}
+	for _, x := range to {
+		if err := x.Send(r.Context(), alert.Test(time.Now())); err != nil {
+			return nil, badInput{fmt.Errorf("%s: %w", x.Name(), err)}
 		}
-		return s.before, nil
+		names = append(names, x.Name())
+	}
+	return map[string]any{"sent": names}, nil
+}
+
+func (s *Server) undoLast(r *http.Request) (any, error) {
+	return s.restore(r, func(ctx context.Context) error {
+		if !s.undo {
+			return errors.New("there is nothing to undo since the wizard started")
+		}
+		_, end, err := s.cluster.PauseWatcher(ctx)
+		if err != nil {
+			return err
+		}
+		if err := s.cluster.Restore(ctx, s.before); err != nil {
+			return errors.Join(err, end(nil))
+		}
+		return end(s.setup)
 	})
 }
 
+// remove takes out every policy, and the watcher with them. It would have nothing left to watch.
 func (s *Server) remove(r *http.Request) (any, error) {
-	return s.restore(r, func() (guard.Snapshot, error) { return nil, nil })
+	return s.restore(r, func(ctx context.Context) error {
+		if err := s.cluster.RemoveWatcher(ctx); err != nil {
+			return err
+		}
+		return s.cluster.Restore(ctx, nil)
+	})
 }
 
-func (s *Server) restore(r *http.Request, to func() (guard.Snapshot, error)) (any, error) {
+func (s *Server) restore(r *http.Request, do func(context.Context) error) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change is still running")
 	}
 	defer s.mu.Unlock()
-	snap, err := to()
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
-	if err := s.cluster.Restore(ctx, snap); err != nil {
+	if err := do(ctx); err != nil {
 		return nil, err
 	}
-	s.before, s.undo, s.record = nil, false, nil
+	s.before, s.undo, s.record, s.setup = nil, false, nil, nil
 	return map[string]bool{"ok": true}, nil
 }

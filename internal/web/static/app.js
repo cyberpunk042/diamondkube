@@ -14,6 +14,7 @@ const state = {
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', outside: [] },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   file: null, savedTo: '', exported: null, // the file with your setup
+  watcher: null, alerts: { via: 'slack', slack: '', key: '', from: '', to: '', daily: '08:00', tested: '', change: false }, // who to tell. The secrets are only kept until they're sent
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
@@ -437,8 +438,49 @@ function keepIt() {
     ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>
       <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">diamondkube check${name === 'diamondkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
       <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>
+      ${watchIt()}
       ${exportIt()}` : ''}</div>`;
 }
+
+// The watcher: how it's doing, or the form to start it.
+function watchIt() {
+  const w = state.watcher, a = state.alerts;
+  if (!w) return '';
+  const p = w.prometheus, box = html => `<div class="mt-5 pt-5 border-t border-slate-800"><h3 class="font-semibold">Hear about it when something changes</h3>${html}</div>`;
+  if (w.installed && !a.change) {
+    const fine = w.running && !w.failing && !w.waiting;
+    const through = [...w.through, ...p.loaded && p.routed ? ['Prometheus'] : []];
+    const say = !w.problem && (!w.checked || !w.told) ? ['text-slate-300', 'The watcher is starting. Its first message is on its way.']
+      : !w.running ? ['text-rose-300', `The watcher isn’t working. ${w.problem || ''}`] : w.failing ? ['text-rose-300', 'The watcher runs, but its checks don’t work.']
+      : w.waiting ? ['text-rose-300', `The watcher can’t send its messages. ${w.waiting === 1 ? '1 is' : w.waiting + ' are'} waiting.`]
+      : !through.length ? ['text-amber-200', p.loaded ? 'The watcher runs, and Prometheus has its alerts. But your Alertmanager has nowhere to send them.' : 'The watcher runs. Prometheus hasn’t loaded its alerts yet.']
+      : ['text-emerald-300', `The watcher checks every minute, and tells you through ${through.join(' and ')}.`];
+    return box(`<p role="status" class="text-sm ${say[0]} mt-2 break-words">${esc(say[1])}</p>
+      ${w.running ? `<p class="text-xs text-slate-400 mt-1">Last check: ${esc(new Date(w.checked).toLocaleTimeString())}. ${w.broken ? count(w.broken, 'protection isn’t', 'protections aren’t') + ' working.' : 'All your rules are in place.'} ${p.loaded && p.routed ? 'If it stops, Prometheus tells you.' : 'If it stops, its daily summary doesn’t come.'}</p>` : ''}
+      ${fine ? '' : '<pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">kubectl logs -n diamondkube deployment/diamondkube-watcher</pre>'}
+      <div class="flex flex-wrap gap-3 mt-3"><button data-do="watchLook" class="btn-soft !py-1.5">Look again</button><button data-do="watchChange" class="btn-soft !py-1.5">Change it</button><button data-do="watchStop" class="btn-soft !py-1.5">Remove it</button></div>`);
+  }
+  const field = (name, label, more = '') => `<label class="block text-xs text-slate-400">${label}<input name="alert-${name}" value="${esc(a[name])}" autocomplete="off" spellcheck="false" ${more} class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label>`;
+  const way = (value, title) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="alert-via" value="${value}" ${a.via === value ? 'checked' : ''} class="accent-cyan-400 w-4 h-4">${title}</label>`;
+  return box(`<p class="text-sm text-slate-400 mt-1 max-w-xl">A small program in your cluster runs the check every minute. It tells you at once when protection stops working or an attack is blocked, and sends one summary a day. It can read, but it can’t change your apps or rules.</p>
+    <div class="flex flex-wrap gap-x-6 gap-y-2 mt-4">${way('slack', 'Slack')}${way('email', 'Email, with Resend')}${p.found ? way('prometheus', 'Only Prometheus') : ''}</div>
+    <div class="grid md:grid-cols-2 gap-3 mt-3">
+      ${a.via === 'slack' ? `<div class="md:col-span-2">${field('slack', 'Webhook address. In Slack, make an app with an incoming webhook for one channel.', 'type="password" placeholder="https://hooks.slack.com/services/…"')}</div>` : ''}
+      ${a.via === 'email' ? `<div class="md:col-span-2">${field('key', 'API key from Resend. One that can only send is enough.', 'type="password" placeholder="re_…"')}</div>${field('from', 'From an address on a domain that you verified with Resend', 'placeholder="diamondkube@example.com"')}${field('to', 'To, with commas between addresses', 'placeholder="you@example.com"')}` : ''}
+      ${field('daily', 'Daily summary at', 'type="time" required')}</div>
+    ${a.via === 'prometheus' ? `<p class="text-sm mt-3 ${p.routed ? 'text-slate-300' : 'text-amber-200'}">${p.routed ? `Your Alertmanager sends alerts to “${esc(p.route)}”.` : 'We found no receiver in your Alertmanager. Until you add one, nobody hears these alerts.'}</p>`
+      : p.found ? `<p class="text-sm text-slate-300 mt-3">We found Prometheus (${esc(p.name)}). It also gets an alert for when the watcher itself stops, and Grafana gets a dashboard.</p>`
+      : p.why ? `<p class="text-sm text-slate-400 mt-3">We found Prometheus (${esc(p.name)}), but ${esc(p.why)}.</p>` : ''}
+    <div class="flex flex-wrap items-center gap-3 mt-4">${a.via === 'prometheus' ? '' : '<button data-do="watchTest" class="btn-soft">Send a test message</button>'}<button data-do="watch" class="btn-main">${w.installed ? 'Update the watcher' : 'Start the watcher'}</button>${a.change ? '<button data-do="watchKeep" class="btn-soft">Cancel</button>' : ''}</div>
+    ${a.tested ? `<p role="status" class="text-sm text-emerald-300 mt-3">Sent through ${esc(a.tested)}. Did it arrive?</p>` : ''}
+    <p class="text-xs text-slate-400 mt-3">${w.installed ? 'Leave the address or key empty to keep the one that’s there. ' : ''}The address and key are kept in a Kubernetes Secret, and never in your saved setup or the export.</p>`);
+}
+
+const wish = () => {
+  const a = state.alerts, zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return { slack: a.via === 'slack' ? a.slack : '', key: a.via === 'email' ? a.key : '', from: a.via === 'email' && a.key ? a.from : '', to: a.via === 'email' && a.key ? a.to : '', daily: a.daily, zone };
+};
+const loadWatcher = async () => { state.watcher = await call('watcher', null, 'GET'); };
 
 // Everything as files, for an infrastructure repository.
 function exportIt() {
@@ -481,6 +523,7 @@ const LOAD = {
   1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
   4: ['Testing every app against the rules…', loadPlan],
+  7: ['Looking for the watcher…', loadWatcher],
 };
 
 // Starts from the answers of an earlier save, if there is one for this cluster.
@@ -597,12 +640,24 @@ const ACTIONS = {
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
     Object.assign(state, { applied: null, canUndo: false, savedTo: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
-  remove: () => confirm('Remove every policy this wizard made in this cluster?') && run('Removing…', async () => {
+  remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher.') && run('Removing…', async () => {
     await call('remove', {});
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),
   keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; state.exported = null; }),
+  watchLook: () => run(...LOAD[7]),
+  watchChange: () => { state.alerts.change = true; render(); },
+  watchKeep: () => { state.alerts.change = false; render(); },
+  watchTest: () => run('Sending…', async () => { state.alerts.tested = ''; state.alerts.tested = (await call('watcher-test', wish())).sent.join(' and '); }),
+  watch: () => run('Starting the watcher…', async () => {
+    state.watcher = await call('watcher', wish());
+    Object.assign(state.alerts, { slack: '', key: '', tested: '', change: false });
+    state.exported = null;
+    // Its first message comes after its first full check.
+    for (let i = 0; i < 30 && !state.watcher.told && !state.watcher.problem; i++) { await new Promise(r => setTimeout(r, 2000)); await loadWatcher(); }
+  }),
+  watchStop: () => confirm('Remove the watcher? Nothing will check your cluster by itself any more.') && run('Removing…', async () => { state.watcher = await call('watcher-remove', {}); state.exported = null; }),
   export: () => run('Comparing…', async () => { state.exported = await call('export', { write: false }); }),
   exportNow: () => run('Writing…', async () => { state.exported = await call('export', { write: true }); }),
   fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; }),
@@ -637,6 +692,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site') return;
+  if (name.startsWith('alert-')) { state.alerts[name.slice(6)] = value; state.alerts.tested = ''; if (type === 'radio') { render(); document.querySelector('[name=alert-via]:checked').focus({ preventScroll: true }); } return; }
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
