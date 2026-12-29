@@ -1,0 +1,97 @@
+[DiamondKube](../README.md#guides) › Safety and limits
+
+# Safety and limits
+
+The first part says what DiamondKube does to stay safe. The second says what it can't do, doesn't know, or hasn't been tested with. Read that part before you trust it with anything that matters.
+
+## Safety
+
+- **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
+- **It only touches its own policies**, marked `app.kubernetes.io/managed-by=diamondkube`. It never overwrites a policy someone else made.
+- **It makes its policies exactly as previewed.** If someone added something to one of them, applying again removes it.
+- **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
+- **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
+- **Writing fixes only reads.** With your click, the wizard runs `id`, `date`, `cat` and `find` in one pod of each weak app. `find` goes through the container's whole disk once, which can take a while for big images. Saving never replaces a file that's already there.
+- **Network tests use pods of their own.** With your click, the wizard starts one small pod in each protected namespace and one in a temporary namespace. They open connections to your apps but send nothing, and are deleted afterwards. A refusal only counts if a pod in the app's own namespace could connect.
+- **It stays on your computer.** It listens on `127.0.0.1` only, needs the secret in the link, and the page loads nothing from the internet. If you turn on signature checks, the program itself contacts your registries, and for GitHub signatures also [Sigstore](https://www.sigstore.dev). If you have a scanner, it fetches the list of exploited vulnerabilities from GitHub, and asks the registries of affected images for newer versions. If you set up a language model, your questions and the facts you saw go to the service you chose, and nowhere else.
+
+## Limits
+
+### The app itself
+
+- Kyverno must already be installed. The wizard shows the command but doesn't run it.
+- The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
+- Undo works until you close the program. After that, step 1 can remove the wizard's policies.
+- The Nirmata agent isn't supported yet.
+- System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`. The one exception is the network, if you close them on purpose. That was tested with kind and K3s, with the parts listed there, on one node each.
+- Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
+
+### Starting apps, and the fixes
+
+- A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
+- Fixes can only be based on what an app did since its container last started. The wizard can't look inside apps that aren't running, such as scheduled jobs, or images without tools like `find`. Then it says so.
+- Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.
+
+### Images and vulnerabilities
+
+- A signature shows who built an image, not that it's safe.
+- **A brand-new image isn't scanned before it starts.** Your scanner looks at it once it runs. If it has a vulnerability that attackers use, that copy keeps running, and only later ones are refused.
+- A vulnerability that isn't on the US government's list may still be used by attackers. The scanner can also miss some, for example in programs that were built from source.
+- Being on the list doesn't mean that your app is open to it. The affected part may not be in use. Then make an exception.
+- DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
+- cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
+- One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
+- For signatures made with a key, the wizard doesn't require an entry in a public log.
+- Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.
+
+### Running apps, with KubeArmor
+
+- **On Alpine and similar images, the shell can't be blocked.** It's part of BusyBox, the same program that runs most other commands. The test in step 6 says so. The other three limits do work there.
+- KubeArmor covers a list of known attacks, not everything an attacker could do. A program with another name isn't recognised.
+- KubeArmor can't protect apps whose pods have no labels. The preview marks them.
+- KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
+- Runtime tests cover the first container of each pod, and up to 20 apps at a time.
+- KubeArmor only watches the tools that work on nodes. Blocking part of what they do could stop your other apps.
+
+### The network
+
+- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off. "App by app" can show the ones that are open while you look, in images that have `cat`.
+- Only "App by app" limits connections inside a namespace. Outgoing connections are only limited with that or "Deny by default".
+- "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind. Without Cilium, that can include pods inside the cluster, because an ordinary network rule sees them as addresses too. Namespaces that are closed still refuse them, so what stays within reach are the cluster's own namespaces.
+- Vault keeps its own settings inside itself. If it creates passwords for a database, or checks logins elsewhere, the wizard can't see that. The preview reminds you. In that case, leave Vault's namespace on "Only report".
+- A new tool that Kubernetes itself calls, such as one with an admission webhook, can't work in a new, closed namespace until you run the wizard again. The usual namespaces of the tools above don't close by themselves for that reason.
+- The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.
+- An app that needs something new later, or a cluster whose Kubernetes address changes, needs a new run of the wizard. The check warns about both.
+- Other ways of getting cloud credentials, such as EKS Pod Identity, aren't blocked.
+- With the egress gateway, Istio tells apps apart by their service account. If two apps share one and both may use the gateway, each can also use the other's websites. The identity step shows which apps share an account.
+- On Cilium, a website allowed by name is only as safe as the name. Whoever controls its DNS decides where it leads, and other sites on the same address can be reached too.
+- With Cilium, a service of the cluster's own that isn't in DiamondKube's list, and that you install later, starts closed. Run the wizard again after installing one.
+- Cilium together with Istio, Cilium's own ingress, IPv6, and the Cilium that cloud providers run for you haven't been tested.
+- Network tests need to download `busybox:1.38.0` from Docker Hub. They cover TCP services, in up to 10 namespaces at a time.
+- If other people's Calico rules cover the whole cluster, DiamondKube adds no network limits, because it can't judge how the two would work together.
+
+### Istio
+
+- Istio's rules cover TCP. New namespaces don't get them by themselves, so run the wizard again. The check warns about new callers, and about apps that left the mesh.
+- The wizard doesn't read Istio's sidecar settings (`Sidecar`, `DestinationRule`). One that turns encryption off for a caller would cut that caller off.
+
+### The check and the watcher
+
+- The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
+- Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
+- The watcher only sees attacks that KubeArmor reports. What a network rule or Kyverno refused doesn't give a message.
+- A watcher that you run outside the cluster can't tell DiamondKube's own test attacks from real ones, so testing gives a message.
+- Someone who is cluster admin can stop the watcher, or change what it compares with. Prometheus notices the first, but not the second. The file in your Git repository is the copy to trust.
+- Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.
+- The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.
+
+### Ask, and permissions
+
+- "What could an attacker reach?" reads ordinary network rules and permissions. Rules of Calico, Cilium and Istio aren't counted, and then it says so. It doesn't know every way out of a container.
+- Clusters only remember what they refused for a while, usually an hour.
+- A language model can be wrong, or be misled by a name in your cluster. Cleaning its answers catches commands, files and links in the forms we know, and someone may find another one. Never type something because a model said so.
+- Hiding names covers the names DiamondKube sends itself. If you type something else in your question, it's sent.
+- Claude was tested with a stand-in that answers like it, not with a real account. A model on the same computer was tested for real.
+- The roles from an audit log are only as good as the log. If your audit policy leaves something out, the page can't know.
+- Whether secrets are encrypted comes from the API server that happens to answer. With several, the others could be set up differently. Before Kubernetes 1.32 it doesn't say what it encrypts, and some accounts may not read `/metrics`. Then there's no answer, and that never counts as safe.
+- The permissions of known tools are listed, but not judged.

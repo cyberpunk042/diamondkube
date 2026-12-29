@@ -209,7 +209,7 @@ function networking(w) {
   const open = n.open.map(o => `<span class="block mt-1"><span class="font-mono text-cyan-300">${esc(o.service)}</span> stays open to ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}. ${esc(o.why)}</span>`).join('');
   if (n.onNode?.includes(w.name)) return '<h3 class="label mt-6 pt-5 border-t border-slate-800">Network</h3><p class="text-sm text-amber-200 mt-3">This app uses its node’s network, so no network rule can limit it. Remove <span class="font-mono">hostNetwork</span> first.</p>';
   return `<h3 class="label mt-6 pt-5 border-t border-slate-800">Network, for all of ${esc(n.namespace)}</h3>`
-    + '<div>' + ((state.choices.network === 'Separate' || denies()) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
+    + '<div>' + ((state.choices.network === 'Separate' || denies()) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || (n.apps?.length ? 'Except where an app needs one of these. “Each app” under “Connections” above lists them.' : 'We found nothing outside it that connects.') : esc(n.separateWhy)) : '')
     + (state.choices.network === 'App' ? line('Apps next to each other can’t connect', !!n.apps?.length, n.apps?.length ? 'Except where one needs another. See “Each app” under “Connections” above.' : esc(n.appsWhy || '')) : '')
     + (denies() ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed under “Connections” above.' : esc(n.denyWhy)) : '')
     + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
@@ -618,11 +618,15 @@ async function applyPlan() {
   state.log = []; state.percent = 0;
   const r = await request('apply', { choices: answers(), digest: state.plan.digest });
   if (!r.ok) throw new Error((await r.json()).error);
+  forget();
   const end = await lines(r, e => { state.log.push(e); state.percent = e.percent; render(); });
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
   state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.exported = null; state.proof = state.runtimeProof = state.networkProof = null;
 }
+
+// What Ask worked out under other rules is no longer true.
+const forget = () => { ask.reach = ask.refused = null; };
 
 const ACTIONS = {
   ...ASK_ACTIONS,
@@ -690,12 +694,14 @@ const ACTIONS = {
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
     await call('undo', {});
+    forget();
     const log = [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }];
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
     Object.assign(state, { applied: null, canUndo: false, savedTo: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher.') && run('Removing…', async () => {
     await call('remove', {});
+    forget();
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),

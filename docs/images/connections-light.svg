@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="With deny by default, only four connections are open: visitors through the gateway to the storefront, the storefront to checkout, a connection you opened from the old worker to checkout, and checkout to one website through the egress gateway. Everything else is refused." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>With deny by default, only four connections are open: visitors through the gateway to the storefront, the storefront to checkout, a connection you opened from the old worker to checkout, and checkout to one website through the egress gateway. Everything else is refused.</title>
+<rect width="960" height="500" rx="12" fill="#ffffff"/>
+<rect x="180" y="20" width="590" height="460" rx="16" fill="#f4f7fb" stroke="#c3cedd"/>
+<text x="198" y="47" font-size="13" font-weight="600" fill="#526077" text-anchor="start">Your cluster: everything is refused, unless it’s drawn here</text>
+<rect x="20" y="96" width="130" height="66" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="85" y="125.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Visitors</text>
+<text x="85" y="144.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">shop.example.com</text>
+<rect x="214" y="96" width="140" height="66" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="284" y="125.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">Gateway</text>
+<text x="284" y="144.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">lets visitors in</text>
+<rect x="414" y="96" width="140" height="66" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
+<text x="484" y="125.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">storefront</text>
+<text x="484" y="144.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">port 8080</text>
+<rect x="414" y="236" width="140" height="66" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
+<text x="484" y="265.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">checkout-api</text>
+<text x="484" y="284.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">port 8080</text>
+<rect x="214" y="236" width="140" height="66" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
+<text x="284" y="265.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">legacy-worker</text>
+<text x="284" y="284.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">you opened this one</text>
+<rect x="604" y="236" width="140" height="66" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="674" y="265.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">Egress gateway</text>
+<text x="674" y="284.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">knows sites by name</text>
+<rect x="808" y="236" width="132" height="66" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="874" y="265.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Payment site</text>
+<text x="874" y="284.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">api.example.com</text>
+<path d="M150 129L207 129" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M214 129L203.0 135.0L203.0 123.0Z" fill="#0e7490"/>
+<text x="172" y="119" font-size="12.5" font-weight="400" fill="#0e7490" text-anchor="middle">①</text>
+<path d="M354 129L407 129" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M414 129L403.0 135.0L403.0 123.0Z" fill="#0e7490"/>
+<path d="M484 162L484 229" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round"/>
+<path d="M484 236L478.0 225.0L490.0 225.0Z" fill="#047857"/>
+<text x="500" y="204" font-size="12.5" font-weight="400" fill="#047857" text-anchor="middle">②</text>
+<path d="M354 269L407 269" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round"/>
+<path d="M414 269L403.0 275.0L403.0 263.0Z" fill="#047857"/>
+<text x="384" y="259" font-size="12.5" font-weight="400" fill="#047857" text-anchor="middle">③</text>
+<path d="M554 269L597 269" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M604 269L593.0 275.0L593.0 263.0Z" fill="#0e7490"/>
+<text x="579" y="259" font-size="12.5" font-weight="400" fill="#0e7490" text-anchor="middle">④</text>
+<path d="M744 269L801 269" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M808 269L797.0 275.0L797.0 263.0Z" fill="#0e7490"/>
+<rect x="214" y="376" width="140" height="66" rx="10" fill="#fdf5e2" stroke="#92560a" stroke-width="1.5"/>
+<text x="284" y="405.5" font-size="15" font-weight="600" fill="#92560a" text-anchor="middle">A new app</text>
+<text x="284" y="424.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">nobody knows it yet</text>
+<rect x="808" y="376" width="132" height="66" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="874" y="405.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Anywhere else</text>
+<text x="874" y="424.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">on the internet</text>
+<path d="M284 376L284 340L450 340L450 323" fill="none" stroke="#be123c" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M442 306L458 322M458 306L442 322" stroke="#be123c" stroke-width="3" stroke-linecap="round"/>
+<path d="M518 302L518 409L783 409" fill="none" stroke="#be123c" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M784 401L800 417M800 401L784 417" stroke="#be123c" stroke-width="3" stroke-linecap="round"/>
+<text x="655" y="399" font-size="12.5" font-weight="400" fill="#be123c" text-anchor="middle">refused: data can’t leave</text>
+<path d="M85 162L85 200L398 200L398 246L395 246" fill="none" stroke="#be123c" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M396 238L412 254M412 238L396 254" stroke="#be123c" stroke-width="3" stroke-linecap="round"/>
+<text x="300" y="192" font-size="12.5" font-weight="400" fill="#be123c" text-anchor="middle">refused: around the gateway</text>
+</svg>

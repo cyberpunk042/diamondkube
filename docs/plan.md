@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](../README.md#open-a-connection), [ways in for visitors](../README.md#a-way-in-for-visitors) and [Argo CD](../README.md#with-argo-cd) are built, and so is [the egress gateway](../README.md#an-egress-gateway). Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](network.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](network.md#with-cilium) and [Istio's](identity.md). Linkerd doesn't have its own yet. [The watcher](watching.md#hear-about-it) from leap 3 and [known vulnerabilities](vulnerabilities.md) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](network.md#open-a-connection), [ways in for visitors](network.md#a-way-in-for-visitors) and [Argo CD](git.md#with-argo-cd) are done, and so is [the egress gateway](network.md#an-egress-gateway). Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -138,7 +138,7 @@ So yes, Calico has a global rule. Two warnings from its own documentation shape 
 
 cert-manager signs your certificates, and Vault holds every password. An open door there is worse than one at an ordinary app, so tools are closed in the same step as the apps.
 
-Each known tool has its own entry in DiamondKube, because its needs are often in its own kinds of settings, or nowhere. [The list is in the README](../README.md#tools-such-as-cert-manager-and-vault). A tool that isn't on it, and that has permissions in the whole cluster, keeps its way out until it gets an entry.
+Each known tool has its own entry in DiamondKube, because its needs are often in its own kinds of settings, or nowhere. [The list is in the README](network.md#tools-such-as-cert-manager-and-vault). A tool that isn't on it, and that has permissions in the whole cluster, keeps its way out until it gets an entry.
 
 Still to come: tests with the real version of the other tools, and their other facets, such as Vault's image and permissions.
 
@@ -172,7 +172,7 @@ Internet addresses depend on the cluster:
 | Your cluster has | An app can be limited to |
 |---|---|
 | Cilium | Names, such as `api.stripe.com` |
-| Istio in ambient mode | Names, through [an egress gateway](../README.md#an-egress-gateway) plus network rules. Without both, an app can go around the mesh |
+| Istio in ambient mode | Names, through [an egress gateway](network.md#an-egress-gateway) plus network rules. Without both, an app can go around the mesh |
 | Open source Calico, or any other plugin | Address ranges only. Its documentation for open source has no rule for names |
 
 Where only ranges are possible, DiamondKube says so. It never turns a name into today's addresses, because those change and the app would break later.
@@ -209,7 +209,7 @@ Once everything is closed, opening one thing has to be easy. Otherwise people op
 | Between two apps, or from a whole namespace to an app | **Built** |
 | From the mesh to an app outside it, and the other way around | **Built.** A caller outside the mesh can't prove who it is. So only that one port opens, and the network rule limits who may use it |
 | From one app to an address outside the cluster | **Built** |
-| From one app to a website by its name | **Built,** with Cilium, or with [an egress gateway](../README.md#an-egress-gateway) of Istio in ambient mode |
+| From one app to a website by its name | **Built,** with Cilium, or with [an egress gateway](network.md#an-egress-gateway) of Istio in ambient mode |
 | From everyone to one app | **Built** |
 | A way in for visitors, through the gateway or Ingress controller that you have, in the mesh too | **Built.** DiamondKube writes the route, and only the gateway may reach the app |
 | Argo CD closed and still deploying, and keeping our rules in the cluster | **Built** |
@@ -241,7 +241,7 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
 
 ## Known vulnerabilities
 
-**Built.** The README explains [how to use it](../README.md#known-vulnerabilities).
+**Built.** The README explains [how to use it](vulnerabilities.md).
 
 1. **Look first.** If Trivy Operator or Kubescape already runs, DiamondKube reads its reports and installs nothing.
 2. **Offer one otherwise.** The first choice is Trivy Operator: it's open source (Apache 2.0), still released often, and writes its results into the cluster, where DiamondKube, Prometheus and Kyverno can all use them.
@@ -255,7 +255,7 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
 
 ## Watching and notifications
 
-**Built.** The README explains [how to use it](../README.md#hear-about-it).
+**Built.** The README explains [how to use it](watching.md#hear-about-it).
 
 Before, you had to run `diamondkube check` yourself. The **watcher** is a small program in the cluster that can read but not change anything.
 
@@ -296,7 +296,7 @@ Every piece of advice shows its reason, the evidence, what could break, and a bu
 
 It also answers three questions about your own cluster: "What could an attacker reach from this app?", "Why was this refused?" and "What may apps do?"
 
-**Status: built.** See [the README](../README.md#ask).
+**Status: built.** See [the README](ask.md).
 
 ### The part with an LLM
 
@@ -329,7 +329,7 @@ infra/
 └── kustomization.yaml      puts it all in the right order
 ```
 
-- **It works with plain `kubectl`, Argo CD or Flux.** If DiamondKube finds Argo CD, it adds [a file for it](../README.md#with-argo-cd). One for Flux is to come.
+- **It works with plain `kubectl`, Argo CD or Flux.** If DiamondKube finds Argo CD, it adds [a file for it](git.md#with-argo-cd). One for Flux is to come.
 - **The same choices always give the same files,** so Git shows only real changes.
 - **No secrets.** The watcher needs one. The folder's README names it, with instructions for creating it.
 - **It never overwrites your edits.** It shows the differences first.
@@ -379,7 +379,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **3. It watches** | Get a Slack message or an email when protection drops or an attack is blocked. See it in Grafana | A deleted rule and a blocked shell each give exactly one message. Stopping the watcher is noticed |
 | **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
 | **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **Done** |
-| **6. Connections at will** | Open or close the way between any two sides: two apps, in and out of the mesh, in and out of the cluster. Let Argo CD keep it all | Each way is closed before, open after one click, and closed again after another, on a real mesh. The same for a visitor through a gateway, and for a website through an egress gateway. Argo CD keeps deploying while closed. **Under way,** see [Connections at will](#connections-at-will) |
+| **6. Connections at will** | Open or close the way between any two sides: two apps, in and out of the mesh, in and out of the cluster. Let Argo CD keep it all | Each way is closed before, open after one click, and closed again after another, on a real mesh. The same for a visitor through a gateway, and for a website through an egress gateway. Argo CD keeps deploying while closed. **Done,** see [Connections at will](#connections-at-will) |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with.
 

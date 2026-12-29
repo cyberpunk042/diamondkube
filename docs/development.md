@@ -1,0 +1,53 @@
+[DiamondKube](../README.md#guides) › Development
+
+# Development
+
+```bash
+go test ./...
+```
+
+These tests change the cluster they're given, so use a disposable one with Kyverno and the demo shop:
+
+```bash
+DIAMONDKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
+```
+
+Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](../.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_KUBEARMOR=1` to include the runtime tests, `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed, and `DIAMONDKUBE_TEST_TOOLS=1` after running `demo/tools.sh`, which installs cert-manager and Vault. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+
+```bash
+demo/sign.sh REGISTRY /path/to/keys
+```
+
+Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS` to that folder. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
+
+```bash
+go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+```
+
+`npm --prefix ui run e2e-holes` walks from a known vulnerability to a cluster that refuses it. It needs `demo/old-image.yaml`, a scanner and the watcher's image. To test the same without a browser, set `DIAMONDKUBE_TEST_SCANNER` to `Trivy Operator` or `Kubescape`. Before a release, `internal/guard/kev.sh` updates the built-in list.
+
+`npm --prefix ui run e2e-ask` walks through the questions, with a stand-in for the model that works for an attacker. It also reads an audit log. To compare with a real one, set `DIAMONDKUBE_TEST_AUDIT` to a command that prints it; `demo/audited.sh` and `demo/audited-kind.yaml` make a cluster that has one and encrypts its secrets. To ask a real model on your computer, set `DIAMONDKUBE_TEST_LLM` to its address, `DIAMONDKUBE_TEST_FACTS` to a file with facts, `DIAMONDKUBE_TEST_QUESTIONS` to your questions with `|` in between, and run `go test -v -run TestRealModel ./internal/assist`.
+
+`npm --prefix ui run e2e-apps` walks through "App by app", with an app whose only connection is kept in a Secret.
+
+`npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
+
+After changing the interface, rebuild its styles:
+
+```bash
+npm --prefix ui ci && npm --prefix ui run build
+```
+
+## The documentation
+
+The diagrams are drawn by `ui/diagrams.js`, each in a light and a dark version. After changing it, run this. CI fails if the files don't match, or if a link in the documentation leads nowhere.
+
+```bash
+node ui/diagrams.js && node ui/links.js
+```
+
+The screenshots in [the walkthrough](walkthrough.md) come from `ui/capture.js`. It really does what the page says, on a cluster with Kyverno, Cilium, Istio in ambient mode, Trivy Operator and Traefik, and undoes it at the end.
+
+```bash
+go build -o diamondkube . && node ui/capture.js
+```

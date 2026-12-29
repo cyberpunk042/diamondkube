@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="An app passes six guards: its image, starting, running, connecting, being called, and time. Each guard refuses something else." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>An app passes six guards: its image, starting, running, connecting, being called, and time. Each guard refuses something else.</title>
+<rect width="960" height="400" rx="12" fill="#0d1117"/>
+<path d="M20 92H940" stroke="#2f3e58" stroke-width="2"/>
+<text x="92" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">Its image</text>
+<circle cx="92" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="92" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">1</text>
+<path d="M92 108L92 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M92 138L86.0 127.0L98.0 127.0Z" fill="#4fd8ee"/>
+<rect x="20" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="92.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">Kyverno</text>
+<path d="M92 188L92 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
+<path d="M92 222L86.0 211.0L98.0 211.0Z" fill="#fb8197"/>
+<rect x="20" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="92.5" y="291" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle"></text>
+<text x="92" y="248" font-size="12.5" font-weight="600" fill="#fb8197" text-anchor="middle">refuses</text>
+<text x="92" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Not signed by you</text>
+<text x="92" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Unknown place</text>
+<text x="92" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">With a hole that</text>
+<text x="92" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">attackers use</text>
+<text x="247" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">It starts</text>
+<circle cx="247" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="247" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">2</text>
+<path d="M247 108L247 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M247 138L241.0 127.0L253.0 127.0Z" fill="#4fd8ee"/>
+<rect x="175" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="247.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">Kyverno</text>
+<path d="M247 188L247 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
+<path d="M247 222L241.0 211.0L253.0 211.0Z" fill="#fb8197"/>
+<rect x="175" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="247.5" y="291" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle"></text>
+<text x="247" y="248" font-size="12.5" font-weight="600" fill="#fb8197" text-anchor="middle">refuses</text>
+<text x="247" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Privileged, or as root</text>
+<text x="247" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">With the node’s files</text>
+<text x="247" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">With files it</text>
+<text x="247" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">could change</text>
+<text x="402" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">It runs</text>
+<circle cx="402" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="402" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">3</text>
+<path d="M402 108L402 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M402 138L396.0 127.0L408.0 127.0Z" fill="#4fd8ee"/>
+<rect x="330" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="402.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">KubeArmor</text>
+<path d="M402 188L402 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
+<path d="M402 222L396.0 211.0L408.0 211.0Z" fill="#fb8197"/>
+<rect x="330" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="402.5" y="291" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle"></text>
+<text x="402" y="248" font-size="12.5" font-weight="600" fill="#fb8197" text-anchor="middle">refuses</text>
+<text x="402" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Opens a shell</text>
+<text x="402" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Installs a package</text>
+<text x="402" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Runs a dropped tool</text>
+<text x="402" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Reads credentials</text>
+<text x="557" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">It connects</text>
+<circle cx="557" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="557" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">4</text>
+<path d="M557 108L557 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M557 138L551.0 127.0L563.0 127.0Z" fill="#4fd8ee"/>
+<rect x="485" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="557.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">Network rules</text>
+<path d="M557 188L557 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
+<path d="M557 222L551.0 211.0L563.0 211.0Z" fill="#fb8197"/>
+<rect x="485" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="557.5" y="291" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle"></text>
+<text x="557" y="248" font-size="12.5" font-weight="600" fill="#fb8197" text-anchor="middle">refuses</text>
+<text x="557" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">To an app that it</text>
+<text x="557" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">doesn’t need</text>
+<text x="557" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">To the internet</text>
+<text x="557" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">To the cloud’s keys</text>
+<text x="712" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">It’s called</text>
+<circle cx="712" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="712" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">5</text>
+<path d="M712 108L712 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M712 138L706.0 127.0L718.0 127.0Z" fill="#4fd8ee"/>
+<rect x="640" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="712.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">Istio</text>
+<path d="M712 188L712 215" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round"/>
+<path d="M712 222L706.0 211.0L718.0 211.0Z" fill="#fb8197"/>
+<rect x="640" y="224" width="145" height="124" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="712.5" y="291" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle"></text>
+<text x="712" y="248" font-size="12.5" font-weight="600" fill="#fb8197" text-anchor="middle">refuses</text>
+<text x="712" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">By an unknown app</text>
+<text x="712" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">By an impostor with</text>
+<text x="712" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">the right labels</text>
+<text x="712" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">Without encryption</text>
+<text x="867" y="48" font-size="16" font-weight="600" fill="#e8eef7" text-anchor="middle">Time passes</text>
+<circle cx="867" cy="92" r="16" fill="#0b2a38" stroke="#4fd8ee" stroke-width="2"/>
+<text x="867" y="97" font-size="14" font-weight="600" fill="#4fd8ee" text-anchor="middle">6</text>
+<path d="M867 108L867 131" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M867 138L861.0 127.0L873.0 127.0Z" fill="#4fd8ee"/>
+<rect x="795" y="140" width="145" height="48" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="867.5" y="169" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">The watcher</text>
+<path d="M867 188L867 215" fill="none" stroke="#f5c451" stroke-width="2" stroke-linejoin="round"/>
+<path d="M867 222L861.0 211.0L873.0 211.0Z" fill="#f5c451"/>
+<rect x="795" y="224" width="145" height="124" rx="10" fill="#30250c" stroke="#f5c451" stroke-width="1.5"/>
+<text x="867.5" y="291" font-size="15" font-weight="600" fill="#f5c451" text-anchor="middle"></text>
+<text x="867" y="248" font-size="12.5" font-weight="600" fill="#f5c451" text-anchor="middle">tells you when</text>
+<text x="867" y="270" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">A rule disappears</text>
+<text x="867" y="288" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">A new app isn’t</text>
+<text x="867" y="306" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">covered</text>
+<text x="867" y="324" font-size="12.5" font-weight="400" fill="#e8eef7" text-anchor="middle">A new hole is found</text>
+<text x="480" y="382" font-size="13.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">If one guard is missing or fooled, the next one still stands. That’s why there are several.</text>
+</svg>

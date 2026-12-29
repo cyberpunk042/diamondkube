@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-label="Applying: check that nothing changed since the preview, open everything with a temporary rule, add the rules, take the temporary rule away, and watch the apps for 40 seconds. If anything fails, everything is put back." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>Applying: check that nothing changed since the preview, open everything with a temporary rule, add the rules, take the temporary rule away, and watch the apps for 40 seconds. If anything fails, everything is put back.</title>
+<rect width="960" height="380" rx="12" fill="#0d1117"/>
+<text x="86" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">1</text>
+<rect x="20" y="46" width="133" height="88" rx="10" fill="#0a0f1c" stroke="#2f3e58" stroke-width="1"/>
+<text x="86.5" y="78" font-size="15" font-weight="600" fill="#e8eef7" text-anchor="middle">Preview</text>
+<text x="86.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">tested against the</text>
+<text x="86.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">exact same rules</text>
+<path d="M153 90L170 90" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M177 90L166.0 96.0L166.0 84.0Z" fill="#4fd8ee"/>
+<text x="243" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">2</text>
+<rect x="177" y="46" width="133" height="88" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="243.5" y="78" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Same cluster?</text>
+<text x="243.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">if anything changed,</text>
+<text x="243.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">it stops here</text>
+<path d="M310 90L327 90" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M334 90L323.0 96.0L323.0 84.0Z" fill="#4fd8ee"/>
+<text x="400" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">3</text>
+<rect x="334" y="46" width="133" height="88" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="400.5" y="78" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Hold it open</text>
+<text x="400.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">a temporary rule</text>
+<text x="400.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">allows everything</text>
+<path d="M467 90L484 90" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M491 90L480.0 96.0L480.0 84.0Z" fill="#4fd8ee"/>
+<path d="M400 134L400 197" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M400 204L394.0 193.0L406.0 193.0Z" fill="#fb8197"/>
+<text x="557" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">4</text>
+<rect x="491" y="46" width="133" height="88" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="557.5" y="78" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Add the rules</text>
+<text x="557.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">one by one, and</text>
+<text x="557.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">wait until they work</text>
+<path d="M624 90L641 90" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M648 90L637.0 96.0L637.0 84.0Z" fill="#4fd8ee"/>
+<path d="M557 134L557 197" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M557 204L551.0 193.0L563.0 193.0Z" fill="#fb8197"/>
+<text x="714" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">5</text>
+<rect x="648" y="46" width="133" height="88" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="714.5" y="78" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Close</text>
+<text x="714.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">the temporary rule</text>
+<text x="714.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">goes, all at once</text>
+<path d="M781 90L798 90" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M805 90L794.0 96.0L794.0 84.0Z" fill="#4fd8ee"/>
+<path d="M714 134L714 197" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M714 204L708.0 193.0L720.0 193.0Z" fill="#fb8197"/>
+<text x="871" y="34" font-size="13" font-weight="600" fill="#4fd8ee" text-anchor="middle">6</text>
+<rect x="805" y="46" width="133" height="88" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="871.5" y="78" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Watch</text>
+<text x="871.5" y="97" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">every app, for</text>
+<text x="871.5" y="114" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">40 seconds</text>
+<path d="M871 134L871 197" fill="none" stroke="#fb8197" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M871 204L865.0 193.0L877.0 193.0Z" fill="#fb8197"/>
+<rect x="334" y="206" width="584" height="60" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="626" y="232.5" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle">If anything fails, or an app stops working: everything is put back</text>
+<text x="626" y="251.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">and you hear which app, and why</text>
+<rect x="20" y="206" width="290" height="60" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="165" y="232.5" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">All is well</text>
+<text x="165" y="251.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">your rules are on, and Undo stays there</text>
+<path d="M938 90L951 90L951 288L165 288L165 273" fill="none" stroke="#4ade9f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M165 266L171.0 277.0L159.0 277.0Z" fill="#4ade9f"/>
+<text x="480" y="326" font-size="13.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">Everything closes together, so no app is ever half cut off.</text>
+<text x="480" y="348" font-size="13.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">That matters most for the network, where rules also apply to apps that already run.</text>
+</svg>

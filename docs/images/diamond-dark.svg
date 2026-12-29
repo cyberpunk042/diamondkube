@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" width="960" height="430" role="img" aria-label="The diamond has eight sides. Each side has three levels: Baseline, Intermediary and Zero trust. The cluster has the level of its weakest side." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>The diamond has eight sides. Each side has three levels: Baseline, Intermediary and Zero trust. The cluster has the level of its weakest side.</title>
+<rect width="960" height="430" rx="12" fill="#0d1117"/>
+<path d="M318.5 187.3L305.5 155.9L354.5 155.9L341.5 187.3Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M304.7 154.0L291.7 122.6L368.3 122.6L355.3 154.0Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M291.0 120.8L278.0 89.4L382.0 89.4L369.0 120.8Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<text x="330" y="62" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="middle">Starting apps</text>
+<path d="M341.5 187.3L354.5 155.9L389.1 190.5L357.7 203.5Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M355.3 154.0L368.3 122.6L422.4 176.7L391.0 189.7Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M369.0 120.8L382.0 89.4L455.6 163.0L424.2 176.0Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="436.06601717798213" y="113.93398282201788" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="start">Images</text>
+<path d="M357.7 203.5L389.1 190.5L389.1 239.5L357.7 226.5Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M391.0 189.7L422.4 176.7L422.4 253.3L391.0 240.3Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M424.2 176.0L455.6 163.0L455.6 267.0L424.2 254.0Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="480" y="220" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="start">Vulnerabilities</text>
+<path d="M357.7 226.5L389.1 239.5L354.5 274.1L341.5 242.7Z" fill="#f5c451" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M391.0 240.3L422.4 253.3L368.3 307.4L355.3 276.0Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<path d="M424.2 254.0L455.6 267.0L382.0 340.6L369.0 309.2Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="436.06601717798213" y="326.06601717798213" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="start">Running apps</text>
+<path d="M341.5 242.7L354.5 274.1L305.5 274.1L318.5 242.7Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M355.3 276.0L368.3 307.4L291.7 307.4L304.7 276.0Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M369.0 309.2L382.0 340.6L278.0 340.6L291.0 309.2Z" fill="#4ade9f" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<text x="330" y="378" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="middle">Network</text>
+<path d="M318.5 242.7L305.5 274.1L270.9 239.5L302.3 226.5Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M304.7 276.0L291.7 307.4L237.6 253.3L269.0 240.3Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M291.0 309.2L278.0 340.6L204.4 267.0L235.8 254.0Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="223.93398282201787" y="326.06601717798213" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="end">Service identity</text>
+<path d="M302.3 226.5L270.9 239.5L270.9 190.5L302.3 203.5Z" fill="#f5c451" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M269.0 240.3L237.6 253.3L237.6 176.7L269.0 189.7Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<path d="M235.8 254.0L204.4 267.0L204.4 163.0L235.8 176.0Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="180" y="220.00000000000003" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="end">Permissions and secrets</text>
+<path d="M302.3 203.5L270.9 190.5L305.5 155.9L318.5 187.3Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M269.0 189.7L237.6 176.7L291.7 122.6L304.7 154.0Z" fill="#4fd8ee" fill-opacity="0.75" stroke="#0d1117" stroke-width="2"/>
+<path d="M235.8 176.0L204.4 163.0L278.0 89.4L291.0 120.8Z" fill="#121a2b" fill-opacity="1" stroke="#0d1117" stroke-width="2"/>
+<text x="223.93398282201787" y="113.93398282201788" font-size="13.5" font-weight="600" fill="#e8eef7" text-anchor="end">Watching</text>
+<text x="620" y="92" font-size="17" font-weight="600" fill="#e8eef7" text-anchor="start">Three levels</text>
+<rect x="620" y="116" width="16" height="16" rx="4" fill="#f5c451"/>
+<text x="648" y="129" font-size="14" font-weight="600" fill="#e8eef7" text-anchor="start">Baseline</text>
+<text x="648" y="148" font-size="13" font-weight="400" fill="#9fb0c7" text-anchor="start">The big holes are closed</text>
+<rect x="620" y="170" width="16" height="16" rx="4" fill="#4fd8ee"/>
+<text x="648" y="183" font-size="14" font-weight="600" fill="#e8eef7" text-anchor="start">Intermediary</text>
+<text x="648" y="202" font-size="13" font-weight="400" fill="#9fb0c7" text-anchor="start">Only what each app needs</text>
+<rect x="620" y="224" width="16" height="16" rx="4" fill="#4ade9f"/>
+<text x="648" y="237" font-size="14" font-weight="600" fill="#e8eef7" text-anchor="start">Zero trust</text>
+<text x="648" y="256" font-size="13" font-weight="400" fill="#9fb0c7" text-anchor="start">Nothing is trusted because of where it is</text>
+<rect x="620" y="296" width="310" height="74" rx="10" fill="#30250c" stroke="#f5c451" stroke-width="1.5"/>
+<text x="775" y="321" font-size="15" font-weight="600" fill="#f5c451" text-anchor="middle">This cluster: Baseline</text>
+<text x="775" y="340" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">It has the level of its weakest sides:</text>
+<text x="775" y="357" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">Running apps, and Permissions and secrets</text>
+</svg>

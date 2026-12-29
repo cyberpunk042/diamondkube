@@ -86,7 +86,10 @@ async function main() {
   const next = async () => { await p.click('#next'); await idle(); };
   const app = name => p.evaluate(n => state.plan.network.flatMap(x => x.apps || []).find(a => a.app === 'books/Deployment/' + n), name);
 
+  const reach = async () => { await click('asks'); await p.selectOption('[name=ask-app]', 'books/Deployment/stranger'); await idle(); const n = /(\d+) of \d+/.exec(await text())[1]; await click('home'); return n; };
+
   await p.goto(url); await idle();
+  const before = await reach();
   await step(1); await next(); await next();
   await p.check('input[value="Audit Only"]'); await p.check('input[name=network][value=App]');
   await shot('01-choose');
@@ -145,6 +148,9 @@ async function main() {
   ok('the test shows that a neighbour is refused', net.proofs?.find(x => x.namespace === 'books' && x.app === 'ledger' && x.rule === 'app')?.outcome === 'blocked', JSON.stringify(net));
   ok('no connection test failed', net.proofs?.every(x => ['blocked', 'absent', 'not-tested'].includes(x.outcome)), JSON.stringify(net));
   await shot('04-proof');
+  await click('home'); const after = await reach();
+  ok('what an attacker could reach is worked out again after applying', +after < +before, `${before}, then ${after}`);
+  await step(1);
   await p.setViewportSize({ width: 390, height: 844 });
   await step(4);
   await p.locator('summary', { hasText: /^books/ }).click();

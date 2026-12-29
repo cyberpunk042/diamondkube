@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="Opening a connection in and out of Istio’s mesh. Between two apps in the mesh, the caller proves who it is. From outside the mesh, one port accepts unencrypted calls, limited by the network rule. From the mesh to outside, the network rule decides." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>Opening a connection in and out of Istio’s mesh. Between two apps in the mesh, the caller proves who it is. From outside the mesh, one port accepts unencrypted calls, limited by the network rule. From the mesh to outside, the network rule decides.</title>
+<rect width="960" height="400" rx="12" fill="#ffffff"/>
+<rect x="20" y="20" width="560" height="270" rx="16" fill="#f4f7fb" stroke="#c3cedd"/>
+<text x="38" y="47" font-size="13" font-weight="600" fill="#0e7490" text-anchor="start">In Istio’s mesh</text>
+<rect x="620" y="20" width="320" height="270" rx="16" fill="#f4f7fb" stroke="#c3cedd"/>
+<text x="638" y="47" font-size="13" font-weight="600" fill="#526077" text-anchor="start">Outside the mesh</text>
+<rect x="50" y="70" width="150" height="62" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="125" y="97.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">App A</text>
+<text x="125" y="116.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">own identity</text>
+<rect x="396" y="70" width="150" height="62" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="471" y="97.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">App B</text>
+<text x="471" y="116.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">own identity</text>
+<rect x="396" y="196" width="150" height="62" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="471" y="223.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">App C</text>
+<text x="471" y="242.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">own identity</text>
+<rect x="50" y="196" width="150" height="62" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="125" y="223.5" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">App D</text>
+<text x="125" y="242.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">own identity</text>
+<rect x="760" y="196" width="150" height="62" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="835" y="223.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Old app</text>
+<text x="835" y="242.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">no identity</text>
+<rect x="760" y="70" width="150" height="62" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="835" y="97.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Another app</text>
+<text x="835" y="116.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">no identity</text>
+<path d="M200 101L389 101" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round"/>
+<path d="M396 101L385.0 107.0L385.0 95.0Z" fill="#047857"/>
+<text x="298" y="76" font-size="12.5" font-weight="400" fill="#047857" text-anchor="middle">① encrypted, and</text>
+<text x="298" y="92" font-size="12.5" font-weight="400" fill="#047857" text-anchor="middle">the caller is checked</text>
+<path d="M760 227L553 227" fill="none" stroke="#92560a" stroke-width="2" stroke-linejoin="round"/>
+<path d="M546 227L557.0 221.0L557.0 233.0Z" fill="#92560a"/>
+<text x="690" y="200" font-size="12.5" font-weight="400" fill="#92560a" text-anchor="middle">② not encrypted,</text>
+<text x="690" y="216" font-size="12.5" font-weight="400" fill="#92560a" text-anchor="middle">only this port</text>
+<path d="M546 101L753 101" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M760 101L749.0 107.0L749.0 95.0Z" fill="#7c8aa0"/>
+<text x="690" y="91" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">③ network rule only</text>
+<path d="M200 227L369 227" fill="none" stroke="#be123c" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M370 219L386 235M386 219L370 235" stroke="#be123c" stroke-width="3" stroke-linecap="round"/>
+<text x="288" y="200" font-size="12.5" font-weight="400" fill="#be123c" text-anchor="middle">the door for ② is</text>
+<text x="288" y="216" font-size="12.5" font-weight="400" fill="#be123c" text-anchor="middle">not for the mesh</text>
+<text x="480" y="326" font-size="13.5" font-weight="400" fill="#526077" text-anchor="middle">You pick two sides and a port. DiamondKube writes the network rules and Istio’s rules for both,</text>
+<text x="480" y="348" font-size="13.5" font-weight="400" fill="#526077" text-anchor="middle">and says next to the connection what it can’t promise, such as encryption in ②.</text>
+</svg>

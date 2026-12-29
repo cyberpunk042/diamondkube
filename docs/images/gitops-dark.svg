@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-label="Export writes files, you review and commit them, and Argo CD keeps the cluster like the repository. If someone deletes a rule in the cluster, Argo CD puts it back." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>Export writes files, you review and commit them, and Argo CD keeps the cluster like the repository. If someone deletes a rule in the cluster, Argo CD puts it back.</title>
+<rect width="960" height="350" rx="12" fill="#0d1117"/>
+<rect x="20" y="60" width="160" height="74" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="100" y="93.5" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">DiamondKube</text>
+<text x="100" y="112.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">export</text>
+<rect x="250" y="60" width="170" height="74" rx="10" fill="#0a0f1c" stroke="#2f3e58" stroke-width="1"/>
+<text x="335" y="93.5" font-size="15" font-weight="600" fill="#e8eef7" text-anchor="middle">A folder</text>
+<text x="335" y="112.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">policies, fixes, watcher</text>
+<rect x="530" y="60" width="170" height="74" rx="10" fill="#0a2b22" stroke="#4ade9f" stroke-width="1.5"/>
+<text x="615" y="93.5" font-size="15" font-weight="600" fill="#4ade9f" text-anchor="middle">Your repository</text>
+<text x="615" y="112.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">the version to trust</text>
+<rect x="775" y="60" width="165" height="74" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="857.5" y="93.5" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">Argo CD</text>
+<text x="857.5" y="112.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">or kubectl apply -k</text>
+<path d="M180 97L243 97" fill="none" stroke="#4fd8ee" stroke-width="2" stroke-linejoin="round"/>
+<path d="M250 97L239.0 103.0L239.0 91.0Z" fill="#4fd8ee"/>
+<text x="215" y="88" font-size="12.5" font-weight="400" fill="#4fd8ee" text-anchor="middle">writes</text>
+<path d="M420 97L523 97" fill="none" stroke="#7486a0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M530 97L519.0 103.0L519.0 91.0Z" fill="#7486a0"/>
+<text x="474" y="72" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">you look,</text>
+<text x="474" y="88" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">then commit</text>
+<path d="M700 97L768 97" fill="none" stroke="#4ade9f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M775 97L764.0 103.0L764.0 91.0Z" fill="#4ade9f"/>
+<text x="737.5" y="88" font-size="12.5" font-weight="400" fill="#4ade9f" text-anchor="middle">reads</text>
+<rect x="270" y="206" width="670" height="124" rx="16" fill="#121a2b" stroke="#2f3e58"/>
+<text x="288" y="233" font-size="13" font-weight="600" fill="#9fb0c7" text-anchor="start">Your cluster</text>
+<rect x="300" y="244" width="180" height="62" rx="10" fill="#30250c" stroke="#f5c451" stroke-width="1.5"/>
+<text x="390" y="271.5" font-size="15" font-weight="600" fill="#f5c451" text-anchor="middle">Someone</text>
+<text x="390" y="290.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">deletes a rule</text>
+<rect x="560" y="244" width="180" height="62" rx="10" fill="#33131e" stroke="#fb8197" stroke-width="1.5"/>
+<text x="650" y="271.5" font-size="15" font-weight="600" fill="#fb8197" text-anchor="middle">The rule</text>
+<text x="650" y="290.5" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">is missing</text>
+<path d="M480 275L553 275" fill="none" stroke="#f5c451" stroke-width="2" stroke-linejoin="round"/>
+<path d="M560 275L549.0 281.0L549.0 269.0Z" fill="#f5c451"/>
+<path d="M855 134L855 275L747 275" fill="none" stroke="#4ade9f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M740 275L751.0 269.0L751.0 281.0Z" fill="#4ade9f"/>
+<text x="846" y="236" font-size="12.5" font-weight="400" fill="#4ade9f" text-anchor="end">puts it back</text>
+<rect x="20" y="238" width="200" height="74" rx="10" fill="#0b2a38" stroke="#4fd8ee" stroke-width="1.5"/>
+<text x="120" y="263" font-size="15" font-weight="600" fill="#4fd8ee" text-anchor="middle">diamondkube check</text>
+<text x="120" y="282" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">says what’s missing,</text>
+<text x="120" y="299" font-size="12.5" font-weight="400" fill="#9fb0c7" text-anchor="middle">every night if you like</text>
+<path d="M270 275L227 275" fill="none" stroke="#7486a0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M220 275L231.0 269.0L231.0 281.0Z" fill="#7486a0"/>
+</svg>
