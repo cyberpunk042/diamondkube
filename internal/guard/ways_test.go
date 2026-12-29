@@ -178,7 +178,7 @@ func TestKnowsEachToolThatLetsVisitorsIn(t *testing.T) {
 		pod("haproxy", nil, "haproxytech/kubernetes-ingress:3.2"),
 		pod("nginx", nil, "nginx/nginx-ingress:5.8.2"),
 		pod("web", nil, "docker.io/library/nginx:1.30"),
-		pod("envoy-gateway-system", map[string]string{envoyGateName: "door", envoyGateSpace: "edge"}, "envoyproxy/envoy:v1.40"),
+		pod("envoy-gateway-system", map[string]string{envoyGateName: "door", envoyGateSpace: "edge", gatewayName: "door"}, "envoyproxy/envoy:v1.40"),
 	})
 	for class, want := range map[string]string{
 		"projectcontour.io/gateway-controller": "projectcontour", "ingress-controllers.konghq.com/kong": "kong", "konghq.com/kic-gateway-controller": "kong",

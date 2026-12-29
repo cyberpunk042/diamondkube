@@ -232,11 +232,11 @@ const (
 
 // gatewayOf returns the namespace/name of the gateway that a pod belongs to, or nothing.
 func gatewayOf(p corev1.Pod) string {
+	if n := p.Labels[envoyGateName]; n != "" { // first, because these pods have the other label too
+		return p.Labels[envoyGateSpace] + "/" + n
+	}
 	if n := p.Labels[gatewayName]; n != "" {
 		return p.Namespace + "/" + n
-	}
-	if n := p.Labels[envoyGateName]; n != "" {
-		return p.Labels[envoyGateSpace] + "/" + n
 	}
 	return ""
 }
