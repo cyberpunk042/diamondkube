@@ -49,15 +49,18 @@ type Choices struct {
 	Runtime    string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
 	Network    string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
 	Outside    []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
-	// Sites are the websites that a namespace may connect to, by name. Only Cilium can do that.
-	Sites           map[string][]string `json:"sites,omitempty"`
-	Trial           bool                `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
-	Mesh            string              `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
-	AuditNamespaces []string            `json:"auditNamespaces"` // only report, never block, here
-	Images          string              `json:"images"`          // Off, Signed or Known. Empty means Off.
-	SignedPlaces    []string            `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
-	SignKey         string              `json:"signKey"`         // the signer's public key, or
-	SignGitHub      string              `json:"signGitHub"`      // the GitHub account or repository that builds them
+	// Sites are the websites and addresses that a namespace, or one app as namespace/kind/name, may
+	// connect to. Only Cilium knows names.
+	Sites map[string][]string `json:"sites,omitempty"`
+	// Links are connections between apps that their settings don't show. Only for "App by app".
+	Links           []Link   `json:"links,omitempty"`
+	Trial           bool     `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
+	Mesh            string   `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
+	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
+	Images          string   `json:"images"`          // Off, Signed or Known. Empty means Off.
+	SignedPlaces    []string `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
+	SignKey         string   `json:"signKey"`         // the signer's public key, or
+	SignGitHub      string   `json:"signGitHub"`      // the GitHub account or repository that builds them
 	// Exploited says what happens to images that attackers know how to break into: Off, Later or
 	// Now. Empty means Off.
 	Exploited string `json:"exploited,omitempty"`
@@ -78,7 +81,7 @@ func (c Choices) Validate() error {
 	if !slices.Contains([]string{"", RuntimeOff, RuntimeWatch, RuntimeBlock}, c.Runtime) {
 		return fmt.Errorf("unknown runtime protection %q", c.Runtime)
 	}
-	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny}, c.Network) {
+	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny, NetworkApp}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
 	}
 	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit}, c.Mesh) {
@@ -92,6 +95,11 @@ func (c Choices) Validate() error {
 			if err := validSite(s); err != nil {
 				return err
 			}
+		}
+	}
+	for _, l := range c.Links {
+		if err := l.validate(); err != nil {
+			return err
 		}
 	}
 	for _, x := range c.Exceptions {
@@ -200,8 +208,11 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		return nil, err
 	}
 	sort.Strings(c.AuditNamespaces)
-	if slices.Sort(c.Outside); c.Network != NetworkDeny {
+	if slices.Sort(c.Outside); !c.denies() {
 		c.Outside, c.Sites = nil, nil
+	}
+	if c.Links = tidyLinks(c.Links); c.Network != NetworkApp || len(c.Links) == 0 {
+		c.Links = nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff
 	if c.Exploited == ExploitedOff {
@@ -318,10 +329,10 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	p.Choices.Sites = c.Sites
 	network, ps := networkFor(ws, c, f.Network)
 	p.Network, p.policies = network, append(p.policies, ps...)
-	if c.Network == NetworkDeny && f.Network != nil && slices.ContainsFunc(network, func(n NamespaceNetwork) bool { return n.Deny }) {
+	if c.denies() && f.Network != nil && slices.ContainsFunc(network, func(n NamespaceNetwork) bool { return n.Deny }) {
 		p.FutureWhy = "This version of Kyverno can't add rules to new namespaces."
 		if f.Network.future {
-			o, err := f.Network.forNewNamespaces()
+			o, err := f.Network.forNewNamespaces(c.Network == NetworkApp)
 			if err != nil {
 				return nil, err
 			}
@@ -330,7 +341,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		if f.Network.calico {
 			p.Global, p.policies = "Calico", append(p.policies, refuseRest(network)...)
 		} else if f.Network.cilium != nil {
-			o, why := f.Network.refuseRestOnCilium(network, p.Future)
+			o, why := f.Network.refuseRestOnCilium(network, p.Future, c.Network == NetworkApp)
 			if p.GlobalWhy = why; why == "" {
 				p.Global, p.policies = "Cilium", append(p.policies, o...)
 			}

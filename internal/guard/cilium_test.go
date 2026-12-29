@@ -141,7 +141,7 @@ func TestCiliumNames(t *testing.T) {
 	refused("needs Cilium")
 
 	for s, ok := range map[string]bool{"api.example.com": true, "*.example.com": true, "a.example.com:8443": true, "example.com:0": false, "example.com:65536": false,
-		"*": false, "*.com": false, "com": false, "https://example.com": false, "example.com/x": false, "10.0.0.1": false, "a*.example.com": false, "Example.com": false, "": false, "example.com:": false} {
+		"*": false, "*.com": false, "com": false, "https://example.com": false, "example.com/x": false, "10.0.0.1": true, "203.0.113.0/24:5432": true, "[2001:db8::1]:443": true, "2001:db8::/32": true, "0.0.0.0/0": false, "10.0.0.1:0": false, "169.254.0.0/16": false, "169.254.169.254:80": false, "::/0": false, "a*.example.com": false, "Example.com": false, "": false, "example.com:": false} {
 		if (validSite(s) == nil) != ok {
 			t.Errorf("%q should be valid: %v", s, ok)
 		}

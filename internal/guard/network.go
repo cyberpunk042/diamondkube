@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -68,9 +69,12 @@ type NamespaceNetwork struct {
 	Deny    bool     `json:"deny"`            // refuses every outgoing connection that isn't listed
 	DenyWhy string   `json:"denyWhy,omitempty"`
 	Exits   []Exit   `json:"exits,omitempty"`
-	Outside bool     `json:"outside,omitempty"` // may connect to anything outside the cluster
-	Sites   []string `json:"sites,omitempty"`   // web addresses that its settings mention
-	ByName  []string `json:"byName,omitempty"`  // websites that it may connect to
+	// Apps has a rule for each app. AppsWhy says why it doesn't, if you asked for that.
+	Apps    []AppNetwork `json:"apps,omitempty"`
+	AppsWhy string       `json:"appsWhy,omitempty"`
+	Outside bool         `json:"outside,omitempty"` // may connect to anything outside the cluster
+	Sites   []string     `json:"sites,omitempty"`   // web addresses that its settings mention
+	ByName  []string     `json:"byName,omitempty"`  // websites that it may connect to
 }
 
 type use struct {
@@ -99,15 +103,17 @@ type Network struct {
 	ownIdentity map[string]bool // namespaces with an identity of their own at the cloud
 
 	// The rest is only read for "deny by default".
-	spaces    []string                    // every namespace
-	dns       []string                    // the services that answer name lookups
-	dnsCache  bool                        // each node has its own DNS cache
-	api       []address                   // where Kubernetes answers
-	onNode    map[string]bool             // services whose pods use their node's network
-	portNames map[string]map[string]int32 // what the pods behind a service call their ports
-	talks     map[string]string           // namespaces that use Kubernetes
-	wide      map[string]string           // namespaces that work with the whole cluster
-	mesh      string                      // why a mesh stops us
+	spaces    []string                     // every namespace
+	dns       []string                     // the services that answer name lookups
+	dnsCache  bool                         // each node has its own DNS cache
+	api       []address                    // where Kubernetes answers
+	onNode    map[string]bool              // services whose pods use their node's network
+	portNames map[string]map[string]int32  // what the pods behind a service call their ports
+	talks     map[string]string            // namespaces that use Kubernetes
+	appTalks  map[string]string            // the same for single apps, as namespace/kind/name
+	callers   map[string]map[string]string // by service, the apps that call it, and why we think so
+	wide      map[string]string            // namespaces that work with the whole cluster
+	mesh      string                       // why a mesh stops us
 	istio     *istio
 	future    bool                // Kyverno can add rules to new namespaces
 	outside   map[string][]string // web addresses that a namespace's settings mention
@@ -115,7 +121,7 @@ type Network struct {
 
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
-		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, wide: map[string]string{},
+		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}}
 }
 
@@ -138,7 +144,7 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 	}
 	f := Facts{Seen: seen}
 	if (ch.Network != NetworkOff && ch.Network != "") || (ch.Mesh != MeshOff && ch.Mesh != "") {
-		if f.Network, err = c.network(ctx, ws, ch.Network == NetworkDeny); err != nil {
+		if f.Network, err = c.network(ctx, ws, ch.denies()); err != nil {
 			return f, err
 		}
 	}
@@ -475,6 +481,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
 			return nil, err
 		}
+		n.findCallers(ws, cms.Items)
 	}
 	return n, nil
 }
@@ -490,6 +497,8 @@ func onNode(ws []Workload, ns string) (out []string) {
 }
 
 // networkFor works out the network limits for every namespace that has apps.
+const siteWhy = "You allowed it. Others stay out of reach."
+
 func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*unstructured.Unstructured) {
 	out := []NamespaceNetwork{}
 	if n == nil || c.Network == NetworkOff {
@@ -513,16 +522,21 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	for _, w := range ws {
 		spaces = append(spaces, w.Namespace)
 	}
-	if c.Network == NetworkDeny {
+	if c.denies() {
 		spaces = append(spaces, n.spaces...) // the empty ones too, so that nothing starts open there
 	}
 	slices.Sort(spaces)
-	for _, ns := range slices.Compact(spaces) {
+	spaces = slices.Compact(spaces)
+	byApp := map[string]bool{} // the namespaces where each app gets a rule
+	for _, ns := range spaces {
+		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, n.wide) == "" && n.mesh == "" && len(n.dns) > 0
+	}
+	for _, ns := range spaces {
 		if clusterSpace(ns) {
 			continue
 		}
 		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns), Tools: n.tools[ns].names, Ask: n.tools[ns].ask}
-		if c.Network == NetworkDeny {
+		if c.denies() {
 			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, n.wide)
 			if r.DenyWhy == "" && len(n.dns) == 0 {
 				r.DenyWhy = "We couldn't find the service that looks up names, so every app would be cut off."
@@ -530,20 +544,28 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 			r.Sites = n.outside[ns]
 			if r.Deny = r.DenyWhy == ""; r.Deny {
 				r.Outside = slices.Contains(c.Outside, ns)
-				if !r.Outside && n.noNames() == "" {
-					r.ByName = c.Sites[ns]
+				var addresses, names []string
+				if !r.Outside {
+					addresses, names = n.sitesOf(c.Sites[ns])
+					r.ByName = slices.Concat(addresses, names)
 				}
-				exits, o := n.exits(ns, r.Outside)
+				exits, o := n.exits(ns, r.Outside, byApp[ns])
 				r.Exits = exits
 				if n.cilium != nil {
-					if x := n.reachOnCilium(ns); x != nil {
+					if x := n.reachOnCilium(ns, byApp[ns]); x != nil {
 						ps = append(ps, x)
 					}
 				}
+				if len(names) > 0 {
+					ps = append(ps, n.allowSites(ns, names))
+				}
+				if len(addresses) > 0 {
+					spec := o.Object["spec"].(map[string]any)
+					spec["egress"] = append(spec["egress"].([]any), toAddresses(addresses)...)
+				}
 				if len(r.ByName) > 0 {
-					ps = append(ps, n.allowSites(ns, r.ByName))
 					for _, s := range r.ByName {
-						r.Exits = append(r.Exits, Exit{s, "You allowed this website by name. Others stay out of reach."})
+						r.Exits = append(r.Exits, Exit{s, siteWhy})
 					}
 				}
 				ps = append(ps, o)
@@ -564,10 +586,10 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				}}},
 			}))
 		}
-		if c.Network == NetworkSeparate || c.Network == NetworkDeny {
+		if c.Network == NetworkSeparate || c.denies() {
 			if r.SeparateWhy = reason(ns, n.foreign, n.shared); r.SeparateWhy == "" {
 				r.Separate = true
-				open, exceptions := n.openings(ns)
+				open, exceptions := n.openings(ns, byApp)
 				r.Open = open
 				// Exceptions go first, so that nothing is cut off in between.
 				ps = append(ps, exceptions...)
@@ -580,7 +602,16 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				if n.istio != nil && n.istio.ambient {
 					ps = append(ps, allowHealthChecks(ns))
 				}
-				ps = append(ps, sameNamespace(ns))
+				if byApp[ns] {
+					var own []*unstructured.Unstructured
+					r.Apps, own = n.appRules(ns, ws, byApp, c.Links, c.Sites)
+					ps = append(ps, own...)
+				} else {
+					ps = append(ps, sameNamespace(ns))
+				}
+			}
+			if c.Network == NetworkApp && !byApp[ns] {
+				r.AppsWhy = cmp.Or(r.SeparateWhy, r.DenyWhy, n.notByApp(ns, ws))
 			}
 		}
 		if r.Deny {
@@ -592,8 +623,9 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	return out, ps
 }
 
-// openings returns the services of a namespace that others use, and a policy for each.
-func (n *Network) openings(ns string) ([]Opening, []*unstructured.Unstructured) {
+// openings returns the services of a namespace that others use, and a policy for each. Where apps have
+// rules of their own, those allow the callers that are apps too.
+func (n *Network) openings(ns string, byApp map[string]bool) ([]Opening, []*unstructured.Unstructured) {
 	out := []Opening{}
 	var ps []*unstructured.Unstructured
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
@@ -607,7 +639,12 @@ func (n *Network) openings(ns string) ([]Opening, []*unstructured.Unstructured) 
 				o.From, o.Why = []string{}, u.why
 				break
 			}
-			o.From = append(o.From, u.from)
+			if !byApp[ns] || !byApp[u.from] {
+				o.From = append(o.From, u.from)
+			}
+		}
+		if len(o.From) == 0 && !slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == "" }) {
+			continue
 		}
 		sort.Strings(o.From)
 

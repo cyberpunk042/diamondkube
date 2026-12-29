@@ -43,6 +43,20 @@ The button **Ask** on the home screen answers three kinds of questions.
 
 **In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The first two kinds of questions never need it.
 
+### What may apps do?
+
+An app that's hacked can do in Kubernetes whatever its account may do. This page lists every account with permissions, which of them help an attacker, and what zero trust doesn't accept:
+
+- the account `default`, or one account for several apps
+- a permission with a star
+- permissions that nobody compared with what the app really does
+
+Your cluster doesn't know what an app really does. Its audit log does. Pick that log, and DiamondKube compares the two and writes roles with only what was used. It doesn't change them for you: it shows the commands, and the old role stays until you delete it. The log is read on your computer and isn't kept. The page also has an audit policy that keeps no contents, for clusters without a log.
+
+Each new role notes the days it was compared with, and a fingerprint of its rules. If someone widens the role later, the note no longer counts, and the diamond shows the gap again.
+
+**Something that an app does once a month may not be in the log.** Use at least four weeks for an app that matters.
+
 ### What the language model can't do
 
 Its limits are in the program. They don't depend on the model listening.
@@ -246,6 +260,7 @@ These use standard Kubernetes network policies, so they need no extra tool. Your
 | Protect cloud keys | Apps can't reach `169.254.169.254`, where cloud providers hand out the node's credentials |
 | Separate namespaces | Also refuses connections from other namespaces |
 | Deny by default | Refuses every connection of every app namespace, in and out. Then opens what the apps need. New namespaces start closed too |
+| App by app | Also gives every app a rule of its own. Apps in one namespace can't reach each other unless one needs to |
 
 A connection from outside a namespace stays open if the wizard finds evidence for it:
 
@@ -275,7 +290,8 @@ All app namespaces close in one step. Before anything changes, the preview lists
 | Name lookups | Always, but only to the cluster's own DNS service |
 | An app in another namespace | Its settings, or a config map in its namespace, mention that address |
 | Kubernetes itself | Its service account has permissions there |
-| A website, by its name | Only if you allow it for that namespace. This needs [Cilium](#with-cilium) |
+| An address or a range outside, such as `203.0.113.7:5432` | Only if you allow it |
+| A website, by its name | Only if you allow it. This needs [Cilium](#with-cilium) |
 | Everything outside the cluster | Only if you allow it for that namespace. If its settings mention a website, the preview says so |
 
 **Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
@@ -288,6 +304,27 @@ These stay open, and the preview or the home screen says so:
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
 - **Everything, on clusters with Linkerd.** It needs its own kind of rule, which is still to come.
+
+#### App by app
+
+"Deny by default" closes namespaces. Inside one, apps can still reach each other, and one app that calls another opens the door to all its neighbours. "App by app" closes that gap: each app gets a network policy with only its own callers, its own destinations and their ports.
+
+DiamondKube works out who calls whom from each app's own settings and the config maps that it reads. Some connections can't be found that way, because the address is kept in a Secret or built into an image. For those, the preview has two answers:
+
+- **Look at live connections.** It runs `cat /proc/net/tcp` once in each app, and lists the open connections that no setting explains. Nothing changes until you allow one. Only allow what you recognise: a surprise could be an attacker's.
+- **Allow a connection that you know of.** Pick two apps and a port. Use this for jobs that run at night, for example.
+
+Places outside the cluster are allowed for a single app too.
+
+| Not app by app | Why |
+|---|---|
+| Tools such as cert-manager and Vault | They connect in ways that their settings don't show. They keep one rule together |
+| A namespace with a pod that has no labels | A network rule finds pods by their labels |
+| A namespace where a gateway or waypoint of Istio runs next to apps | What it sends calls to isn't in its own settings. Give it a namespace of its own |
+
+In Istio's ambient mode, every call arrives at port 15008. There, the network rule limits who calls, and [Istio's rules](#who-is-calling-with-istio) limit the port.
+
+Step 6 tests this too: a pod right next to your app tries to connect, and must be refused. To show that the app does answer, a rule that only lasts for the test lets one other test pod in.
 
 #### With Calico
 
@@ -546,8 +583,8 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - KubeArmor can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
-- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off.
-- Apps can always connect to each other inside a namespace. Outgoing connections are only limited with "Deny by default".
+- The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off. "App by app" can show the ones that are open while you look, in images that have `cat`.
+- Only "App by app" limits connections inside a namespace. Outgoing connections are only limited with that or "Deny by default".
 - "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind.
 - Vault keeps its own settings inside itself. If it creates passwords for a database, or checks logins elsewhere, the wizard can't see that. The preview reminds you. In that case, leave Vault's namespace on "Only report".
 - A new tool that Kubernetes itself calls, such as one with an admission webhook, can't work in a new, closed namespace until you run the wizard again. The usual namespaces of the tools above don't close by themselves for that reason.
@@ -583,6 +620,10 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - Claude was tested with a stand-in that answers like it, not with a real account. A model on the same computer was tested for real.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
 
+- The roles from an audit log are only as good as the log. If your audit policy leaves something out, the page can't know.
+- Whether secrets are encrypted comes from the API server that happens to answer. With several, the others could be set up differently. Before Kubernetes 1.32 it doesn't say what it encrypts, and some accounts may not read `/metrics`. Then there's no answer, and that never counts as safe.
+- The permissions of known tools are listed, but not judged.
+
 ## Development
 
 ```bash
@@ -609,7 +650,9 @@ go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 
 `npm --prefix ui run e2e-holes` walks from a known vulnerability to a cluster that refuses it. It needs `demo/old-image.yaml`, a scanner and the watcher's image. To test the same without a browser, set `DIAMONDKUBE_TEST_SCANNER` to `Trivy Operator` or `Kubescape`. Before a release, `internal/guard/kev.sh` updates the built-in list.
 
-`npm --prefix ui run e2e-ask` walks through the questions, with a stand-in for the model that works for an attacker. To ask a real model on your computer, set `DIAMONDKUBE_TEST_LLM` to its address, `DIAMONDKUBE_TEST_FACTS` to a file with facts, `DIAMONDKUBE_TEST_QUESTIONS` to your questions with `|` in between, and run `go test -v -run TestRealModel ./internal/assist`.
+`npm --prefix ui run e2e-ask` walks through the questions, with a stand-in for the model that works for an attacker. It also reads an audit log. To compare with a real one, set `DIAMONDKUBE_TEST_AUDIT` to a command that prints it; `demo/audited.sh` and `demo/audited-kind.yaml` make a cluster that has one and encrypts its secrets. To ask a real model on your computer, set `DIAMONDKUBE_TEST_LLM` to its address, `DIAMONDKUBE_TEST_FACTS` to a file with facts, `DIAMONDKUBE_TEST_QUESTIONS` to your questions with `|` in between, and run `go test -v -run TestRealModel ./internal/assist`.
+
+`npm --prefix ui run e2e-apps` walks through "App by app", with an app whose only connection is kept in a Secret.
 
 `npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 

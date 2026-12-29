@@ -185,6 +185,9 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 			name = "default"
 		}
 		me, group := w.Namespace+"/"+name, w.Namespace+"/*"
+		if everywhere[me] || everywhere[group] || some[me] || some[group] {
+			n.appTalks[w.id()] = "It has permission to use Kubernetes."
+		}
 		if t := toolOf(w); t != nil && (everywhere[me] || everywhere[group]) {
 			n.talks[w.Namespace] = t.name + " works through Kubernetes."
 		} else if everywhere[me] || everywhere[group] {
@@ -253,9 +256,12 @@ func (n *Network) reach(k string) map[string]any {
 	return r
 }
 
-// basics are what every app needs: its own namespace, name lookups, and Kubernetes if api is set.
-func (n *Network) basics(api bool) []any {
-	rules := []any{map[string]any{"to": []any{map[string]any{"podSelector": map[string]any{}}}}}
+// basics are what every app needs: name lookups, and its own namespace and Kubernetes if those are set.
+func (n *Network) basics(own, api bool) []any {
+	rules := []any{}
+	if own {
+		rules = append(rules, map[string]any{"to": []any{map[string]any{"podSelector": map[string]any{}}}})
+	}
 	var direct []any
 	for _, k := range n.dns {
 		rules = append(rules, n.reach(k))
@@ -278,23 +284,26 @@ func (n *Network) basics(api bool) []any {
 }
 
 // exits returns the rules for what a namespace may connect to, and the same in words.
-func (n *Network) exits(ns string, open bool) ([]Exit, *unstructured.Unstructured) {
+func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unstructured) {
 	out := []Exit{{"Its own namespace", "Apps in one namespace usually belong together."}, {"Name lookups", "Every connection starts with one. Only the cluster's own service is allowed."}}
-	api := n.talks[ns] != "" && len(n.api) > 0
+	if byApp { // each app has its own rule for the rest
+		out = out[1:]
+	}
+	api := n.talks[ns] != "" && len(n.api) > 0 && !byApp
 	if api {
 		out = append(out, Exit{"Kubernetes", n.talks[ns]})
 	}
 	if n.istio != nil {
 		out = append(out, Exit{"Istio", "Its proxies get their settings and certificates there."})
 	}
-	rules := n.basics(api)
+	rules := n.basics(!byApp, api)
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
 		s, ok := n.services[k]
 		if !ok || len(s.Spec.Selector) == 0 || s.Namespace == ns {
 			continue
 		}
 		for _, u := range n.uses[k] {
-			if u.from == ns {
+			if u.from == ns && !byApp {
 				out = append(out, Exit{s.Name + " in " + s.Namespace, u.why})
 				rules = append(rules, n.reach(k))
 			}
@@ -352,12 +361,15 @@ func sameNamespace(ns string) *unstructured.Unstructured {
 }
 
 // forNewNamespaces has Kyverno give each namespace created from now on the same start.
-func (n *Network) forNewNamespaces() (*unstructured.Unstructured, error) {
+func (n *Network) forNewNamespaces(byApp bool) (*unstructured.Unstructured, error) {
 	var rules []string
 	start := []*unstructured.Unstructured{
 		sameNamespace(""),
-		networkPolicy("", outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": n.basics(true)}),
+		networkPolicy("", outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": n.basics(!byApp, !byApp)}),
 		denyAll("", true),
+	}
+	if byApp {
+		start = start[1:]
 	}
 	if n.solver {
 		start = append(start, allowSolver(""))

@@ -1,0 +1,20 @@
+# A kind cluster that writes an audit log and encrypts its secrets. Run demo/audited.sh first, which
+# makes the two files below. The log: docker exec NAME-control-plane cat /var/log/kubernetes/audit.log
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - {hostPath: /tmp/diamondkube-audited, containerPath: /etc/kubernetes/audited, readOnly: true}
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiVersion: kubeadm.k8s.io/v1beta4
+        apiServer:
+          extraArgs:
+            - {name: audit-policy-file, value: /etc/kubernetes/audited/policy.yaml}
+            - {name: audit-log-path, value: /var/log/kubernetes/audit.log}
+            - {name: encryption-provider-config, value: /etc/kubernetes/audited/encryption.yaml}
+          extraVolumes:
+            - {name: audited, hostPath: /etc/kubernetes/audited, mountPath: /etc/kubernetes/audited, readOnly: true, pathType: DirectoryOrCreate}
+            - {name: audit-log, hostPath: /var/log/kubernetes, mountPath: /var/log/kubernetes, readOnly: false, pathType: DirectoryOrCreate}

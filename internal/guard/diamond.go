@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ type Step struct {
 	Risk    string `json:"risk,omitempty"`    // what could go wrong
 	Command string `json:"command,omitempty"` // to run in a terminal
 	Wizard  bool   `json:"wizard,omitempty"`  // the wizard can do it
+	Page    string `json:"page,omitempty"`    // the question on the Ask page that helps
 }
 
 // Facet is one side of a cluster's protection.
@@ -146,11 +148,11 @@ var facets = []struct {
 		Goals: [3]string{"Every running app is scanned", "You're told about those being exploited now", "Images with one of those can't start"}}, judgeVulnerabilities},
 	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
 		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
-	{Facet{ID: "network", Title: "Network", Limit: LevelBaseline, Why: "A hacked app can't reach the others, or send your data away.",
+	{Facet{ID: "network", Title: "Network", Limit: LevelIntermediary, Why: "A hacked app can't reach the others, or send your data away.",
 		Goals: [3]string{"Every app namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
 	{Facet{ID: "identity", Title: "Service identity", Limit: LevelZeroTrust, Why: "Services prove who they are, instead of trusting an address.",
 		Goals: [3]string{"Your apps are in a service mesh", "Calls must be encrypted", "Calls are denied unless allowed"}}, judgeIdentity},
-	{Facet{ID: "permissions", Title: "Permissions and secrets", Limit: LevelIntermediary, Why: "An app that is cluster admin can switch off everything else.",
+	{Facet{ID: "permissions", Title: "Permissions and secrets", Limit: LevelZeroTrust, Why: "An app that is cluster admin can switch off everything else.",
 		Goals: [3]string{"No app is cluster admin", "Apps get no Kubernetes credentials unless they need them", "Only the permissions they use, and encrypted secrets"}}, judgePermissions},
 	{Facet{ID: "watching", Title: "Watching", Limit: LevelZeroTrust, Why: "You find out when protection disappears.",
 		Goals: [3]string{"A saved setup that you can check", "It checks by itself, and tells you", "It also tells you when it stops"}}, judgeWatching},
@@ -847,9 +849,15 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		f.say(Info, "Calico is trying network limits out. They refuse nothing yet, so they don't count here.")
 	}
 	var named []string
+	whole := map[string]bool{} // where websites are allowed for all apps together
 	if _, err := v.c.each(ctx, ciliumGVR, func(o unstructured.Unstructured) {
 		if ours(&o) && o.GetName() == sitesPolicy {
 			named = append(named, o.GetNamespace())
+			whole[o.GetNamespace()] = true
+		} else if ours(&o) && strings.HasPrefix(o.GetName(), appPrefix) && !slices.Contains(named, o.GetNamespace()) {
+			if b, _ := json.Marshal(o.Object["spec"]); strings.Contains(string(b), "toFQDNs") {
+				named = append(named, o.GetNamespace())
+			}
 		}
 	}); err != nil {
 		return err
@@ -876,7 +884,7 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	f.say(Info, "Not every cluster follows network rules. The wizard's last test tries real connections.")
 	if len(in)+len(out)+len(free) == 0 && spaces > 0 && future {
 		f.Level = LevelBaseline
-		return nil
+		return v.eachApp(by, whole, f)
 	}
 	if len(in)+len(out) == 0 && future {
 		f.Next = &Step{Text: "Take these apps off their node's network: " + few3(free) + ". The wizard can write the fix.", Wizard: true}
@@ -884,6 +892,98 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 	f.Next = &Step{Text: "Choose \"Deny by default\" for the network. It opens only what your apps need.", Wizard: true,
 		Risk: "Network rules work at once, also on running apps. The wizard watches them, and puts everything back if one breaks."}
+	return nil
+}
+
+// broad says how a network rule lets in, or out, more than the apps that need it.
+func broad(p networkingv1.NetworkPolicy, isApps func(ns string) bool) string {
+	whole := func(peers []networkingv1.NetworkPolicyPeer) bool {
+		return slices.ContainsFunc(peers, func(x networkingv1.NetworkPolicyPeer) bool {
+			if x.IPBlock != nil || (x.PodSelector != nil && len(x.PodSelector.MatchLabels)+len(x.PodSelector.MatchExpressions) > 0) {
+				return false
+			}
+			if x.NamespaceSelector == nil {
+				return true // all of its own namespace
+			}
+			names := []string{x.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"]}
+			for _, e := range x.NamespaceSelector.MatchExpressions {
+				if e.Key == "kubernetes.io/metadata.name" && e.Operator == metav1.LabelSelectorOpIn {
+					names = append(names, e.Values...)
+				}
+			}
+			names = slices.DeleteFunc(names, func(s string) bool { return s == "" })
+			return len(names) == 0 || slices.ContainsFunc(names, isApps)
+		})
+	}
+	for _, r := range p.Spec.Ingress {
+		if whole(r.From) {
+			return "in"
+		}
+	}
+	for _, r := range p.Spec.Egress {
+		if len(r.To) == 0 || whole(r.To) {
+			return "out"
+		}
+		for _, x := range r.To {
+			if x.IPBlock == nil {
+				continue
+			}
+			b, err := netip.ParsePrefix(x.IPBlock.CIDR)
+			if err != nil || b.Bits() < 8 {
+				return "outside"
+			}
+			if all := len(p.Spec.PodSelector.MatchLabels)+len(p.Spec.PodSelector.MatchExpressions) == 0; all && !b.Addr().IsPrivate() && !b.Addr().IsLinkLocalUnicast() {
+				return "out" // an address outside, open to every app here
+			}
+		}
+	}
+	return ""
+}
+
+// eachApp judges whether the namespaces that deny by default open only what each app needs.
+func (v *view) eachApp(by map[string][]networkingv1.NetworkPolicy, whole map[string]bool, f *Facet) error {
+	n := newNetwork()
+	n.findTools(v.ws)
+	tool := func(ns string) bool {
+		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0
+	}
+	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
+	var inside, outside, tools []string
+	for _, ns := range v.spaces {
+		if clusterSpace(ns) {
+			continue
+		}
+		if tool(ns) {
+			tools = append(tools, ns)
+			continue
+		}
+		var how []string
+		for _, p := range by[ns] {
+			how = append(how, broad(p, isApps))
+		}
+		if whole[ns] || slices.Contains(how, "in") || slices.Contains(how, "out") {
+			inside = append(inside, ns)
+		}
+		if slices.Contains(how, "outside") {
+			outside = append(outside, ns)
+		}
+	}
+	if len(tools) > 0 {
+		f.say(Info, "The parts of these tools may connect to each other: %s. Their settings don't show how.", few3(tools))
+	}
+	if len(outside) > 0 {
+		f.say(Gap, "Every address outside the cluster is open to: %s. A stolen file could go anywhere.", few3(outside))
+	}
+	if len(inside) > 0 {
+		f.say(Gap, "Rules here are for a whole namespace, not for each app: %s. One hacked app can reach its neighbours.", few3(inside))
+	}
+	if len(inside)+len(outside) > 0 {
+		f.Next = &Step{Text: "Choose \"App by app\" for the network, and allow single addresses instead of everything outside.", Wizard: true,
+			Risk: "A connection that no setting mentions is refused. Look at the live connections first. The wizard also watches your apps, and puts everything back if one breaks."}
+		return nil
+	}
+	f.Level = LevelIntermediary
+	f.say(Good, "Each app has a rule of its own, with only the connections it needs.")
 	return nil
 }
 
@@ -1122,8 +1222,7 @@ func judgePermissions(ctx context.Context, v *view, f *Facet) error {
 	}
 	f.Level = LevelIntermediary
 	f.say(Good, "Only apps that were given a permission have Kubernetes credentials.")
-	f.say(Info, "Whether secrets are encrypted on disk can't be seen from here.")
-	return nil
+	return judgeRights(ctx, v, f)
 }
 
 func judgeWatching(ctx context.Context, v *view, f *Facet) error {

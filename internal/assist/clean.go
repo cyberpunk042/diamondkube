@@ -171,7 +171,7 @@ const (
 )
 
 // Places are where an answer may point to. The page has a button of its own for each.
-var Places = []string{"permissions", "starting", "network", "running", "images", "vulnerabilities", "watching", "identity", "refused", "reach", "wizard"}
+var Places = []string{"permissions", "starting", "network", "running", "images", "vulnerabilities", "watching", "identity", "refused", "reach", "rights", "wizard"}
 
 // cleaner lets a model's answer through, line by line.
 type cleaner struct {

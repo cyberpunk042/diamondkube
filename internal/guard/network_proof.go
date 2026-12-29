@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -41,7 +42,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		return nil, err
 	}
 	separate, cloud, public := map[string]bool{}, map[string]bool{}, map[string][]labels.Selector{}
-	deny, opened := map[string]bool{}, map[string]bool{}
+	deny, opened, apps := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var spaces []string
 	for _, p := range l.Items {
 		if !slices.Contains(spaces, p.Namespace) {
@@ -50,6 +51,8 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		switch {
 		case p.Name == separatePolicy:
 			separate[p.Namespace] = true
+		case strings.HasPrefix(p.Name, appPrefix):
+			apps[p.Namespace] = true
 		case p.Name == denyPolicy:
 			deny[p.Namespace] = true
 		case p.Name == outPolicy: // an opening to everything outside covers our test pod's address too
@@ -113,6 +116,13 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		return nil, fmt.Errorf("the test pod has no working network, so a test would prove nothing: %w", err)
 	}
 	hasCloud, _ := c.connects(ctx, outside, cloudAddress, 80)
+	// Where each app has its own rule, a pod that we let in on purpose shows that the app answers.
+	var guest *corev1.Pod
+	if len(apps) > 0 {
+		if guest, err = c.startPod(ctx, ns.Name, map[string]any{guestLabel: "yes"}, "sleep", "600"); err != nil {
+			return nil, fmt.Errorf("the test pod didn't start: %w", err)
+		}
+	}
 	// Something that answers, for the namespaces that may not connect out. Another pod shows that it does.
 	var answers *target
 	if len(deny) > 0 {
@@ -140,6 +150,9 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 				return
 			}
 			results[i] = c.attackNetwork(ctx, base, outside, api.Spec.ClusterIP, separate[ns], cloud[ns], hasCloud, public[ns])
+			if apps[ns] {
+				results[i] = append(results[i], c.attackApps(ctx, base, outside, guest, public[ns])...)
+			}
 			if deny[ns] {
 				results[i] = append(results[i], c.attackOut(ctx, ns, *answers, opened[ns]))
 			}
@@ -299,6 +312,88 @@ func (c *Cluster) attackNetwork(ctx context.Context, base Proof, outside *corev1
 	return out
 }
 
+const guestLabel = "diamondkube.test/guest"
+
+// isGuest recognises the rule that lets our own test pod in for a moment.
+func isGuest(p networkingv1.NetworkPolicy) bool {
+	if p.Name != testPrefix+"guest" || len(p.Spec.Egress) > 0 || len(p.Spec.Ingress) != 1 || len(p.Spec.Ingress[0].From) != 1 {
+		return false
+	}
+	x := p.Spec.Ingress[0].From[0]
+	return x.PodSelector != nil && x.PodSelector.MatchLabels[guestLabel] == "yes"
+}
+
+// attackApps connects to each app from another namespace, and from a pod next to it. First, a rule that
+// only lasts for the test lets one pod of ours in. Without that, a refusal could also mean that the app
+// doesn't answer.
+func (c *Cluster) attackApps(ctx context.Context, base Proof, outside, guest *corev1.Pod, public []labels.Selector) (out []Proof) {
+	far, near := base, base
+	near.Rule, near.Name = "app", "Connect from another app in the same namespace"
+	all := func(outcome, detail string) []Proof {
+		far.Outcome, far.Detail, near.Outcome, near.Detail = outcome, detail, outcome, detail
+		return []Proof{far, near}
+	}
+	targets, err := c.targets(ctx, base.Namespace, public)
+	if err != nil {
+		return all("invalid", "We couldn't find its apps: "+err.Error())
+	}
+	if len(targets) == 0 {
+		return all("not-tested", "It has no running app with a private TCP service to connect to.")
+	}
+	inside, err := c.prober(ctx, base.Namespace)
+	if err != nil {
+		return all("invalid", "The test pod didn't start: "+shorten(err.Error()))
+	}
+	let := networkPolicy(base.Namespace, testPrefix+"guest", map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"},
+		"ingress": []any{map[string]any{"from": []any{map[string]any{
+			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": guest.Namespace}},
+			"podSelector":       map[string]any{"matchLabels": map[string]any{guestLabel: "yes"}}}}}}})
+	policies := c.dyn.Resource(networkGVR).Namespace(base.Namespace)
+	remove := func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		_ = policies.Delete(ctx, let.GetName(), metav1.DeleteOptions{})
+	}
+	remove() // from a run that was interrupted
+	if _, err := policies.Create(ctx, let, metav1.CreateOptions{}); err != nil {
+		return all("invalid", "We couldn't let our own test pod in: "+shorten(err.Error()))
+	}
+	defer remove()
+	for _, t := range targets {
+		answers := false
+		for try := 0; try < 8 && !answers; try++ {
+			if try > 0 {
+				time.Sleep(2 * time.Second)
+			}
+			answers, _ = c.connects(ctx, guest, t.ip, t.port)
+		}
+		for _, x := range []struct {
+			Proof
+			from *corev1.Pod
+			good string
+		}{
+			{far, outside, "A pod that we let in for this test can connect. Another one next to it can't."},
+			{near, inside, "A pod that we let in for this test can connect. A pod in the app's own namespace can't."},
+		} {
+			p := x.Proof
+			p.App = t.service
+			ok, err := c.connects(ctx, x.from, t.ip, t.port)
+			switch {
+			case !answers:
+				p.Outcome, p.Detail = "invalid", "It didn't answer the pod that we let in either, so this test proves nothing."
+			case ok:
+				p.Outcome, p.Detail = "allowed", "It connected. Another network policy allows it, or your cluster's network doesn't support them."
+			case isRefusal(err):
+				p.Outcome, p.Detail = "blocked", x.good
+			default:
+				p.Outcome, p.Detail = "invalid", "The test couldn't finish: "+shorten(err.Error())
+			}
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // targets picks running pods behind private TCP services.
 func (c *Cluster) targets(ctx context.Context, ns string, public []labels.Selector) ([]target, error) {
 	svcs, err := c.kube.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
@@ -428,6 +523,15 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 	for _, p := range pods.Items {
 		if strings.HasPrefix(p.Name, testPrefix) {
 			errs = append(errs, c.kube.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
+		}
+	}
+	nps, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, o)
+	if err != nil {
+		return err
+	}
+	for _, p := range nps.Items {
+		if strings.HasPrefix(p.Name, testPrefix) {
+			errs = append(errs, c.kube.NetworkingV1().NetworkPolicies(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
 		}
 	}
 	svcs, err := c.kube.CoreV1().Services("").List(ctx, o)

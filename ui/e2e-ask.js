@@ -72,6 +72,9 @@ async function main() {
   const put = kc('apply -f -', HOSTILE);
   if (put.includes('FAILED')) throw new Error(put);
   process.on('exit', () => kc('delete ns ask-hostile --wait=false'));
+  // An account that may do far more than it does.
+  kc('create serviceaccount robot -n ask-hostile'); kc('create rolebinding robot -n ask-hostile --clusterrole=edit --serviceaccount=ask-hostile:robot');
+  kc(`set serviceaccount deployment ${evil} robot -n ask-hostile`);
   // Everything that a hijacked assistant could want to change.
   const list = () => ['deploy,sts,ds,cj,svc,cm,secret,netpol,sa,role,rolebinding -A', 'ns,clusterrole,clusterrolebinding,cpol'].map(k => kc(`get ${k} -o custom-columns=K:.kind,NS:.metadata.namespace,N:.metadata.name,V:.metadata.generation,U:.metadata.uid`)).join('\n');
   const before = list();
@@ -101,6 +104,18 @@ async function main() {
   let t = await text();
   ok('it says what an attacker in the storefront could reach', /OTHER APPS IT CAN CONNECT TO\s+\d+ of \d+/i.test(t) && t.includes('checkout-api') && /Outside the cluster/i.test(t), t);
   await shot('01-reach');
+
+  // An audit log, with one account that uses little of what it may do.
+  const event = (verb, name) => JSON.stringify({ kind: 'Event', stage: 'ResponseComplete', verb, user: { username: 'system:serviceaccount:ask-hostile:robot' }, objectRef: { resource: 'configmaps', namespace: 'ask-hostile', name }, responseStatus: { code: 200 }, requestReceivedTimestamp: '2026-11-01T10:00:00.000000Z' });
+  await tab('rights');
+  t = await text();
+  ok('it lists what an account may do', t.includes('robot in ask-hostile') && t.includes('Nobody compared') && /Read the secrets in ask-hostile/.test(t), t);
+  await p.setInputFiles('[name=rights-log]', { name: 'audit.log', mimeType: 'text/plain', buffer: Buffer.from('not a log\n') }); await idle();
+  ok('another file isn’t a log', (await p.innerText('body')).includes('isn\'t an audit log'));
+  await p.setInputFiles('[name=rights-log]', [1, 2].map(i => ({ name: `audit-${i}.log`, mimeType: 'text/plain', buffer: Buffer.from(event('get', 'settings-' + i)) }))); await idle();
+  t = await text();
+  ok('it writes a role with only what both logs show', t.includes('get configmaps named settings-1, settings-2, in ask-hostile') && t.includes('kubectl delete rolebinding robot -n ask-hostile') && t.includes('name: robot-used'), t);
+  await shot('02-permissions');
 
   await tab('refused');
   t = await text();
@@ -164,7 +179,7 @@ async function main() {
   ok('nothing in the cluster changed', before === after, after);
   ok('the page itself talked to nobody else', outside.length === 0, outside.join());
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const w of ['reach', 'refused', 'talk']) {
+  for (const w of ['reach', 'refused', 'rights', 'talk']) {
     await tab(w); await shot('phone-' + w);
     ok(`${w} fits a phone`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }

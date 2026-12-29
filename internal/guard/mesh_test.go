@@ -176,7 +176,7 @@ func TestNetworkFitsAmbient(t *testing.T) {
 	if h := fmt.Sprint(specOf(ps, "NetworkPolicy", "payments", healthPolicy)); !strings.Contains(h, "169.254.7.127/32") {
 		t.Errorf("health checks: %s", h)
 	}
-	o, err := n.forNewNamespaces()
+	o, err := n.forNewNamespaces(false)
 	if err != nil {
 		t.Fatal(err)
 	}

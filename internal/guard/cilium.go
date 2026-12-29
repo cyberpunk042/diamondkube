@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -196,25 +197,29 @@ func (n *Network) always(api bool) (rules []any) {
 		rules = append(rules, map[string]any{"toEntities": []any{"host"}, "toPorts": ciliumPorts(ciliumPort(53, "UDP"), ciliumPort(53, "TCP"))})
 	}
 	if api {
-		var ports []any
-		seen := map[int32]bool{}
-		for _, a := range n.api {
-			if !seen[a.port] {
-				seen[a.port] = true
-				ports = append(ports, ciliumPort(a.port, "TCP"))
-			}
-		}
-		// On a small cluster Kubernetes shares its node with others, so the ports matter.
-		rules = append(rules, map[string]any{"toEntities": []any{"kube-apiserver"}, "toPorts": ciliumPorts(ports...)})
+		rules = append(rules, n.toKubernetes())
 	}
 	return rules
 }
 
+func (n *Network) toKubernetes() map[string]any {
+	var ports []any
+	seen := map[int32]bool{}
+	for _, a := range n.api {
+		if !seen[a.port] {
+			seen[a.port] = true
+			ports = append(ports, ciliumPort(a.port, "TCP"))
+		}
+	}
+	// On a small cluster Kubernetes shares its node with others, so the ports matter.
+	return map[string]any{"toEntities": []any{"kube-apiserver"}, "toPorts": ciliumPorts(ports...)}
+}
+
 // reachOnCilium opens what the ordinary rules can't: Kubernetes and apps on their node's network.
-func (n *Network) reachOnCilium(ns string) *unstructured.Unstructured {
-	rules := n.always(n.talks[ns] != "" && len(n.api) > 0)
+func (n *Network) reachOnCilium(ns string, byApp bool) *unstructured.Unstructured {
+	rules := n.always(!byApp && n.talks[ns] != "" && len(n.api) > 0)
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
-		if n.onNode[k] && n.services[k].Namespace != ns && slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == ns }) {
+		if !byApp && n.onNode[k] && n.services[k].Namespace != ns && slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == ns }) {
 			rules = append(rules, toNodes(n.numbers(k)))
 		}
 	}
@@ -241,11 +246,40 @@ func (n *Network) noNames() string {
 
 var site = regexp.MustCompile(`^(\*\.)?([a-z0-9_]([a-z0-9_-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](:[0-9]{1,5})?$`)
 
+// siteAddress reads a site that's written as an address or a range, with a port: 203.0.113.7:5432,
+// 203.0.113.0/24 or [2001:db8::/32]:443. Those work on every cluster.
+func siteAddress(s string) (netip.Prefix, int32, bool) {
+	at, number := s, "443"
+	if i := strings.LastIndex(s, ":"); i > 0 && (strings.Count(s, ":") == 1 || strings.HasPrefix(s, "[") && s[i-1] == ']') {
+		at, number = s[:i], s[i+1:]
+	}
+	at = strings.TrimSuffix(strings.TrimPrefix(at, "["), "]")
+	p, err := netip.ParsePrefix(at)
+	if err != nil {
+		a, err := netip.ParseAddr(at)
+		if err != nil || a.Zone() != "" {
+			return p, 0, false
+		}
+		p = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+	}
+	n, err := strconv.ParseUint(number, 10, 16)
+	return p.Masked(), int32(n), err == nil && n > 0
+}
+
 func validSite(s string) error {
+	if p, _, ok := siteAddress(s); ok {
+		switch {
+		case p.Bits() < 8 || (p.Addr().Is6() && p.Bits() < 16):
+			return fmt.Errorf("%s is a large part of the whole internet. Pick a smaller range", s)
+		case p.Contains(netip.MustParseAddr(cloudAddress)) || p.Contains(netip.MustParseAddr(cloudAddress6)):
+			return fmt.Errorf("%s has the address where your cloud hands out credentials, so we don't open it", s)
+		}
+		return nil
+	}
 	host, at, ok := strings.Cut(s, ":")
 	broad := strings.HasPrefix(host, "*.") && strings.Count(host, ".") < 2 // all of .com
 	if p, err := strconv.Atoi(at); !site.MatchString(s) || broad || len(host) > 253 || (ok && (err != nil || p < 1 || p > 65535)) {
-		return fmt.Errorf("%q isn't a website's name, such as api.example.com, *.example.com or db.example.com:5432", s)
+		return fmt.Errorf("%q isn't a website's name or an address, such as api.example.com, *.example.com, db.example.com:5432 or 203.0.113.7:5432", s)
 	}
 	return nil
 }
@@ -253,7 +287,10 @@ func validSite(s string) error {
 // allowSites opens websites by name. Cilium learns their addresses from the pods' own lookups, so
 // those have to pass through it.
 func (n *Network) allowSites(ns string, sites []string) *unstructured.Unstructured {
-	var rules []any
+	return ciliumPolicy(ns, sitesPolicy, map[string]any{"egress": n.toSites(sites)})
+}
+
+func (n *Network) toSites(sites []string) (rules []any) {
 	for _, k := range n.dns {
 		s := n.services[k]
 		match := map[string]any{ciliumSpace: s.Namespace}
@@ -276,7 +313,54 @@ func (n *Network) allowSites(ns string, sites []string) *unstructured.Unstructur
 		}
 		rules = append(rules, map[string]any{"toFQDNs": []any{to}, "toPorts": ciliumPorts(ciliumPort(int32(number), "TCP"))})
 	}
-	return ciliumPolicy(ns, sitesPolicy, map[string]any{"egress": rules})
+	return rules
+}
+
+// toAddresses opens single addresses, which ordinary rules can do.
+func toAddresses(sites []string) (rules []any) {
+	for _, s := range sites {
+		p, number, _ := siteAddress(s)
+		rules = append(rules, map[string]any{"to": []any{block(p.String())}, "ports": []any{port(int64(number), "TCP")}})
+	}
+	return rules
+}
+
+// sitesOf splits what someone allowed into addresses and names. Names only count if they can work here.
+func (n *Network) sitesOf(l []string) (addresses, names []string) {
+	for _, s := range l {
+		if _, _, ok := siteAddress(s); ok {
+			addresses = append(addresses, s)
+		} else if n.noNames() == "" {
+			names = append(names, s)
+		}
+	}
+	return addresses, names
+}
+
+// onCilium says for one app what the ordinary rules can't, or returns nil.
+func (n *Network) onCilium(w Workload, names []string) *unstructured.Unstructured {
+	rules := []any{}
+	if n.appTalks[w.id()] != "" && len(n.api) > 0 {
+		rules = append(rules, n.toKubernetes())
+	}
+	for _, k := range slices.Sorted(maps.Keys(n.callers)) {
+		if n.onNode[k] && n.callers[k][w.id()] != "" {
+			rules = append(rules, toNodes(n.numbers(k)))
+		}
+	}
+	if len(names) > 0 {
+		rules = append(rules, n.toSites(names)...)
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	o := ciliumPolicy(w.Namespace, appPolicyName(w), map[string]any{"egress": rules})
+	match := map[string]any{}
+	for k, v := range w.Selector {
+		match["k8s:"+k] = v
+	}
+	o.Object["spec"].(map[string]any)["endpointSelector"] = map[string]any{"matchLabels": match}
+	return o
 }
 
 // asksNames tells a DNS service's port for lookups from its others, such as the one for metrics.
@@ -290,7 +374,7 @@ func (n *Network) asksNames(k string, p map[string]any) bool {
 }
 
 // refuseRestOnCilium makes the rules for the whole cluster, or says why it can't.
-func (n *Network) refuseRestOnCilium(spaces []NamespaceNetwork, future bool) ([]*unstructured.Unstructured, string) {
+func (n *Network) refuseRestOnCilium(spaces []NamespaceNetwork, future, byApp bool) ([]*unstructured.Unstructured, string) {
 	if why := cmp.Or(n.cilium.off, n.cilium.old); why != "" {
 		return nil, why
 	}
@@ -347,7 +431,7 @@ func (n *Network) refuseRestOnCilium(spaces []NamespaceNetwork, future bool) ([]
 		rule(refuseIn, "Incoming connections are refused in every app namespace", "ingress", none, open(func(x NamespaceNetwork) bool { return x.Separate })),
 		rule(refuseOut, "Outgoing connections are refused in every app namespace", "egress", none, open(func(x NamespaceNetwork) bool { return x.Deny })),
 	}
-	if rules := n.always(len(n.api) > 0); future && rules != nil {
+	if rules := n.always(!byApp && len(n.api) > 0); future && rules != nil {
 		// Kyverno may only make ordinary rules, which can't name Kubernetes here.
 		o := rule(newReach, "New namespaces can reach Kubernetes", "egress", rules, slices.Concat(usual, n.spaces))
 		o.Object["spec"].(map[string]any)["enableDefaultDeny"] = map[string]any{"ingress": false, "egress": false}

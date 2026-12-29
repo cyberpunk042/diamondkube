@@ -157,7 +157,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	pauses := map[string]*unstructured.Unstructured{}
 	var apps map[string]bool
 	var restarts map[string]int32
-	watch := (p.Choices.Network == NetworkDeny && !p.Choices.Trial) || p.Choices.Mesh != MeshOff
+	watch := (p.Choices.denies() && !p.Choices.Trial) || p.Choices.Mesh != MeshOff
 	if watch {
 		if apps, restarts, err = c.running(ctx); err != nil {
 			return nil, nil, err

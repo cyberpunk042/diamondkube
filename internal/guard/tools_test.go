@@ -54,7 +54,7 @@ func toolNetwork(ws ...Workload) *Network {
 }
 
 func exitsOf(n *Network, ns string) string {
-	l, _ := n.exits(ns, false)
+	l, _ := n.exits(ns, false, false)
 	b, _ := json.Marshal(l)
 	return string(b)
 }

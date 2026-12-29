@@ -362,6 +362,13 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			case cloudPolicy:
 				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
 			}
+			if x, ok := strings.CutPrefix(name, appPrefix); ok {
+				_, x, _ = strings.Cut(x, "-") // without its kind
+				if o.GetKind() == "CiliumNetworkPolicy" {
+					return ns + ": " + x + " can reach Kubernetes, your nodes or websites, as far as it needs", spaces[ns]
+				}
+				return ns + ": " + x + " only has the connections it needs", spaces[ns]
+			}
 			return ns + ": " + strings.TrimPrefix(name, openPrefix) + " can be reached from outside", spaces[ns]
 		}
 		title := o.GetAnnotations()["policies.kyverno.io/title"]
@@ -402,7 +409,7 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 	}
 	for _, p := range l.Items {
 		k := "NetworkPolicy/" + p.Namespace + "/"
-		if saved[k+p.Name] != nil {
+		if saved[k+p.Name] != nil || isGuest(p) {
 			continue
 		}
 		in, cloud := loosens(p)
@@ -411,6 +418,9 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 		}
 		if in && saved[k+separatePolicy] != nil {
 			v.add(Broken, p.Namespace+": other namespaces can't connect", "The network policy "+p.Name+" lets them in again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
+		}
+		if hasAppRules(saved, p.Namespace) && len(p.Spec.Ingress) > 0 && p.Name != pausePolicy {
+			v.add(Broken, p.Namespace+": each app only has the connections it needs", "The network policy "+p.Name+" allows more of them. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
 		}
 		if cloud && saved[k+cloudPolicy] != nil {
 			v.add(Broken, p.Namespace+": nobody asks for the cloud's credentials", "The network policy "+p.Name+" allows it again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
@@ -637,6 +647,13 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			v.add(level, title, detail)
 		}
 	}
+	// This doesn't depend on today's plan, which leaves out a namespace once somebody else adds a rule there.
+	for _, w := range ws {
+		k := "NetworkPolicy/" + w.Namespace + "/" + appPolicyName(w)
+		if host, _, _ := unstructured.NestedBool(w.Pod, "spec", "hostNetwork"); !host && hasAppRules(saved, w.Namespace) && saved[k] == nil {
+			once(k, Warning, w.Name+" in "+w.Namespace+" may be cut off from something", "It's new since you saved, so it can't connect to anything yet, and nothing can connect to it. Run the wizard again.")
+		}
+	}
 	for _, o := range p.policies {
 		k, ns, name := key(o), o.GetNamespace(), o.GetName()
 		was := saved[k]
@@ -665,24 +682,28 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		case was == nil && o.GetKind() == "KubeArmorPolicy":
 			once("app "+app, Warning, app+" isn't limited while it runs", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && opening:
-			if at := "NetworkPolicy/" + ns + "/" + separatePolicy; saved[at] != nil || live[at] != nil {
+			if closed(saved, ns) || closed(live, ns) {
 				service := strings.TrimPrefix(name, openPrefix)
 				once(k, Warning, service+" in "+ns+" may be out of reach", openingWhy(p, ns, service)+" That's new since you saved, so other namespaces are still refused.")
 			}
-		case was == nil && o.GetKind() == "NetworkPolicy" && (name == metricsPolicy || name == solverPolicy) && saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil:
+		case was == nil && o.GetKind() == "NetworkPolicy" && (name == metricsPolicy || name == solverPolicy) && closed(saved, ns):
 			title, detail := "Metrics from "+ns+" can't be collected", "Something started to collect them since you saved, and it's still refused. Run the wizard again."
 			if name == solverPolicy {
 				title, detail = "Web certificates in "+ns+" can't be renewed", "Since you saved, cert-manager was set up to prove that your sites are yours. That check is still refused. Run the wizard again."
 			}
 			once(k, Warning, title, detail)
-		case was == nil && o.GetKind() == "NetworkPolicy" && name == healthPolicy && saved["NetworkPolicy/"+ns+"/"+separatePolicy] != nil:
+		case was == nil && o.GetKind() == "NetworkPolicy" && name == healthPolicy && closed(saved, ns):
 			once(k, Warning, "Health checks in "+ns+" may fail", "Istio's ambient mode is new since you saved, and changes where they come from. Run the wizard again.")
+		case strings.HasPrefix(name, appPrefix) && hasAppRules(saved, ns) && saved["NetworkPolicy/"+ns+"/"+name] != nil && (was == nil || !same(o.Object["spec"], was.Object["spec"])):
+			_, x, _ := strings.Cut(strings.TrimPrefix(name, appPrefix), "-")
+			once("NetworkPolicy/"+ns+"/"+name, Warning, x+" in "+ns+" may be cut off from something", "It connects to other apps than when you saved, or other apps connect to it. What's new is still refused. Run the wizard again.")
 		case was == nil && strings.HasPrefix(name, callsPrefix) && (saved["AuthorizationPolicy/"+ns+"/"+noCalls] != nil || live["AuthorizationPolicy/"+ns+"/"+noCalls] != nil):
 			once(k, Warning, strings.TrimPrefix(name, callsPrefix)+" in "+ns+" may be out of reach", "Something new calls it since you saved, and Istio still refuses that. Run the wizard again.")
 		case was == nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy"):
 			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
 		case was != nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy") && !same(o.Object["spec"], was.Object["spec"]):
 			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again, so that everyone who needs one can call it.")
+		case was == nil && hasAppRules(saved, ns) && strings.HasPrefix(name, appPrefix): // told above
 		case was == nil && (o.GetKind() == "NetworkPolicy" || o.GetKind() == "CiliumNetworkPolicy"):
 			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && !strings.HasSuffix(name, "-report"):
@@ -700,7 +721,11 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		}
 	}
 
-	if len(p.Choices.Sites) > 0 && p.ByNameWhy != "" {
+	names := false
+	for _, l := range p.Choices.Sites {
+		names = names || slices.ContainsFunc(l, func(s string) bool { _, _, ok := siteAddress(s); return !ok })
+	}
+	if names && p.ByNameWhy != "" {
 		v.add(Broken, "Your apps can't reach the websites you allowed by name", p.ByNameWhy+" Fix that, or run the wizard again and choose another way.")
 	}
 	for i, res := range p.Results {

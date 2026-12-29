@@ -60,6 +60,15 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/refused", s.api(func(r *http.Request) (any, error) { return s.cluster.Refusals(r.Context()) }))
 	mux.HandleFunc("POST /api/why", s.api(s.why))
 	mux.HandleFunc("GET /api/reach", s.api(func(r *http.Request) (any, error) { return s.cluster.Reaches(r.Context()) }))
+	mux.HandleFunc("GET /api/rights", s.api(func(r *http.Request) (any, error) { return s.cluster.Rights(r.Context()) }))
+	mux.HandleFunc("POST /api/rights-audit", s.within(10*time.Minute, func(r *http.Request) (any, error) {
+		v, err := s.cluster.CompareAudit(r.Context(), r.Body)
+		if errors.Is(err, guard.ErrNoLog) {
+			err = badInput{err}
+		}
+		return v, err
+	}))
+	mux.HandleFunc("POST /api/live", s.within(3*time.Minute, func(r *http.Request) (any, error) { return s.cluster.LiveConnections(r.Context()) }))
 	mux.HandleFunc("GET /api/assistant", s.api(func(*http.Request) (any, error) { return s.talk.Settings(), nil }))
 	mux.HandleFunc("POST /api/assistant", s.api(s.assistant))
 	mux.HandleFunc("POST /api/assistant-models", s.api(s.assistantModels))

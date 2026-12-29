@@ -110,6 +110,34 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
+      - run: sh demo/audited.sh
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, config: demo/audited-kind.yaml}
+      - name: Install Kyverno and the demo shop
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Compare permissions with the real audit log, and see whether secrets are encrypted
+        run: DIAMONDKUBE_TEST_AUDIT="docker exec diamondkube-control-plane cat /var/log/kubernetes/audit.log" DIAMONDKUBE_TEST_ENCRYPTED=all DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRightsOnTheCluster|TestAtRestOnTheCluster' ./internal/guard/
+      - name: Walk through it in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-ask
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-ask, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: kubectl get pods,events -A
+
+  # A rule for each app: only the connections that it needs, also inside a namespace
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with: {cluster_name: diamondkube}
       - name: Install Kyverno and the demo shop
@@ -117,11 +145,13 @@ jobs:
           $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Give each app its own rule, and try to connect from everywhere
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestAppByAppOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
-        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-ask
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-apps
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: {name: screens-ask, path: shots, if-no-files-found: ignore}
+        with: {name: screens-apps, path: shots, if-no-files-found: ignore}
       - name: Show what went wrong
         if: failure()
         run: kubectl get pods,events -A
@@ -461,7 +491,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, tools, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

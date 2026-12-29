@@ -64,6 +64,8 @@ So DiamondKube shows eight facets, and one level for each. **The level of your c
 | **7. Permissions and secrets** (Kubernetes) | No app is cluster admin | Apps get no Kubernetes token unless they use it | Each app has only the permissions it uses. Secrets are encrypted at rest |
 | **8. Watching** (Prometheus, Grafana, Slack, Resend) | A saved setup and a check you run | A check that runs by itself, and alerts | Also an alert when the watching stops |
 
+**How facet 7 is judged.** What an app may do is in the cluster. What it really does is only in the audit log, so DiamondKube compares the two and writes roles with only what was used. Whether secrets are encrypted comes from the API server's own numbers: it counts every object that it reads or writes by kind of encryption, and reads every secret once when it starts. So a secret that was stored before encryption was on shows up too.
+
 Facet 7 isn't in the request. It's here because without it, "all angles" isn't true: an app with cluster-admin rights can switch off every other facet.
 
 Each facet is in one of four states, and the screen never mixes them up:
@@ -99,6 +101,8 @@ Every facet follows the same steps:
 ### What works now
 
 With **Deny by default**, the wizard closes every app namespace in one step, in and out, and opens what the apps need. Kyverno does the same for namespaces created later. It uses ordinary network rules, so it works with every plugin that obeys them.
+
+**With App by app, each app has its own rule**, also towards its neighbours in the same namespace. Connections that no setting mentions can be found while they're open, and a person allows them one by one.
 
 **On Calico, two things are added.** One rule for the whole cluster keeps every app namespace closed, even without its own rules. And the limits can be tried out first, while Calico shows what they would refuse.
 
@@ -154,7 +158,7 @@ A plain "deny all" breaks every app at once, because even looking up a name is a
 
 - **Always:** name lookups, to the cluster's own DNS only.
 - **Inside the cluster:** the connections the apps' settings mention (today), plus the real ones seen by Calico, Cilium or the mesh.
-- **On the internet:** nothing, until you say yes. At Baseline, you say yes for a namespace. On Cilium you can say it for single websites today. From Intermediary on, for each app and address. DiamondKube lists what it saw each app contact.
+- **On the internet:** nothing, until you say yes. At Baseline, you say yes for a namespace. From Intermediary on, for each app and address, or website on Cilium. DiamondKube lists what it saw each app contact.
 
 Internet addresses depend on the cluster:
 
@@ -267,7 +271,7 @@ The home screen answers three questions: **How am I protected? What's the bigges
 
 Every piece of advice shows its reason, the evidence, what could break, and a button to the right tool: the wizard, the fixes, the check, or the export.
 
-It also answers two questions about your own cluster: "What could an attacker reach from this app?" and "Why was this refused?"
+It also answers three questions about your own cluster: "What could an attacker reach from this app?", "Why was this refused?" and "What may apps do?"
 
 **Status: built.** See [the README](../README.md#ask).
 
@@ -373,6 +377,8 @@ Read in December 2026, from the projects' own documentation unless noted.
 - Istio: [security best practices](https://istio.io/latest/docs/ops/best-practices/security/), [ambient mode and network policies](https://istio.io/latest/docs/ambient/usage/networkpolicy/), [dry run](https://istio.io/latest/docs/tasks/security/authorization/authz-dry-run/)
 - Linkerd: [authorization policy](https://github.com/linkerd/website/blob/main/linkerd.io/content/2-edge/reference/authorization-policy.md)
 - Kubernetes: [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/), [security checklist](https://kubernetes.io/docs/concepts/security/security-checklist/)
+- Encryption of secrets: [how to](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/), [what the API server counts](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/storage/value/transformer.go)
+- Audit log: [Kubernetes documentation](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
 - Kyverno: [standard policies chart](https://github.com/kyverno/kyverno/tree/main/charts/kyverno-policies)
 - Trivy: [Trivy Operator](https://github.com/aquasecurity/trivy-operator), [the March 2026 attack](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23)
 - Known exploited vulnerabilities: [KEV data](https://github.com/cisagov/kev-data)

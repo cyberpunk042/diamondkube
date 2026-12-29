@@ -25,7 +25,7 @@ history.replaceState(null, '', location.pathname); // keep the token out of the 
 
 const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enforce: 'Block now' };
 
-const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces', Deny: 'Deny by default' };
+const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces', Deny: 'Deny by default', App: 'App by app' };
 
 const MESH = { Off: 'Off', Encrypt: 'Require encryption', Limit: 'Only known callers' };
 
@@ -140,7 +140,8 @@ function choose() {
       ['Off', 'Off', 'Adds no limits.'],
       ['Cloud', NETWORK.Cloud, 'Apps can’t ask your cloud provider for the node’s credentials.'],
       ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.'],
-      ['Deny', NETWORK.Deny, 'Refuses every connection, in and out, and opens only what your apps need. Every app namespace at once, and new ones too.']])
+      ['Deny', NETWORK.Deny, 'Refuses every connection, in and out, and opens only what your apps need. Every app namespace at once, and new ones too.'],
+      ['App', NETWORK.App, 'Also gives each app its own rule, so apps in one namespace can’t reach each other unless they need to. The strictest choice.']])
     + (istio || state.choices.mesh !== 'Off' ? group('mesh', 'Must services prove who they are?', [
       ['Off', 'Off', 'An app trusts any caller that can reach it.'],
       ['Encrypt', MESH.Encrypt, 'Istio refuses calls that aren’t encrypted, except where something outside the mesh needs in.'],
@@ -207,8 +208,9 @@ function networking(w) {
   const open = n.open.map(o => `<span class="block mt-1"><span class="font-mono text-cyan-300">${esc(o.service)}</span> stays open to ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}. ${esc(o.why)}</span>`).join('');
   if (n.onNode?.includes(w.name)) return '<h3 class="label mt-6 pt-5 border-t border-slate-800">Network</h3><p class="text-sm text-amber-200 mt-3">This app uses its node’s network, so no network rule can limit it. Remove <span class="font-mono">hostNetwork</span> first.</p>';
   return `<h3 class="label mt-6 pt-5 border-t border-slate-800">Network, for all of ${esc(n.namespace)}</h3>`
-    + '<div>' + (['Separate', 'Deny'].includes(state.choices.network) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
-    + (state.choices.network === 'Deny' ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed under “Connections” above.' : esc(n.denyWhy)) : '')
+    + '<div>' + ((state.choices.network === 'Separate' || denies()) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || 'We found nothing outside it that connects.' : esc(n.separateWhy)) : '')
+    + (state.choices.network === 'App' ? line('Apps next to each other can’t connect', !!n.apps?.length, n.apps?.length ? 'Except where one needs another. See “Each app” under “Connections” above.' : esc(n.appsWhy || '')) : '')
+    + (denies() ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed under “Connections” above.' : esc(n.denyWhy)) : '')
     + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
 }
 
@@ -226,32 +228,32 @@ function trial() {
 // Websites that the settings mention, and that aren't allowed by name yet.
 const unnamed = n => (n.sites || []).filter(s => !n.byName?.includes(s));
 
-// With Cilium, single websites can be allowed by name. Elsewhere it's everything outside or nothing.
+// Single websites and addresses for a whole namespace. Names need Cilium. Where each app has its own
+// rule, new ones are allowed there instead.
 function websites(n) {
-  const p = state.plan, left = unnamed(n), some = left.slice(0, 5), more = left.length > 5 ? ` and ${left.length - 5} more` : '';
+  const p = state.plan, left = unnamed(n), some = left.slice(0, 5), more = left.length > 5 ? ` and ${left.length - 5} more` : '', each = n.apps?.length;
   if (n.outside) return '';
-  const lost = !p.byName && state.choices.sites?.[n.namespace]?.length ? `<p class="text-sm text-amber-200 mt-4 break-words">You allowed ${esc(state.choices.sites[n.namespace].join(', '))} by name, but that doesn’t work here now, so it’s refused.</p>` : '';
-  if (!p.byName) return lost + (left.length ? `<p class="text-sm text-amber-200 mt-4 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it.</p><p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')}</p>` : lost ? `<p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')}</p>` : '');
-  const button = (s, on) => `<button data-do="site" data-ns="${esc(n.namespace)}" data-site="${esc(s)}" aria-label="${on ? 'Stop allowing' : 'Allow'} ${esc(s)}" class="btn-soft !py-1.5 max-w-full break-all">${on ? '✕' : '+'} ${esc(s)}</button>`;
-  return `<h4 class="label mt-4">Websites, by name</h4>
-    ${left.length ? `<p class="text-sm text-amber-200 mt-2 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it.</p>` : ''}
-    <div class="flex flex-wrap gap-2 mt-2">${(n.byName || []).map(s => button(s, true)).join('')}${some.map(s => button(s, false)).join('')}</div>
-    <div class="flex flex-wrap items-end gap-2 mt-3"><label class="block text-xs text-slate-400 min-w-0 flex-1">Another one, such as api.example.com, *.example.com or db.example.com:5432
-      <input name="site" data-ns="${esc(n.namespace)}" maxlength="260" autocomplete="off" spellcheck="false" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label>
-      <button data-do="addSite" data-ns="${esc(n.namespace)}" class="btn-soft !py-2">Allow it</button></div>`;
+  const lost = (state.choices.sites?.[n.namespace] || []).filter(s => !n.byName?.includes(s));
+  const mentions = left.length ? `<p class="text-sm text-amber-200 mt-2 break-words">Its settings mention ${esc(some.join(', '))}${more}. If an app really connects there, allow it${each ? ' for that app above' : ''}.</p>` : '';
+  return `<h4 class="label mt-4">Places outside the cluster${each ? ', for all apps here' : ''}</h4>
+    ${lost.length ? `<p class="text-sm text-amber-200 mt-2 break-words">You allowed ${esc(lost.join(', '))} by name, but that doesn’t work here now, so it’s refused.</p>` : ''}${mentions}
+    ${!p.byName && (left.length || lost.length) ? `<p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')} Until then, allow an address or a range.</p>` : ''}
+    <div class="flex flex-wrap gap-2 mt-2">${(n.byName || []).map(s => siteButton(n.namespace, s, true)).join('')}${p.byName && !each ? some.map(s => siteButton(n.namespace, s, false)).join('') : ''}</div>
+    ${each ? (n.byName?.length ? '' : '<p class="text-sm text-slate-300 mt-1">None. Allow them for a single app above.</p>') : siteBox(n.namespace)}`;
 }
 
 function connections() {
   const p = state.plan;
-  if (state.choices.network !== 'Deny') return '';
+  if (!denies()) return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
-  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
+  return links() + `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
     <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
-        <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
+        <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', n.apps?.length ? 'A rule for each app' : 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
       ${n.onNode ? `<p class="text-sm text-amber-200 mt-3">These use their node’s network, so no rule can limit them: ${esc(n.onNode.join(', '))}.</p>` : ''}
-      ${n.deny ? `<h4 class="label mt-4">May connect to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.exits.map(x => `<li><span class="text-slate-100">${esc(x.to)}.</span> <span class="text-slate-400">${esc(x.why)}</span></li>`).join('')}</ul>` : `<p class="text-sm text-slate-300 mt-3">Outgoing stays open. ${esc(n.denyWhy)}</p>`}
+      ${n.deny ? `<h4 class="label mt-4">${n.apps?.length ? 'Every app here may connect to' : 'May connect to'}</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.exits.map(x => `<li><span class="text-slate-100">${esc(x.to)}.</span> <span class="text-slate-400">${esc(x.why)}</span></li>`).join('')}</ul>` : `<p class="text-sm text-slate-300 mt-3">Outgoing stays open. ${esc(n.denyWhy)}</p>`}
       ${n.separate ? `<h4 class="label mt-4">Accepts connections to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${n.open.map(o => `<li><span class="text-slate-100">${esc(o.service)}, from ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('') || '<li>Nothing from other namespaces</li>'}</ul>` : `<p class="text-sm text-slate-300 mt-3">Incoming stays open. ${esc(n.separateWhy)}</p>`}
+      ${eachApp(n)}
       ${n.deny ? `${websites(n)}
       ${n.ask ? `<p class="text-sm text-amber-200 mt-4">${esc(n.ask)} In that case, leave this namespace open: choose “Only report” for its apps below.</p>` : ''}
       ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>`;
@@ -362,7 +364,7 @@ function preview() {
   return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar() + trial()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
-    + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${state.choices.network === 'Deny' ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
+    + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
     + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Istio’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
@@ -526,7 +528,7 @@ function exportIt() {
           : `<button data-do="exportNow" class="btn-main mt-4">Write ${count(todo.length, 'file', 'files')}</button><p class="text-xs text-slate-400 mt-2 break-words">To ${esc(x.path)}</p>`}`}</div>`;
 }
 
-const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures'], ...state.overview?.scanner ? ['vulnerabilities that your scanner doesn’t know, or in images it can’t open'] : ['known vulnerabilities in your images'], ...state.choices.exploited === 'Off' ? [] : ['a new image, until your scanner has looked at it']];
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'App' ? [...state.plan.network.some(n => !n.apps?.length) ? ['connections inside some namespaces'] : [], 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures'], ...state.overview?.scanner ? ['vulnerabilities that your scanner doesn’t know, or in images it can’t open'] : ['known vulnerabilities in your images'], ...state.choices.exploited === 'Off' ? [] : ['a new image, until your scanner has looked at it']];
 
 function reportText() {
   const p = state.plan, t = tally();
@@ -600,6 +602,8 @@ async function applyPlan() {
 
 const ACTIONS = {
   ...ASK_ACTIONS,
+  ...LINK_ACTIONS,
+  ...RIGHTS_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
   leave: () => { state.holes = null; render(); scrollTo(0, 0); },
@@ -643,16 +647,16 @@ const ACTIONS = {
     run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
   },
   site: d => {
-    const a = state.plan.network.find(n => n.namespace === d.ns).byName || [];
+    const a = sitesAt(d.ns);
     nameSites(d.ns, a.includes(d.site) ? a.filter(s => s !== d.site) : [...a, d.site]);
   },
   addSite: d => {
     const box = [...document.querySelectorAll('input[name=site]')].find(i => i.dataset.ns === d.ns);
     const typed = box.value.trim().toLowerCase();
-    let s = typed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:443$/, '');
+    let s = /^[[\d]/.test(typed) ? typed : typed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:443$/, '');
     if (typed.startsWith('http://') && !s.includes(':')) s += ':80';
     if (!s) return box.focus();
-    nameSites(d.ns, [...(state.plan.network.find(n => n.namespace === d.ns).byName || []), s]);
+    nameSites(d.ns, [...sitesAt(d.ns), s]);
   },
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
@@ -695,7 +699,7 @@ const ACTIONS = {
 // Changes the websites of one namespace. A name that the server refuses isn't kept.
 function nameSites(ns, sites) {
   const before = state.choices.sites, keep = state.picked;
-  state.space = ns;
+  state.space = ns.split('/')[0];
   state.choices.sites = { ...before, [ns]: sites };
   run('Updating the preview…', async () => {
     try { await loadPlan(); } catch (e) { state.choices.sites = before; throw e; }
@@ -714,6 +718,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site') return;
+  if (name === 'rights-log') return readLog(e.target.files);
+  if (name.startsWith('link-')) return void (live[name.slice(5)] = value.trim());
   if (name.startsWith('ask-')) return askChanged(name, value, checked);
   if (name.startsWith('alert-')) { state.alerts[name.slice(6)] = value; state.alerts.tested = ''; if (type === 'radio') { render(); document.querySelector('[name=alert-via]:checked').focus({ preventScroll: true }); } return; }
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
@@ -785,7 +791,7 @@ function home() {
   const headline = d.level ? `Your cluster is at ${LEVELS[d.level]}` : 'Your cluster isn’t at Baseline yet';
   const command = c => `<pre tabindex="0" class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c)}</pre>`;
   const step = s => `<p class="text-sm text-slate-200">${esc(s.text)}</p>${s.risk ? `<p class="text-sm text-amber-200 mt-2"><span class="font-semibold">Careful:</span> ${esc(s.risk)}</p>` : ''}
-    ${s.command ? command(s.command) : ''}${s.wizard ? '<button data-do="step" data-i="1" class="btn-main mt-4">Open the wizard</button>' : ''}`;
+    ${s.command ? command(s.command) : ''}${s.wizard ? '<button data-do="step" data-i="1" class="btn-main mt-4">Open the wizard</button>' : ''}${s.page ? `<button data-do="asks" data-i="${esc(s.page)}" class="btn-main mt-4">Open “${TABS[s.page]}”</button>` : ''}`;
   return heading(headline, 'A diamond is only as good as its worst facet, so your cluster has the level of its weakest one. This only read your cluster.',
     '<div class="flex flex-wrap gap-2"><button data-do="retry" class="btn-soft">Look again</button><button data-do="asks" class="btn-soft">Ask</button><button data-do="step" data-i="1" class="btn-main">Open the wizard</button></div>')
     + (first ? `<button data-do="facet" data-i="${first.id}" class="block w-full text-left panel p-4 mb-5 hover:border-cyan-500/50"><span class="label">Do this first</span>

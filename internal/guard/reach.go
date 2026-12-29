@@ -291,24 +291,25 @@ type grants struct {
 	roles map[string][]rbacv1.PolicyRule // by name, or namespace/name
 	wide  []rbacv1.ClusterRoleBinding
 	local []rbacv1.RoleBinding
-	off   map[string]bool // accounts that don't hand out credentials
+	notes map[string]map[string]string // the roles' annotations, by the same names
+	off   map[string]bool              // accounts that don't hand out credentials
 }
 
 func (c *Cluster) grants(ctx context.Context) (*grants, error) {
-	g, rbac, all := &grants{roles: map[string][]rbacv1.PolicyRule{}, off: map[string]bool{}}, c.kube.RbacV1(), metav1.ListOptions{}
+	g, rbac, all := &grants{roles: map[string][]rbacv1.PolicyRule{}, notes: map[string]map[string]string{}, off: map[string]bool{}}, c.kube.RbacV1(), metav1.ListOptions{}
 	crs, err := rbac.ClusterRoles().List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list cluster roles: %w", err)
 	}
 	for _, x := range crs.Items {
-		g.roles[x.Name] = x.Rules
+		g.roles[x.Name], g.notes[x.Name] = x.Rules, x.Annotations
 	}
 	rs, err := rbac.Roles("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list roles: %w", err)
 	}
 	for _, x := range rs.Items {
-		g.roles[x.Namespace+"/"+x.Name] = x.Rules
+		g.roles[x.Namespace+"/"+x.Name], g.notes[x.Namespace+"/"+x.Name] = x.Rules, x.Annotations
 	}
 	crbs, err := rbac.ClusterRoleBindings().List(ctx, all)
 	if err != nil {
@@ -558,6 +559,8 @@ func (c *Cluster) netRules(ctx context.Context) (*netRules, func(ns string) []st
 			r.cloudShut[o.GetNamespace()] = true
 		case o.GetName() == sitesPolicy:
 			note(o.GetNamespace(), "It may also connect to the websites that you allowed by name.")
+		case strings.HasPrefix(o.GetName(), appPrefix):
+			note(o.GetNamespace(), "Some apps here may also connect to Kubernetes itself, or to websites that you allowed for them.")
 		case o.GetName() == reachPolicy:
 			note(o.GetNamespace(), "It may also connect to Kubernetes itself, and to apps on their node's network that it needs.")
 		}
