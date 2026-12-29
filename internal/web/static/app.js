@@ -97,7 +97,7 @@ function check() {
   return heading('Is your cluster ready?', 'We checked what each tool needs before changing anything.', '<button data-do="recheck" class="btn-soft !py-2">Check again</button>')
     + `<div class="space-y-3">${state.checks.map(c => `<div class="panel p-4"><div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="font-semibold text-sm">${esc(c.title)}</h3>${chip(...look[c.status])}</div><p class="text-sm text-slate-400 mt-1">${esc(c.detail)}</p>
-      ${c.help ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(c.help)}</pre>` : ''}</div>`).join('')}</div>`;
+      ${c.help ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c.help)}</pre>` : ''}</div>`).join('')}</div>`;
 }
 
 function choose() {
@@ -775,7 +775,7 @@ function home() {
   if (!d) return heading('Your cluster, from every side', 'DiamondKube only reads here. Nothing changes.');
   const f = d.facets.find(x => x.id === state.facet), first = d.facets.find(x => x.id === d.first);
   const headline = d.level ? `Your cluster is at ${LEVELS[d.level]}` : 'Your cluster isn’t at Baseline yet';
-  const command = c => `<pre tabindex="0" class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-words">${esc(c)}</pre>`;
+  const command = c => `<pre tabindex="0" class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c)}</pre>`;
   const step = s => `<p class="text-sm text-slate-200">${esc(s.text)}</p>${s.risk ? `<p class="text-sm text-amber-200 mt-2"><span class="font-semibold">Careful:</span> ${esc(s.risk)}</p>` : ''}
     ${s.command ? command(s.command) : ''}${s.wizard ? '<button data-do="step" data-i="1" class="btn-main mt-4">Open the wizard</button>' : ''}`;
   return heading(headline, 'A diamond is only as good as its worst facet, so your cluster has the level of its weakest one. This only read your cluster.',

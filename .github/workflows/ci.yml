@@ -361,12 +361,10 @@ jobs:
       # Attackers replaced versions of Trivy in March 2026. These are the exact copies we suggest.
       - name: Check who made the scanner we suggest
         run: |
-          for x in trivy trivy-operator; do
-            digest=$(grep -o "image.tag=[0-9.]*@sha256:[0-9a-f]*" internal/guard/refuse.go | sed -n "$([ $x = trivy ] && echo 2 || echo 1)s/.*@//p")
-            echo "$x $digest"
-            cosign verify "ghcr.io/aquasecurity/$x@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity-regexp "^https://github.com/aquasecurity/" | jq -r '.[].optional.Subject // "signed"' | sort -u
-          done
+          # Only Trivy's image is signed. Trivy Operator's has no signature, so its digest only makes sure that it stays the same copy
+          digest=$(grep -o "trivy.image.tag=[0-9.]*@sha256:[0-9a-f]*" internal/guard/refuse.go | sed 's/.*@//')
+          cosign verify "ghcr.io/aquasecurity/trivy@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/aquasecurity/" >/dev/null
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with: {cluster_name: diamondkube}
       - name: Install Kyverno, and the scanner with the command the app shows
