@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,25 +15,55 @@ import (
 // Changing the setup of a closed cluster must not open it, not even while the rules arrive. And who may
 // connect before and after must stay connected.
 func TestChangesStayClosed(t *testing.T) {
+	t.Run("network", func(t *testing.T) {
+		changesStayClosed(t, "", Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkApp}, func(ch *Choices) {
+			// This changes the rule of the app that calls, and what may reach Kubernetes.
+			ch.KubernetesRanges = []string{"198.51.100.0/24"}
+			ch.Sites = map[string][]string{"moving/deployment/front": {"203.0.113.7"}}
+		})
+	})
+	t.Run("calls", func(t *testing.T) {
+		if os.Getenv("DIAMONDKUBE_TEST_ISTIO") != "ambient" {
+			t.Skip("set DIAMONDKUBE_TEST_ISTIO=ambient on a cluster with Istio in that mode")
+		}
+		changesStayClosed(t, "istio.io/dataplane-mode=ambient", Choices{Profile: Production, Strictness: AuditOnly, Mesh: MeshLimit}, func(ch *Choices) {
+			ch.Links = []Link{{From: "default", To: "moving/deployment/back", Port: 7070}}
+		})
+	})
+}
+
+func changesStayClosed(t *testing.T, label string, ch Choices, change func(*Choices)) {
 	c, ctx := testCluster(t)
 	call := func(to string) string {
-		return `while true; do if nc -z -w 1 ` + to + `; then echo ok; else echo lost; fi; sleep 0.1; done`
+		return `while true; do if echo hi | nc -w 1 ` + to + ` | grep -q hi; then echo ok; else echo lost; fi; sleep 0.1; done`
+	}
+	// Without rules for each app, those in the same namespace may call each other. Then the stranger lives elsewhere.
+	strange := "moving"
+	if ch.Network != NetworkApp {
+		strange = "moving-too"
 	}
 	// Nobody can read from the stranger's settings where it goes, so nothing should allow it.
 	yaml := strings.ReplaceAll(movingYAML+movingApp("back", "default", "", "trap exit TERM; nc -lk -p 7070 -e cat & wait")+
-		movingApp("front", "default", "back:7070", call("back 7070"))+movingApp("stranger", "default", "", "x=ba; "+call("${x}ck 7070")), "replicas: 3", "replicas: 1")
+		movingApp("front", "asker", "back:7070", call("back 7070"))+strings.ReplaceAll(movingApp("stranger", "default", "", "x=ba; "+call("${x}ck.moving 7070")), "namespace: moving", "namespace: "+strange), "replicas: 3", "replicas: 1")
+	if label != "" {
+		key, value, _ := strings.Cut(label, "=")
+		yaml = strings.Replace(yaml, "metadata: {name: moving}", "metadata: {name: moving, labels: {"+key+": "+value+"}}", 1)
+		yaml = "apiVersion: v1\nkind: Namespace\nmetadata: {name: moving-too, labels: {" + key + ": " + value + "}}\n---\n" + strings.TrimPrefix(yaml, "\n")
+		defer kubectl(t, "", "delete", "namespace", "moving-too", "--timeout=60s")
+	}
 	kubectl(t, yaml, "apply", "-f", "-")
 	defer kubectl(t, "", "delete", "namespace", "moving", "--timeout=60s")
-	for _, a := range []string{"back", "front", "stranger"} {
-		kubectl(t, "", "rollout", "status", "-n", "moving", "deployment/"+a, "--timeout=3m")
+	home := map[string]string{"back": "moving", "front": "moving", "stranger": strange}
+	for a, ns := range home {
+		kubectl(t, "", "rollout", "status", "-n", ns, "deployment/"+a, "--timeout=3m")
 	}
 	heard := func(app string, since time.Time) (ok, lost int) {
-		pods, err := c.kube.CoreV1().Pods("moving").List(ctx, metav1.ListOptions{LabelSelector: "app=" + app})
+		pods, err := c.kube.CoreV1().Pods(home[app]).List(ctx, metav1.ListOptions{LabelSelector: "app=" + app})
 		if err != nil || len(pods.Items) != 1 {
 			t.Fatalf("%d pods, %v", len(pods.Items), err)
 		}
 		from := metav1.NewTime(since)
-		b, err := c.kube.CoreV1().Pods("moving").GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{SinceTime: &from}).DoRaw(ctx)
+		b, err := c.kube.CoreV1().Pods(home[app]).GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{SinceTime: &from}).DoRaw(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +78,6 @@ func TestChangesStayClosed(t *testing.T) {
 		}
 	}
 
-	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkApp}
 	during := func(name string, f func()) {
 		t.Helper()
 		time.Sleep(3 * time.Second)
@@ -66,10 +96,8 @@ func TestChangesStayClosed(t *testing.T) {
 	}
 	apply(t, c, ctx, ch)
 	var before Snapshot
-	// This changes the rule of the app that calls, and what may reach Kubernetes.
 	during("another setup", func() {
-		ch.KubernetesRanges = []string{"198.51.100.0/24"}
-		ch.Sites = map[string][]string{"moving/deployment/front": {"203.0.113.7"}}
+		change(&ch)
 		_, _, before = apply(t, c, ctx, ch)
 	})
 	during("undo", func() {
