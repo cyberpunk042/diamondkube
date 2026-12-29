@@ -469,7 +469,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	}
 
 	for _, w := range ws {
-		if w.Operator != "" && !isScan(w) { // nobody connects to a scan
+		if w.Operator != "" && !isScan(w) && !quietOperator(w) { // nobody connects to a scan
 			n.shared[w.Namespace] = w.Name + " is run by an operator (" + w.Operator + "), which may connect from another namespace."
 		}
 		b, err := json.Marshal(w.Pod)

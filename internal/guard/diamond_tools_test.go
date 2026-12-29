@@ -46,3 +46,22 @@ func TestStandardPoliciesLeaveOutKubeArmor(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// Only the Prometheus Operator is known to leave what it runs alone.
+func TestQuietOperator(t *testing.T) {
+	for _, x := range []struct {
+		image, operator string
+		want            bool
+	}{
+		{"quay.io/prometheus/prometheus:v3.17.0-distroless", "Prometheus", true},
+		{"quay.io/prometheus/alertmanager:v0.35.1-distroless", "Alertmanager", true},
+		{"quay.io/prometheus/prometheus:v3.17.0", "Monitoring", false}, // someone else's operator
+		{"a.example/stranger:1", "Prometheus", false},
+		{"quay.io/prometheus/prometheus:v3.17.0", "", false},
+	} {
+		w := toolApp("monitoring", "x", x.image)
+		if w.Operator = x.operator; quietOperator(w) != x.want {
+			t.Error(x)
+		}
+	}
+}

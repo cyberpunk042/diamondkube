@@ -32,6 +32,7 @@ const (
 	vault         = "Vault"
 	vaultOperator = "Vault Secrets Operator"
 	externalStore = "External Secrets"
+	prometheus    = "Prometheus"
 )
 
 var tools = []tool{
@@ -47,7 +48,7 @@ var tools = []tool{
 	{name: "Velero", images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},
 	{name: "DiamondKube", images: []string{"diamondkube"}, outside: "Its watcher sends you messages."},
 	{name: "Sealed Secrets", images: []string{"sealed-secrets-controller"}},
-	{name: "Prometheus", images: []string{"prometheus/prometheus", "prometheus/alertmanager", "prometheus-operator/prometheus-operator", "kube-state-metrics/kube-state-metrics"},
+	{name: prometheus, images: []string{"prometheus/prometheus", "prometheus/alertmanager", "prometheus-operator/prometheus-operator", "kube-state-metrics/kube-state-metrics"},
 		everyApp: "Prometheus collects metrics from your apps.", outside: "Prometheus also collects them from your nodes, and Alertmanager sends you messages.", nodes: true},
 	{name: "Grafana", images: []string{"grafana/grafana"}},
 	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
@@ -305,6 +306,13 @@ func (n *Network) collected() {
 type metrics struct {
 	why  string
 	sure bool // someone set up the collecting, and it isn't just a mark
+}
+
+// quietOperator recognises what the Prometheus Operator runs. That operator never connects to it: its
+// source has no network client, and only works through Kubernetes (read in v0.96.0).
+func quietOperator(w Workload) bool {
+	t := toolOf(w)
+	return t != nil && t.name == prometheus && slices.Contains([]string{"Prometheus", "PrometheusAgent", "Alertmanager"}, w.Operator)
 }
 
 func (n *Network) metricsFrom(ns, why string, sure bool) {

@@ -599,6 +599,9 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 	s.Told = !n.Summary.IsZero() && len(n.Waiting) == 0
 	s.Running = d.Status.ReadyReplicas > 0 && time.Since(n.Checked) < 15*time.Minute
 	s.Scanned = n.Scanned
+	if d.Status.ReadyReplicas > 0 && !s.Running {
+		s.Problem = "It runs, but none of its checks has worked yet, or not lately."
+	}
 	for _, p := range n.Problems {
 		if p.Level == Broken && p.Gone.IsZero() {
 			s.Broken++
