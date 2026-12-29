@@ -57,6 +57,22 @@ kind: Service
 metadata: {name: mesh-ledger, namespace: payments}
 spec: {selector: {app: mesh-ledger}, ports: [{name: http, port: 80, targetPort: http}]}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: mesh-nosy, namespace: payments}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mesh-nosy, namespace: payments}
+spec:
+  selector: {matchLabels: {app: mesh-nosy}}
+  template:
+    metadata: {labels: {app: mesh-nosy}}
+    spec:
+      serviceAccountName: mesh-nosy
+      terminationGracePeriodSeconds: 0
+      containers: [{name: nosy, image: "docker.io/rancher/mirrored-library-busybox:1.38.0", command: [sleep, "100000"]}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: old, namespace: mesh-plain}
@@ -90,14 +106,14 @@ func TestIstioOnTheCluster(t *testing.T) {
 	t.Cleanup(func() {
 		_ = c.removeTests(ctx)
 		kubectl(t, "", "delete", "namespace", "mesh-door", "mesh-plain", "mesh-other", "--wait=false")
-		kubectl(t, "", "delete", "-n", "payments", "deployment/mesh-ledger", "service/mesh-ledger", "httproute/mesh-shop")
+		kubectl(t, "", "delete", "-n", "payments", "deployment/mesh-nosy", "serviceaccount/mesh-nosy", "deployment/mesh-ledger", "service/mesh-ledger", "httproute/mesh-shop")
 	})
 	label := "istio.io/dataplane-mode: ambient"
 	if mode == "sidecar" {
 		label = "istio-injection: enabled"
 	}
 	kubectl(t, strings.ReplaceAll(meshShop, "LABEL", label), "apply", "-f", "-")
-	for _, x := range [][2]string{{"mesh-door", "gateway/door"}, {"payments", "deployment/mesh-ledger"}, {"mesh-plain", "deployment/old"}, {"mesh-other", "deployment/other"}} {
+	for _, x := range [][2]string{{"mesh-door", "gateway/door"}, {"payments", "deployment/mesh-ledger"}, {"payments", "deployment/mesh-nosy"}, {"mesh-plain", "deployment/old"}, {"mesh-other", "deployment/other"}} {
 		if strings.HasPrefix(x[1], "gateway") {
 			eventually(t, "the gateway starts", func() (bool, string) {
 				d, err := c.kube.AppsV1().Deployments(x[0]).Get(ctx, "door-istio", metav1.GetOptions{})
@@ -202,6 +218,22 @@ func TestIstioOnTheCluster(t *testing.T) {
 	if asks("mesh-other", "other", "checkout-api.payments", "8080") {
 		t.Error("a stranger in the mesh called checkout-api")
 	}
+	if !asks("payments", "mesh-nosy", "checkout-api.payments", "8080") {
+		t.Error("an app of the same namespace may still call checkout-api here")
+	}
+
+	// App by app, the same namespace isn't enough either. Everything that worked still works.
+	ch.Mesh = MeshApp
+	p, _, _ = apply(t, c, ctx, ch)
+	for _, n := range p.Mesh {
+		if n.Limit && n.Namespace != "mesh-door" && !n.Apps {
+			t.Errorf("%s: %s", n.Namespace, n.AppsWhy)
+		}
+	}
+	calls()
+	eventually(t, "a stranger in the same namespace is refused", func() (bool, string) {
+		return !asks("payments", "mesh-nosy", "checkout-api.payments", "8080"), "it still gets an answer"
+	})
 	free, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)

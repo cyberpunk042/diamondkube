@@ -481,8 +481,8 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
 			return nil, err
 		}
-		n.findCallers(ws, cms.Items)
 	}
+	n.findCallers(ws, cms.Items)
 	return n, nil
 }
 

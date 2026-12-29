@@ -534,6 +534,17 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 			errs = append(errs, c.kube.NetworkingV1().NetworkPolicies(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
 		}
 	}
+	if c.serves(accessGVR) {
+		l, err := c.dyn.Resource(accessGVR).List(ctx, o)
+		if err != nil {
+			return err
+		}
+		for _, p := range l.Items {
+			if strings.HasPrefix(p.GetName(), testPrefix) {
+				errs = append(errs, c.dyn.Resource(accessGVR).Namespace(p.GetNamespace()).Delete(ctx, p.GetName(), metav1.DeleteOptions{}))
+			}
+		}
+	}
 	svcs, err := c.kube.CoreV1().Services("").List(ctx, o)
 	if err != nil {
 		return err

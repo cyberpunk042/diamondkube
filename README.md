@@ -397,6 +397,9 @@ A network rule trusts an address. Istio makes each app prove who it is, with a c
 |---|---|
 | Require encryption | Istio refuses calls that aren't encrypted |
 | Only known callers | Also refuses callers from other namespaces, unless the wizard finds that they need an app. They may only use that app's ports |
+| App by app | Also between the apps of one namespace. Each app only accepts the apps that need it. This is zero trust for service identity |
+
+**App by app depends on accounts.** Istio knows an app by its Kubernetes service account. Apps that share one, or that use the account `default`, look the same to it, so what one of them may call, they all may. The preview lists them, with the commands that give each its own. The diamond doesn't call it zero trust before that's done. A namespace with a gateway in it, or with known tools, keeps one rule together. Callers there are allowed by their namespace.
 
 The wizard uses the same evidence as for [the network](#the-limits-for-the-network). It's as careful too: a temporary rule keeps calls open while the rules arrive, it watches your apps for 40 seconds, and it puts everything back if one breaks.
 
@@ -410,7 +413,7 @@ The wizard uses the same evidence as for [the network](#the-limits-for-the-netwo
 - You chose "Only report" for it. Istio's rules can't do that.
 - It uses a waypoint, or a service in it does. Then encryption is required, but callers aren't limited yet.
 
-**The test in step 6 leaves your apps alone.** It starts a pod of its own in up to 10 namespaces. An app of the same namespace must get an answer from it. A caller without encryption, and another app in the mesh, must not. If network rules also refuse them, it says that it can't tell which of the two did.
+**The test in step 6 leaves your apps alone.** It starts a pod of its own in up to 10 namespaces. During the test, a rule for that pod alone lets your network rules pass, so that only Istio is tested. An app of the same namespace must get an answer from it. A caller without encryption, and another app in the mesh, must not. If network rules also refuse them, it says that it can't tell which of the two did.
 
 **With sidecars, Istio adds containers to your pods, and Kyverno judges those too.** The preview includes them. Without Istio's CNI plugin, one of them runs as root, so apps that are fine by themselves can be refused. The preview says when that's the reason.
 

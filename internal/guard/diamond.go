@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -1025,6 +1026,19 @@ func judgeIdentity(ctx context.Context, v *view, f *Facet) error {
 	return nil
 }
 
+// spacesIn lists the namespaces that a rule of Istio allows as a whole.
+func spacesIn(rules []any) (out []string) {
+	for _, r := range rules {
+		m, _ := r.(map[string]any)
+		from, _, _ := unstructured.NestedSlice(m, "from")
+		for _, x := range from {
+			l, _, _ := unstructured.NestedStringSlice(x.(map[string]any), "source", "namespaces")
+			out = append(out, l...)
+		}
+	}
+	return out
+}
+
 func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	f.say(Good, "Istio is installed.")
 	var spaces, outside []string
@@ -1041,6 +1055,13 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 		return nil
 	}
 
+	// A tool or a gateway is one thing in a namespace of its own, so there its namespace says enough.
+	n := newNetwork()
+	n.findTools(v.ws)
+	tool := func(ns string) bool {
+		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || hasGateway(ns, v.ws)
+	}
+	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
 	strict, denies := map[string]bool{}, map[string]bool{}
 	var doors, byNamespace []string // exceptions to encryption, and limits that only name a namespace
 	place := func(o unstructured.Unstructured) string {
@@ -1074,7 +1095,7 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 		if a := str(spec, "action"); (a == "" || a == "ALLOW") && spec["selector"] == nil && spec["targetRefs"] == nil && len(rules) == 0 {
 			denies[place(o)] = true // allows nothing
 		}
-		if b, _ := json.Marshal(rules); ours(&o) && strings.Contains(string(b), `"namespaces"`) {
+		if ours(&o) && slices.ContainsFunc(spacesIn(rules), isApps) && !tool(o.GetNamespace()) && !slices.Contains(byNamespace, o.GetNamespace()) {
 			byNamespace = append(byNamespace, o.GetNamespace())
 		}
 	}); err != nil {
@@ -1119,13 +1140,32 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	}
 	f.say(Good, "Calls are denied unless a rule allows them.")
 	if len(byNamespace) > 0 {
-		f.say(Gap, "DiamondKube's rules allow callers by their namespace, not one app at a time. Zero trust needs that.")
+		f.say(Gap, "Callers are allowed by their namespace, not one app at a time: %s.", few3(byNamespace))
+		f.Next = &Step{Text: "Choose \"App by app\" for service identity.", Wizard: true, Risk: "A call that the wizard can't see is refused. It watches your apps, and puts everything back if one breaks."}
+		return nil
 	}
-	if len(doors)+len(byNamespace) == 0 {
+	var shared []string
+	fix := ""
+	for _, ns := range spaces {
+		if tool(ns) {
+			continue
+		}
+		for _, x := range sharedAccounts(ns, v.ws) {
+			shared = append(shared, strings.Join(x.Apps, " and ")+" in "+ns)
+			fix = cmp.Or(fix, x.Fix)
+		}
+	}
+	if len(shared) > 0 {
+		f.say(Gap, "Istio knows an app by its account, and these share one or use the default: %s.", few3(shared))
+		f.Next = &Step{Text: "Give each app an account of its own. Then run the wizard again.", Command: fix, Risk: "The apps restart. If one has permissions in Kubernetes, give the new account those too."}
+		return nil
+	}
+	f.say(Good, "Each app only accepts the apps that need it, by their own identity.")
+	if len(doors) == 0 {
 		f.Level = LevelZeroTrust
 		return nil
 	}
-	f.Next = &Step{Text: "Allow callers by their own identity instead of their namespace, and put a gateway in front of the exceptions. DiamondKube can't do this for you yet."}
+	f.Next = &Step{Text: "Put a gateway of Istio in front of the exceptions, in a namespace of its own. Then run the wizard again."}
 	return nil
 }
 

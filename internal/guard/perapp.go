@@ -214,11 +214,16 @@ func (n *Network) findCallers(ws []Workload, cms []corev1.ConfigMap) {
 	}
 }
 
+// hasGateway tells whether a gateway or waypoint, which someone made with the Gateway API, runs there.
+func hasGateway(ns string, ws []Workload) bool {
+	return slices.ContainsFunc(ws, func(w Workload) bool {
+		return w.Namespace == ns && w.Labels["gateway.networking.k8s.io/gateway-name"] != ""
+	})
+}
+
 // notByApp says why a namespace can't get a rule for each app.
 func (n *Network) notByApp(ns string, ws []Workload) string {
-	if slices.ContainsFunc(ws, func(w Workload) bool {
-		return w.Namespace == ns && w.Labels["gateway.networking.k8s.io/gateway-name"] != ""
-	}) {
+	if hasGateway(ns, ws) {
 		return "A gateway or waypoint runs here. What it sends calls to isn't in its own settings. Give it a namespace of its own."
 	}
 	if len(n.tools[ns].names) > 0 || slices.Contains(toolSpaces, ns) {

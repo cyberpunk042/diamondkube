@@ -340,6 +340,10 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			case solverCalls:
 				return ns + ": your certificates can be renewed through Istio", spaces[ns]
 			}
+			if x, ok := strings.CutPrefix(name, callsPrefix+"app-"); ok {
+				_, x, _ = strings.Cut(x, "-")
+				return ns + ": who may call " + x, spaces[ns]
+			}
 			return ns + ": others may call " + strings.TrimPrefix(name, callsPrefix), spaces[ns]
 		case "NetworkPolicy", "CiliumNetworkPolicy":
 			switch name {
@@ -698,7 +702,11 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			_, x, _ := strings.Cut(strings.TrimPrefix(name, appPrefix), "-")
 			once("NetworkPolicy/"+ns+"/"+name, Warning, x+" in "+ns+" may be cut off from something", "It connects to other apps than when you saved, or other apps connect to it. What's new is still refused. Run the wizard again.")
 		case was == nil && strings.HasPrefix(name, callsPrefix) && (saved["AuthorizationPolicy/"+ns+"/"+noCalls] != nil || live["AuthorizationPolicy/"+ns+"/"+noCalls] != nil):
-			once(k, Warning, strings.TrimPrefix(name, callsPrefix)+" in "+ns+" may be out of reach", "Something new calls it since you saved, and Istio still refuses that. Run the wizard again.")
+			service := strings.TrimPrefix(name, callsPrefix)
+			if x, ok := strings.CutPrefix(service, "app-"); ok {
+				_, service, _ = strings.Cut(x, "-")
+			}
+			once(k, Warning, service+" in "+ns+" may be out of reach", "Something new calls it since you saved, and Istio still refuses that. Run the wizard again.")
 		case was == nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy"):
 			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
 		case was != nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy") && !same(o.Object["spec"], was.Object["spec"]):

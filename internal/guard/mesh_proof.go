@@ -145,6 +145,12 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 	if err != nil {
 		return all("invalid", "We couldn't create a test service: "+shorten(err.Error()))
 	}
+	// Where each app has its own callers, nothing may call our test pod. So for the test, one rule lets in
+	// what belongs to this namespace, and the network lets everyone through: only Istio is tested here.
+	defer c.keepTestsOut(ctx, ns)
+	if err := c.letTestsIn(ctx, ns, limited); err != nil {
+		return all("invalid", "We couldn't let our own test pods in: "+shorten(err.Error()))
+	}
 	// It sends back whatever it receives. The same pod also is the caller that must succeed.
 	pod, err := c.member(ctx, ns, "nc", "-lk", "-p", strconv.Itoa(testPort), "-e", "cat")
 	if err != nil {
@@ -190,13 +196,38 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 			if !got {
 				out[i].Outcome, out[i].Detail = "blocked", "An app of the same namespace gets an answer from our test pod. This caller doesn't."
 				if closed {
-					out[i].Detail += " Your network rules also refuse it, so we can't tell which of the two did."
+					out[i].Detail += " Your network rules may refuse it too, so we can't tell which of the two did."
 				}
 				break
 			}
 		}
 	}
 	return out
+}
+
+const meshTest = testPrefix + "mesh"
+
+func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited bool) error {
+	c.keepTestsOut(ctx, ns) // from a run that was interrupted
+	pods := map[string]any{"matchLabels": map[string]any{managedByLabel: managedBy}}
+	np := networkPolicy(ns, meshTest, map[string]any{"podSelector": pods, "policyTypes": []any{"Ingress", "Egress"}, "ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
+	if _, err := c.dyn.Resource(networkGVR).Namespace(ns).Create(ctx, np, metav1.CreateOptions{}); err != nil {
+		return err
+	}
+	if !limited {
+		return nil
+	}
+	rule := access(ns, meshTest, map[string]any{"action": "ALLOW", "selector": selects(map[string]string{managedByLabel: managedBy, "app": testPrefix + "nc"}),
+		"rules": []any{map[string]any{"from": fromMesh(ns)}}})
+	_, err := c.dyn.Resource(accessGVR).Namespace(ns).Create(ctx, rule, metav1.CreateOptions{})
+	return err
+}
+
+func (c *Cluster) keepTestsOut(ctx context.Context, ns string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	_ = c.dyn.Resource(networkGVR).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
+	_ = c.dyn.Resource(accessGVR).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
 }
 
 // answers sends a word to the test pod, and tells whether it came back.

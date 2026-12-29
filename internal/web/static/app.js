@@ -27,7 +27,7 @@ const STRICT = { 'Audit Only': 'Report only', Progressive: 'Step by step', Enfor
 
 const NETWORK = { Off: 'Off', Cloud: 'Protect cloud keys', Separate: 'Separate namespaces', Deny: 'Deny by default', App: 'App by app' };
 
-const MESH = { Off: 'Off', Encrypt: 'Require encryption', Limit: 'Only known callers' };
+const MESH = { Off: 'Off', Encrypt: 'Require encryption', Limit: 'Only known callers', App: 'App by app' };
 
 const IMAGES = { Off: 'Any image', Signed: 'Check signatures', Known: 'Only known places' };
 
@@ -145,7 +145,8 @@ function choose() {
     + (istio || state.choices.mesh !== 'Off' ? group('mesh', 'Must services prove who they are?', [
       ['Off', 'Off', 'An app trusts any caller that can reach it.'],
       ['Encrypt', MESH.Encrypt, 'Istio refuses calls that aren’t encrypted, except where something outside the mesh needs in.'],
-      ['Limit', MESH.Limit, 'Also refuses callers from other namespaces, unless we see that they need an app, and then only on its port.']]) : '')
+      ['Limit', MESH.Limit, 'Also refuses callers from other namespaces, unless we see that they need an app, and then only on its port.'],
+      ['App', MESH.App, 'Also between apps of one namespace. Each app proves who it is with its own account. The strictest choice.']]) : '')
     + (!istio && state.choices.mesh !== 'Off' ? '<p class="text-sm text-amber-200 -mt-4 mb-7">This needs Istio, which we can’t find here. Choose “Off”.</p>' : '')
     + group('images', 'Which images may run?', [
       ['Off', IMAGES.Off, 'Doesn’t check who made an image.'],
@@ -261,19 +262,26 @@ function connections() {
 
 // Istio's rules: what must be encrypted, and who may call what.
 function identity() {
-  const p = state.plan, limit = state.choices.mesh === 'Limit';
+  const p = state.plan, apps = state.choices.mesh === 'App', limit = apps || state.choices.mesh === 'Limit';
   if (state.choices.mesh === 'Off') return '';
   const good = p.mesh.filter(n => limit ? n.limit : n.encrypt), who = o => o.from.length ? 'from ' + esc(o.from.join(', ')) : 'from everyone';
   const list = l => `<ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${l.map(o => `<li><span class="text-slate-100">${esc(o.service)}, ${who(o)}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('')}</ul>`;
   return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Service identity: ${good.length} of ${count(p.mesh.length, 'app namespace')} would ${limit ? 'accept only known callers' : 'require encryption'}</h3>
-    <p class="text-sm text-slate-400 mt-1">Istio checks this for every call, also for apps that are already running. ${limit ? 'Apps of one namespace may always call each other. ' : ''}Istio’s rules can’t only report, so where you chose “Only report” they stay off. A namespace you create later doesn’t get them by itself: run the wizard again.</p>
+    <p class="text-sm text-slate-400 mt-1">Istio checks this for every call, also for apps that are already running. ${limit && !apps ? 'Apps of one namespace may always call each other. ' : ''}Istio’s rules can’t only report, so where you chose “Only report” they stay off. A namespace you create later doesn’t get them by itself: run the wizard again.</p>
     <div class="mt-3 divide-y divide-slate-800">${p.mesh.map(n => `<details class="py-3"><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
-        <span class="flex flex-wrap gap-2">${n.plain.length ? chip('amber', count(n.plain.length, 'exception')) : ''}${n.encrypt ? chip('green', 'Encrypted') : chip('grey', 'Left alone')}${limit && n.encrypt ? n.limit ? chip('green', 'Known callers') : chip('amber', 'Any caller') : ''}</span></summary>
+        <span class="flex flex-wrap gap-2">${n.plain.length ? chip('amber', count(n.plain.length, 'exception')) : ''}${n.encrypt ? chip('green', 'Encrypted') : chip('grey', 'Left alone')}${limit && n.encrypt ? n.limit ? chip('green', n.apps ? 'App by app' : 'Known callers') : chip('amber', 'Any caller') : ''}</span></summary>
       ${n.encrypt ? '' : `<p class="text-sm text-slate-300 mt-3">Encryption isn’t required. ${esc(n.encryptWhy)}</p>`}
       ${n.join ? `<p class="text-sm text-slate-400 mt-3">To add it to the mesh, without restarting its apps:</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(n.join)}</pre>` : ''}
       ${n.already ? '<p class="text-sm text-slate-300 mt-3">Someone already requires encryption here, so we leave that as it is.</p>' : ''}
       ${n.plain.length ? `<h4 class="label mt-4">Still accepts calls without encryption</h4>${list(n.plain)}<p class="text-sm text-slate-400 mt-2">Only on the ports of that service. A gateway of Istio in front of it would close this.</p>` : ''}
-      ${n.limit ? `<h4 class="label mt-4">Who may call</h4>${n.open.length ? list(n.open) : '<p class="text-sm text-slate-300 mt-1">Only its own apps.</p>'}` : limit && n.encrypt ? `<p class="text-sm text-slate-300 mt-3">Every app in the mesh may still call it. ${esc(n.limitWhy)}</p>` : ''}</details>`).join('')}</div></div>`;
+      ${n.limit ? `<h4 class="label mt-4">Who may call</h4>${n.open.length ? list(n.open) : `<p class="text-sm text-slate-300 mt-1">${n.apps ? 'Nobody. We found no app that needs another one here.' : 'Only its own apps.'}</p>`}
+        ${apps && !n.apps ? `<p class="text-sm text-slate-300 mt-3">Its own apps may call each other. ${esc(n.appsWhy)}</p>` : ''}${n.shared.map(sharedAccount).join('')}` : limit && n.encrypt ? `<p class="text-sm text-slate-300 mt-3">Every app in the mesh may still call it. ${esc(n.limitWhy)}</p>` : ''}</details>`).join('')}</div></div>`;
+}
+
+// Apps that Istio can't tell apart, and what would change that.
+function sharedAccount(x) {
+  return `<p class="text-sm text-amber-200 mt-4">${x.apps.length > 1 ? `Istio can’t tell ${esc(x.apps.join(', '))} apart, because they all use the account ${esc(x.account)}. What one of them may call, they all may.` : `${esc(x.apps[0])} uses the account that every new app here gets too.`}</p>
+    ${x.fix ? `<p class="text-sm text-slate-400 mt-2">Give each its own, and then run the wizard again. The apps restart. One that has permissions in Kubernetes needs them on its new account too.</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-words">${esc(x.fix)}</pre>` : ''}`;
 }
 
 // Who may break a rule, which one, and why.

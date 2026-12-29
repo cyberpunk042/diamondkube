@@ -84,7 +84,7 @@ func (c Choices) Validate() error {
 	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny, NetworkApp}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
 	}
-	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit}, c.Mesh) {
+	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit, MeshApp}, c.Mesh) {
 		return fmt.Errorf("unknown service identity %q", c.Mesh)
 	}
 	if !slices.Contains([]string{"", ExploitedOff, ExploitedLater, ExploitedNow}, c.Exploited) {
@@ -211,7 +211,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if slices.Sort(c.Outside); !c.denies() {
 		c.Outside, c.Sites = nil, nil
 	}
-	if c.Links = tidyLinks(c.Links); c.Network != NetworkApp || len(c.Links) == 0 {
+	if c.Links = tidyLinks(c.Links); (c.Network != NetworkApp && c.Mesh != MeshApp) || len(c.Links) == 0 {
 		c.Links = nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff

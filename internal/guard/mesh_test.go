@@ -273,3 +273,37 @@ func TestSidecarCountsInThePreview(t *testing.T) {
 		t.Error("the app's own definition changed")
 	}
 }
+
+// App by app, an app only accepts the accounts that need it.
+func TestMeshAppByApp(t *testing.T) {
+	n, ws := meshNetwork(), meshApps()
+	cron := ws[1]
+	cron.Name, cron.Selector, cron.Labels = "cron", map[string]string{"app": "cron"}, map[string]string{"app": "cron"}
+	cron.Pod = map[string]any{"spec": map[string]any{"serviceAccountName": "cron", "containers": []any{map[string]any{"name": "a", "image": "x"}}}}
+	ws = append(ws, cron)
+	n.use("payments", "api", "web", "web mentions it.")
+	n.callers["payments/api"] = map[string]string{"web/Deployment/cron": "Its own definition mentions it."}
+	by, ps := mesh(t, ws, n, Choices{Mesh: MeshApp, Links: []Link{{From: "payments/Deployment/api", To: "web/Deployment/cron", Port: 7000}}})
+	if r := by["payments"]; !r.Apps || len(r.Open) != 1 || !slices.Equal(r.Open[0].From, []string{"cron in web"}) || len(r.Shared) != 1 || r.Shared[0].Fix != "kubectl create serviceaccount api -n payments\nkubectl set serviceaccount deployment api api -n payments" {
+		t.Errorf("%+v", r)
+	}
+	if specOf(ps, "AuthorizationPolicy", "payments", insideCalls) != nil {
+		t.Error("the whole namespace may still call")
+	}
+	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"app-deployment-api")); !strings.Contains(s, "*/ns/web/sa/cron") || strings.Contains(s, "*/ns/web/sa/default") || strings.Contains(s, "namespaces") || !strings.Contains(s, "*/ns/payments/sa/default") {
+		t.Error(s)
+	}
+	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "web", callsPrefix+"app-deployment-cron")); !strings.Contains(s, "*/ns/payments/sa/default") || !strings.Contains(s, "7000") {
+		t.Error(s)
+	}
+	if specOf(ps, "AuthorizationPolicy", "payments", noCalls) == nil {
+		t.Error("nothing refuses the rest")
+	}
+
+	// Istio's own proxy isn't an app that we know, so its namespace is named.
+	n.uses["payments/api"] = append(n.uses["payments/api"], use{from: "door", why: "A gateway sends visitors to it.", proxy: true})
+	_, ps = mesh(t, ws, n, Choices{Mesh: MeshApp})
+	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"app-deployment-api")); !strings.Contains(s, "namespaces:[door]") {
+		t.Error(s)
+	}
+}

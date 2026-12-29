@@ -30,6 +30,7 @@ const (
 	MeshOff     = "Off"
 	MeshEncrypt = "Encrypt"
 	MeshLimit   = "Limit"
+	MeshApp     = "App" // like MeshLimit, and also between the apps of one namespace
 )
 
 const (
@@ -83,6 +84,56 @@ type NamespaceMesh struct {
 	LimitWhy   string    `json:"limitWhy,omitempty"`
 	Open       []Opening `json:"open"`           // who may call
 	Join       string    `json:"join,omitempty"` // how to add it to the mesh
+	// Apps means that each app has its own list of callers. AppsWhy says why not.
+	Apps    bool   `json:"apps,omitempty"`
+	AppsWhy string `json:"appsWhy,omitempty"`
+	// Shared are the callers that Istio can't tell from others, because they share an account.
+	Shared []SharedAccount `json:"shared"`
+}
+
+// SharedAccount is an account that several apps use, or that any new app would use.
+type SharedAccount struct {
+	Account string   `json:"account"`
+	Apps    []string `json:"apps"`
+	Fix     string   `json:"fix"` // commands that give each app its own
+}
+
+// identity is how Istio names an app: by its account. The start is the mesh's own name, which can differ.
+func identity(w Workload) string { return "*/ns/" + w.Namespace + "/sa/" + account(w) }
+
+func fromAccounts(ids ...string) []any {
+	var l []any
+	for _, s := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		l = append(l, s)
+	}
+	return []any{map[string]any{"source": map[string]any{"principals": l}}}
+}
+
+// sharedAccounts finds the apps of a namespace that Istio can't tell apart.
+func sharedAccounts(ns string, ws []Workload) []SharedAccount {
+	by := map[string][]Workload{}
+	for _, w := range ws {
+		if host, _, _ := unstructured.NestedBool(w.Pod, "spec", "hostNetwork"); w.Namespace == ns && !host && w.Operator == "" {
+			by[account(w)] = append(by[account(w)], w)
+		}
+	}
+	out := []SharedAccount{}
+	for _, a := range slices.Sorted(maps.Keys(by)) {
+		if a != "default" && len(by[a]) < 2 {
+			continue
+		}
+		x := SharedAccount{Account: a}
+		var fix []string
+		for i, w := range by[a] {
+			x.Apps = append(x.Apps, w.Name)
+			if (a == "default" || i > 0) && w.Kind != "Pod" {
+				fix = append(fix, fmt.Sprintf("kubectl create serviceaccount %s -n %s", w.Name, ns), fmt.Sprintf("kubectl set serviceaccount %s %s %s -n %s", strings.ToLower(w.Kind), w.Name, w.Name, ns))
+			}
+		}
+		x.Fix = strings.Join(fix, "\n")
+		out = append(out, x)
+	}
+	return out
 }
 
 // inMesh reports whether calls to and from a pod go through Istio.
@@ -524,7 +575,7 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		if clusterSpace(ns) {
 			continue
 		}
-		r := NamespaceMesh{Namespace: ns, Plain: []Opening{}, Open: []Opening{}}
+		r := NamespaceMesh{Namespace: ns, Plain: []Opening{}, Open: []Opening{}, Shared: []SharedAccount{}}
 		metrics, _ := n.allowMetrics(ns)
 		switch {
 		case slices.Contains(c.AuditNamespaces, ns):
@@ -554,20 +605,28 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		var allow []*unstructured.Unstructured
 		plain := map[string][]int{}
 		waypoint := false
+		each := map[string][]any{} // by app, who may call it
+		if c.Mesh == MeshApp {
+			r.AppsWhy = n.notByApp(ns, ws)
+			r.Apps = r.AppsWhy == ""
+		}
 		for _, k := range slices.Sorted(maps.Keys(n.services)) {
 			s := n.services[k]
 			if s.Namespace != ns || len(s.Spec.Selector) == 0 {
 				continue
 			}
 			waypoint = waypoint || m.waypoints[k] != ""
-			if len(n.uses[k]) == 0 || slices.Contains(slices.Collect(maps.Values(m.waypoints)), k) {
+			if len(n.uses[k])+len(n.callers[k]) == 0 || (len(n.uses[k]) == 0 && !r.Apps) || slices.Contains(slices.Collect(maps.Values(m.waypoints)), k) {
 				continue
 			}
 			ports, sure := tcpPorts(s, ws)
 			if len(ports) == 0 && sure {
 				continue // Istio only looks after TCP
 			}
-			o, open := Opening{Service: s.Name, From: []string{}, Why: n.uses[k][0].why}, false
+			o, open := Opening{Service: s.Name, From: []string{}}, false
+			if len(n.uses[k]) > 0 {
+				o.Why = n.uses[k][0].why
+			}
 			for _, u := range n.uses[k] {
 				if u.from == "" || (m.out[u.from] != "" && !u.proxy) {
 					if !open {
@@ -580,6 +639,30 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 				}
 				if u.from != "" {
 					o.From = append(o.From, u.from)
+				}
+			}
+			// Callers that are apps, by their own identity. The rest, such as Istio's own gateways, by their namespace.
+			var who []any
+			if r.Apps && !open {
+				spaces, ids := slices.Clone(o.From), []string{}
+				o.From = []string{}
+				for _, w := range ws {
+					why := n.callers[k][w.id()]
+					if why == "" {
+						continue
+					}
+					ids, o.From = append(ids, identity(w)), append(o.From, w.Name+" in "+w.Namespace)
+					o.Why = why
+					spaces = slices.DeleteFunc(spaces, func(s string) bool { return s == w.Namespace && !n.proxied(k, s) })
+				}
+				if o.From = append(o.From, spaces...); len(ids) > 0 {
+					who = fromAccounts(ids...)
+				}
+				if len(spaces) > 0 {
+					who = append(who, fromMesh(slices.Compact(slices.Sorted(slices.Values(spaces)))...)...)
+				}
+				if len(who) == 0 {
+					continue
 				}
 			}
 			slices.Sort(o.From)
@@ -601,10 +684,20 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 						}
 					}
 				}
+			} else if r.Apps {
+				rule["from"] = who
 			} else {
 				rule["from"] = fromMesh(o.From...)
 			}
 			r.Open = append(r.Open, o)
+			if r.Apps {
+				for _, w := range ws {
+					if w.Namespace == ns && len(w.Selector) > 0 && labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(w.Labels)) {
+						each[w.id()] = append(each[w.id()], rule)
+					}
+				}
+				continue
+			}
 			allow = append(allow, access(ns, callsPrefix+s.Name, map[string]any{"action": "ALLOW", "selector": selects(s.Spec.Selector), "rules": []any{rule}}))
 		}
 
@@ -625,7 +718,7 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 			ps = append(ps, encryption(ns, strictPolicy, map[string]any{"mtls": map[string]any{"mode": "STRICT"}}))
 		}
 
-		if c.Mesh == MeshLimit {
+		if c.Mesh == MeshLimit || c.Mesh == MeshApp {
 			switch {
 			case m.access[""] != "" || m.access[ns] != "":
 				r.LimitWhy = m.access[""] + m.access[ns]
@@ -642,16 +735,51 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 					ps = append(ps, access(ns, solverCalls, map[string]any{"action": "ALLOW", "selector": selects(map[string]string{solverLabel: "true"}),
 						"rules": []any{map[string]any{"to": []any{map[string]any{"operation": map[string]any{"ports": []any{"8089"}}}}}}}))
 				}
-				ps = append(ps, access(ns, insideCalls, map[string]any{"action": "ALLOW", "rules": []any{map[string]any{"from": fromMesh(ns)}}}),
-					access(ns, noCalls, map[string]any{"action": "ALLOW"}))
+				if r.Apps {
+					r.Shared = sharedAccounts(ns, ws)
+					ps = append(ps, n.callsToEach(ns, ws, each, c.Links, &r)...)
+				} else {
+					ps = append(ps, access(ns, insideCalls, map[string]any{"action": "ALLOW", "rules": []any{map[string]any{"from": fromMesh(ns)}}}))
+				}
+				ps = append(ps, access(ns, noCalls, map[string]any{"action": "ALLOW"}))
 			}
 		}
 		if !r.Limit {
-			r.Open = []Opening{}
+			r.Open, r.Apps = []Opening{}, false
 		}
 		out = append(out, r)
 	}
 	return out, ps, nil
+}
+
+// proxied tells whether one of Istio's own proxies in a namespace calls a service.
+func (n *Network) proxied(k, ns string) bool {
+	return slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == ns && u.proxy })
+}
+
+// callsToEach writes one rule for each app: its callers on their ports, the connections that a person
+// allowed, and its own copies.
+func (n *Network) callsToEach(ns string, ws []Workload, each map[string][]any, links []Link, r *NamespaceMesh) (ps []*unstructured.Unstructured) {
+	byID := map[string]Workload{}
+	for _, w := range ws {
+		byID[w.id()] = w
+	}
+	for _, w := range ws {
+		if w.Namespace != ns || len(w.Selector) == 0 {
+			continue
+		}
+		rules := append([]any{map[string]any{"from": fromAccounts(identity(w))}}, each[w.id()]...)
+		for _, l := range links {
+			from, ok := byID[l.From]
+			if l.To != w.id() || !ok {
+				continue
+			}
+			rules = append(rules, map[string]any{"from": fromAccounts(identity(from)), "to": []any{map[string]any{"operation": map[string]any{"ports": []any{fmt.Sprint(l.Port)}}}}})
+			r.Open = append(r.Open, Opening{Service: fmt.Sprintf("%s, port %d", w.Name, l.Port), From: []string{from.Name + " in " + from.Namespace}, Why: "You allowed it."})
+		}
+		ps = append(ps, access(ns, callsPrefix+strings.TrimPrefix(appPolicyName(w), policyPrefix), map[string]any{"action": "ALLOW", "selector": selects(w.Selector), "rules": rules}))
+	}
+	return ps
 }
 
 // Containers that Istio adds to a pod as it starts. The app's own definition doesn't show them.
