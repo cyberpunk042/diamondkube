@@ -81,6 +81,7 @@ jobs:
       - name: Test against the cluster
         run: |
           helm template kyverno-policies oci://ghcr.io/kyverno/charts/kyverno-policies --version 3.10.0 -n kyverno --kube-version 1.36.0 \
+            --set 'vpolExclude.excludeNamespaces={local-path-storage}' \
             --set podSecurityStandard=restricted --set validationFailureAction=Enforce > "$RUNNER_TEMP/chart.yaml"
           demo/node-tools.sh "$RUNNER_TEMP/manifests"
           DIAMONDKUBE_TEST_MANIFESTS="$RUNNER_TEMP/manifests" DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v ./internal/guard/

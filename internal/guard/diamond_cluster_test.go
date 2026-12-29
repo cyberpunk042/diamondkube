@@ -138,6 +138,15 @@ func TestDiamondReadsTheChart(t *testing.T) {
 		!strings.Contains(f.Next.Risk, "checkout-api") { // it only breaks Restricted
 		t.Errorf("a chart that only reports protects nothing: %+v", f)
 	}
+	// kind's own storage part works on the node. If the chart doesn't leave it out, it can't restart.
+	all := strings.ReplaceAll(string(b), "'local-path-storage'", "'nowhere'")
+	if all = strings.ReplaceAll(all, `"local-path-storage"`, `"nowhere"`); all == string(b) {
+		t.Fatal("the chart leaves namespaces out in another way now")
+	}
+	kubectl(t, all, "apply", "-f", "-")
+	if f := starting(); f.Level != LevelNone || f.Next == nil || !strings.Contains(f.Next.Command, "local-path-storage}") {
+		t.Errorf("the chart would stop the cluster's own storage: %+v", f)
+	}
 	kubectl(t, string(b), "apply", "-f", "-")
 	if f := starting(); f.Level != LevelIntermediary {
 		t.Errorf("the chart blocks at Restricted: %+v", f)
