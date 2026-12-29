@@ -144,7 +144,7 @@ func TestDiamondReadsTheChart(t *testing.T) {
 		t.Fatal("the chart leaves namespaces out in another way now")
 	}
 	kubectl(t, all, "apply", "-f", "-")
-	if f := starting(); f.Level != LevelNone || f.Next == nil || !strings.Contains(f.Next.Command, "local-path-storage}") {
+	if f := starting(); f.Level != LevelNone || f.Next == nil || !strings.Contains(f.Next.Command, "excludeNamespaces={local-path-storage") {
 		t.Errorf("the chart would stop the cluster's own storage: %+v", f)
 	}
 	kubectl(t, string(b), "apply", "-f", "-")
