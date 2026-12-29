@@ -178,8 +178,9 @@ func TestNodesComeAndGo(t *testing.T) {
 	call := func(to string) string {
 		return `while true; do if nc -z -w 2 ` + to + `; then echo ok; else echo lost; fi; sleep 0.5; done`
 	}
+	// Nobody can read from the stranger's settings where it goes, so nothing should allow it.
 	kubectl(t, movingYAML+movingApp("back", "default", "", "trap exit TERM; nc -lk -p 7070 -e cat & wait")+movingApp("front", "default", "back:7070", call("back 7070"))+
-		movingApp("stranger", "default", "", call("back 7070"))+movingApp("asker", "asker", "", call("kubernetes.default 443")), "apply", "-f", "-")
+		movingApp("stranger", "default", "", "x=ba; "+call("${x}ck 7070"))+movingApp("asker", "asker", "", call("kubernetes.default 443")), "apply", "-f", "-")
 	defer kubectl(t, "", "delete", "namespace", "moving", "--wait=false")
 	for _, a := range []string{"back", "front", "stranger", "asker"} {
 		kubectl(t, "", "rollout", "status", "-n", "moving", "deployment/"+a, "--timeout=3m")
@@ -319,13 +320,32 @@ func TestNodesComeAndGo(t *testing.T) {
 		run("kubectl", "rollout", "restart", "-n", space, "deployment/kyverno-admission-controller")
 		run("kubectl", "rollout", "status", "-n", space, "deployment/kyverno-admission-controller", "--timeout=4m")
 	})
-	// 5. Kyverno is gone altogether. Nothing may start then, and nothing dangerous either.
-	during("Kyverno is gone", 1000, func() {
-		run("kubectl", "scale", "-n", space, "deployment/kyverno-admission-controller", "--replicas=0")
+	// 5. Kyverno crashes, and can't come back. Nothing may start then, and nothing dangerous either.
+	const kyverno = "app.kubernetes.io/component=admission-controller"
+	cordon := func(verb string) {
+		for _, n := range strings.Fields(run("kubectl", "get", "nodes", "-o", "name")) {
+			run("kubectl", verb, n)
+		}
+	}
+	during("Kyverno crashes", 1000, func() {
+		cordon("cordon")
+		run("kubectl", "delete", "pods", "-n", space, "-l", kyverno, "--force", "--grace-period=0")
 		time.Sleep(25 * time.Second)
-		run("kubectl", "scale", "-n", space, "deployment/kyverno-admission-controller", "--replicas=3")
+		cordon("uncordon")
 		run("kubectl", "rollout", "status", "-n", space, "deployment/kyverno-admission-controller", "--timeout=4m")
 	})
+	// 6. Someone switches Kyverno off. Then it takes away its own gate, so that the cluster stays usable.
+	// Nobody can prevent that from here, but the check must say so at once.
+	run("kubectl", "scale", "-n", space, "deployment/kyverno-admission-controller", "--replicas=0")
+	run("kubectl", "wait", "--for=delete", "pod", "-n", space, "-l", kyverno, "--timeout=2m")
+	if v, err := c.review(ctx, rec, false); err != nil || v.Count(Broken) == 0 {
+		t.Errorf("Kyverno is off, and the check is happy: %v %+v", err, v)
+	} else {
+		t.Logf("Kyverno is switched off, and the check says: %s", v.Text("kind"))
+	}
+	run("kubectl", "scale", "-n", space, "deployment/kyverno-admission-controller", "--replicas=3")
+	run("kubectl", "rollout", "status", "-n", space, "deployment/kyverno-admission-controller", "--timeout=4m")
+	during("Kyverno is back", 5, func() { time.Sleep(10 * time.Second) })
 
 	if ok, lost := heard("stranger", closed); ok > 0 || lost < 20 {
 		t.Errorf("the stranger got in %d times, and was kept out %d times", ok, lost)

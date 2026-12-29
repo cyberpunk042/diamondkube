@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the watcher's image has no time zones of its own
@@ -28,6 +30,8 @@ const usage = `Usage:
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
   diamondkube learn    listen to which apps really connect to each other
+  diamondkube clusters see all your clusters side by side, the weakest first
+  diamondkube report   write a report for an auditor, with what the cluster really does
 
 Add -h to any of them for its options.
 `
@@ -58,6 +62,16 @@ func main() {
 		}
 		return
 	}
+	if len(args) > 0 && args[0] == "clusters" {
+		os.Exit(clusters(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "report" {
+		if err := report(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "diamondkube:", err)
 		os.Exit(1)
@@ -80,7 +94,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch and learn", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, report and clusters", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -96,7 +110,7 @@ func run(args []string) error {
 	}
 	token, host := rand.Text(), l.Addr().String()
 	fmt.Printf("Cluster: %s\nOpen:    http://%s/#%s\n\nThis link gives access to your cluster. Don't share it. Press Ctrl+C to stop.\n", c.Context, host, token)
-	srv := &http.Server{Handler: web.New(c, token, host, file), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: web.New(c, o.kubeconfig, token, host, file), ReadHeaderTimeout: 10 * time.Second}
 	return srv.Serve(l)
 }
 
@@ -148,6 +162,113 @@ func export(args []string) error {
 	default:
 		fmt.Printf("\nWritten to %s. Look at the changes, then commit them.\n", dir)
 	}
+	return nil
+}
+
+// clusters exits with 0, or with 1 if one is below the level you asked for, and 2 if one couldn't be read.
+func clusters(args []string) int {
+	var o options
+	f := flag.NewFlagSet("diamondkube clusters", flag.ExitOnError)
+	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
+	f.StringVar(&o.file, "file", "diamondkube.yaml", "the file with your saved setup")
+	least := f.String("least", "", "fail if a cluster is below this level: baseline, intermediary or zero-trust")
+	asJSON := f.Bool("json", false, "write JSON")
+	f.Usage = func() {
+		fmt.Fprint(f.Output(), "Usage:\n  diamondkube clusters [options] [CONTEXT...]\n\nWithout names, it reads every cluster in your kubeconfig.\n\nOptions:\n")
+		f.PrintDefaults()
+	}
+	_ = f.Parse(args)
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "diamondkube clusters:", err)
+		return 2
+	}
+	level, ok := guard.LevelOf(*least)
+	if *least != "" && !ok {
+		return fail(fmt.Errorf("%q isn't a level. Use baseline, intermediary or zero-trust", *least))
+	}
+	known, err := guard.Contexts(o.kubeconfig)
+	if err != nil {
+		return fail(err)
+	}
+	names := f.Args()
+	if len(names) == 0 {
+		names = known
+	}
+	for _, n := range names {
+		if !slices.Contains(known, n) {
+			return fail(fmt.Errorf("%q isn't in your kubeconfig", n))
+		}
+	}
+	setup, err := guard.LoadRecord(o.file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	l := guard.Fleet(ctx, o.kubeconfig, names, setup)
+	if *asJSON {
+		e := json.NewEncoder(os.Stdout)
+		e.SetIndent("", "  ")
+		if err := e.Encode(l); err != nil {
+			return fail(err)
+		}
+	} else {
+		fmt.Print(guard.FleetText(l))
+	}
+	code := 0
+	for _, s := range l {
+		if s.Problem != "" {
+			return 2
+		}
+		if s.Level < level {
+			code = 1
+		}
+	}
+	return code
+}
+
+// report writes what an auditor needs. It changes nothing in the cluster.
+func report(args []string) error {
+	var o options
+	f := flag.NewFlagSet("diamondkube report", flag.ExitOnError)
+	o.flags(f)
+	name := f.String("out", "diamondkube-report", "write to this file, with .html and .json behind it")
+	_ = f.Parse(args)
+	if f.NArg() > 0 {
+		return fmt.Errorf("unexpected %q", f.Arg(0))
+	}
+	c, err := guard.Connect(o.kubeconfig, o.context)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	saved := false
+	if r, err := guard.LoadRecord(o.file); err == nil {
+		saved, _ = c.Is(ctx, r)
+	}
+	r, err := c.Report(ctx, saved)
+	if err != nil {
+		return err
+	}
+	page, err := r.Page()
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	for ext, b := range map[string][]byte{".html": page, ".json": append(data, '\n')} {
+		// It says where a cluster is weak, so only you may read it.
+		if err := os.WriteFile(*name+ext, b, 0o600); err != nil {
+			return err
+		}
+	}
+	for _, s := range r.Standards {
+		fmt.Printf("%s\n  %s\n", s.Name, s.Counts())
+	}
+	fmt.Printf("\nWritten to %s.html, to read and print, and %s.json. It says where your cluster is weak, so take care who gets it.\n", *name, *name)
 	return nil
 }
 

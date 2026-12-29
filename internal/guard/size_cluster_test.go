@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +65,43 @@ func TestSize(t *testing.T) {
 		}
 		return nil, nil
 	}
+	// A large cluster needs more than Kyverno's usual memory. Our own advice must be enough.
+	if l, err := c.ready(ctx); err != nil {
+		t.Fatal(err)
+	} else if i := slices.IndexFunc(l, func(r Ready) bool { return r.ID == "memory" }); i >= 0 && l[i].Kind == Gap {
+		t.Log(l[i].Next.Command)
+		if b, err := exec.Command("sh", "-c", l[i].Next.Command).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, b)
+		}
+	}
+	// used shows how much memory the parts of Kyverno take.
+	used := func() {
+		nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: "type!=kwok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range nodes.Items {
+			b, err := c.kube.CoreV1().RESTClient().Get().AbsPath("/api/v1/nodes", n.Name, "proxy/stats/summary").DoRaw(ctx)
+			if err != nil {
+				t.Log(err)
+				continue
+			}
+			var s struct {
+				Pods []struct {
+					PodRef struct{ Name, Namespace string }
+					Memory struct{ WorkingSetBytes int }
+				}
+			}
+			if err := json.Unmarshal(b, &s); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range s.Pods {
+				if p.PodRef.Namespace == "kyverno" {
+					t.Logf("  %s uses %d MB", p.PodRef.Name, p.Memory.WorkingSetBytes>>20)
+				}
+			}
+		}
+	}
 	for _, x := range []struct {
 		name  string
 		limit time.Duration
@@ -106,6 +145,9 @@ func TestSize(t *testing.T) {
 		}
 		b, _ := json.Marshal(v)
 		t.Logf("%-24s %6.1f s %8.2f MB", x.name, took.Seconds(), float64(len(b))/1e6)
+		if x.name == "a pod, before" || strings.HasPrefix(x.name, "close") {
+			used()
+		}
 		if took > x.limit || len(b) > x.mb*1e6+100 {
 			t.Errorf("%s: more than %s or %d MB", x.name, x.limit, x.mb)
 		}

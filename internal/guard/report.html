@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Security report for {{.Cluster}}, {{.Made.Format "2 January 2006"}}</title>
+<style>
+:root{--ink:#17202b;--soft:#4c5a69;--line:#d5dce3;--good:#0b6b46;--some:#8a5200;--bad:#a3182e;--look:#235a9c}
+*{box-sizing:border-box}
+body{font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:#fff;margin:0 auto;max-width:60rem;padding:2.5rem 1.25rem}
+h1{font-size:1.9rem;line-height:1.2;margin:0 0 .25rem}h2{font-size:1.3rem;margin:2.75rem 0 .4rem;padding-top:1rem;border-top:2px solid var(--ink)}h3{font-size:1rem;margin:0}
+p{margin:.4rem 0;max-width:46rem}.soft{color:var(--soft)}a{color:var(--look)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem 1.25rem;margin:1.25rem 0}dt{color:var(--soft)}dd{margin:0;overflow-wrap:anywhere}
+ul{margin:.3rem 0;padding-left:1.15rem}li{overflow-wrap:anywhere}
+.row{display:grid;grid-template-columns:4.6rem 1fr 9.5rem;gap:0 1rem;padding:.85rem 0;border-top:1px solid var(--line);break-inside:avoid}
+.id{font-weight:600;font-variant-numeric:tabular-nums}.row ul,.row p{font-size:.92rem}
+.status{font-weight:600;font-size:.9rem;text-align:right}.met,.level-3{color:var(--good)}.partly,.level-1,.level-2{color:var(--some)}.not-met,.level-0{color:var(--bad)}.judge,.unknown{color:var(--look)}
+.left{color:var(--soft)}.count{font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{text-align:left;vertical-align:top;padding:.4rem .75rem .4rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}th{color:var(--soft);font-weight:500}
+.sign{display:grid;grid-template-columns:repeat(3,1fr);gap:2rem;margin-top:3.5rem;break-inside:avoid}.sign span{border-top:1px solid var(--ink);padding-top:.3rem;color:var(--soft);font-size:.88rem}
+@media(max-width:40rem){.row{grid-template-columns:1fr}.status{text-align:left;order:-1}.sign{grid-template-columns:1fr}}
+@media print{body{padding:0;font-size:10.5pt;max-width:none}h2{break-after:avoid}thead{display:table-header-group}tr{break-inside:avoid}}
+</style></head><body>
+<h1>Security report for {{.Cluster}}</h1>
+<p class="soft">What a Kubernetes cluster really does, measured by DiamondKube.</p>
+<dl><dt>Measured</dt><dd>{{.Made.Format "2 January 2006, 15:04"}} UTC</dd><dt>Kubernetes</dt><dd>{{.Version}}</dd><dt>Cluster</dt><dd>{{.Cluster}}, {{.UID}}</dd>
+<dt>Covers</dt><dd>{{.Apps}} apps and tools, in {{len .Spaces}} namespaces: {{join .Spaces}}</dd><dt>Weakest side</dt><dd>{{level .Level}}</dd></dl>
+
+<h2>Read this first</h2>
+<ul>{{range .Limits}}<li>{{.}}</li>{{end}}</ul>
+{{range .Standards}}
+<h2>{{.Name}}</h2>
+<p class="soft">Edition {{.Edition}}. <a href="{{.Link}}">Read it at its source</a></p>
+<p>{{.About}}</p>
+<p class="count">{{counts .}}</p>
+{{range .Controls}}<div class="row"><div class="id">{{.ID}}</div><div><h3>{{.Asks}}</h3>
+<ul>{{range .Facts}}<li>{{.}}</li>{{end}}</ul>{{if .Left}}<p class="left"><b>Still to look at:</b> {{.Left}}</p>{{end}}</div>
+<div class="status {{.Status}}">{{words .Status}}</div></div>
+{{end}}{{end}}
+<h2>The eight sides of protection</h2>
+<p>Each side has a level: nothing yet, baseline, intermediary or zero trust. This is where the facts above come from.</p>
+{{range .Facets}}<div class="row"><div></div><div><h3>{{.Title}}</h3>{{if .Unknown}}<p>{{.Unknown}}</p>{{end}}<ul>{{range .Facts}}<li>{{.Text}}</li>{{end}}</ul></div><div class="status level-{{.Level}}">{{if .Unknown}}Not known{{else}}{{level .Level}}{{end}}</div></div>
+{{end}}
+<h2>Every pod that we tried to start</h2>
+<p>We asked the cluster to start each of these. It checked them like real ones, but stored and started nothing.</p>
+<table><thead><tr><th>Point</th><th>Namespace</th><th>What we tried</th><th>What the cluster said</th></tr></thead><tbody>
+{{range .Attempts}}<tr><td>{{.Control}}</td><td>{{.Namespace}}</td><td>{{.What}}</td><td>{{if .Untested}}<b class="unknown">Not tested.</b> {{else if .Refused}}<b class="met">Refused.</b> {{else}}<b class="not-met">Accepted.</b>{{end}}{{if or .Refused .Untested}}{{short .Said}}{{end}}</td></tr>
+{{end}}</tbody></table>
+<div class="sign"><span>Looked at by</span><span>Date</span><span>Signature</span></div>
+</body></html>

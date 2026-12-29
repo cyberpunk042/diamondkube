@@ -594,7 +594,7 @@ function save(name, text) {
 
 const VIEWS = [connect, check, choose, preview, apply, prove, finish];
 const LOAD = {
-  0: ['Looking at every side of your cluster…', async () => { state.diamond = await call('diamond', null, 'GET'); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
+  0: ['Looking at every side of your cluster…', async () => { [state.diamond, state.contexts] = await Promise.all([call('diamond', null, 'GET'), call('contexts', null, 'GET').catch(() => null)]); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
   1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
   4: ['Testing every app against the rules…', () => Promise.all([loadPlan(), loadLearned()])],
@@ -653,6 +653,7 @@ const ACTIONS = {
   ...LINK_ACTIONS,
   ...LEARN_ACTIONS,
   ...RIGHTS_ACTIONS,
+  ...FLEET_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
   leave: () => { state.holes = null; render(); scrollTo(0, 0); },
@@ -711,6 +712,14 @@ const ACTIONS = {
     const s = cleanSite(box.value);
     if (!s) return box.focus();
     nameSites(d.ns, [...sitesAt(d.ns), s]);
+  },
+  auditReport: () => run('Trying dangerous pods…', async () => { state.report = await call('report', null, 'GET'); }),
+  saveReport: d => {
+    const html = d.kind === 'html', a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html ? state.report.page : JSON.stringify(state.report.report, null, 2) + '\n'], { type: html ? 'text/html' : 'application/json' }));
+    a.download = `diamondkube-report.${d.kind}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
   addRange: () => {
     const box = document.querySelector('input[name=range]'), r = box.value.trim();
@@ -879,7 +888,18 @@ function home() {
         ${f.id === 'vulnerabilities' && f.facts.some(x => x.kind === 'good') ? '<button data-do="holes" class="btn-soft mt-4">See every app</button>' : ''}
         ${f.next ? `<div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label mb-2">Next step</h4>${step(f.next)}</div>` : ''}
         <div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label">The levels</h4><ol class="mt-2 space-y-2">${f.goals.map((g, i) => `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm ${f.level > i ? 'text-slate-200' : 'text-slate-400'}">${chip(f.level > i ? LEVEL_COLOR[i + 1] : 'grey', LEVELS[i + 1])}<span class="min-w-0">${esc(g)}</span>${i >= f.limit ? '<span class="text-xs text-slate-400">(DiamondKube can’t judge this yet)</span>' : ''}</li>`).join('')}</ol></div>
-      </div></div>${production(d, step)}`;
+      </div></div>${production(d, step)}${auditors()}${fleetCard()}`;
+}
+
+// A report to hand over. It opens in any browser, and the facts are there for programs too.
+function auditors() {
+  const r = state.report;
+  return `<div class="panel p-5 mt-5" id="report"><div class="flex flex-wrap items-center justify-between gap-3"><div class="min-w-0 flex-1"><h3 class="font-bold text-lg">Report for an auditor</h3>
+      <p class="text-sm text-slate-400 mt-1">We ask your cluster to start eleven kinds of dangerous pods in every namespace with apps, and one with an unknown image. It answers, but starts nothing. The report puts the answers next to the CIS Benchmark and two NIST standards.</p></div>
+      <button data-do="auditReport" class="btn-soft">${r ? 'Measure again' : 'Make the report'}</button></div>
+    ${r ? `<ul class="mt-4 divide-y divide-slate-800">${r.counts.map(x => `<li class="py-2.5 text-sm"><p class="font-semibold text-slate-100">${esc(x.name)}</p><p class="text-slate-300 mt-0.5">${esc(x.counts)}</p></li>`).join('')}</ul>
+      <div class="flex flex-wrap gap-2 mt-3"><button data-do="saveReport" data-kind="html" class="btn-main">Save the report</button><button data-do="saveReport" data-kind="json" class="btn-soft">Save the facts as JSON</button></div>
+      <p class="text-sm text-slate-400 mt-3">It says where your cluster is weak, so take care who gets it.</p>` : ''}</div>`;
 }
 
 // What a cluster needs before you rely on it. It doesn’t change the level.

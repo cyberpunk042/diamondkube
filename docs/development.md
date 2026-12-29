@@ -34,6 +34,11 @@ go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 
 `npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 
+Two tests need a cluster of their own:
+
+- **Nodes that stop.** Make it with `kind create cluster --name diamondkube --config demo/nodes-kind.yaml`, install Kyverno, and set `DIAMONDKUBE_TEST_NODES=1` for `-run TestNodesComeAndGo`. It stops the cluster's nodes with Docker.
+- **2,000 apps.** `demo/size.sh` adds them to a cluster that you can throw away. Then set `DIAMONDKUBE_TEST_SIZE=1` for `-run TestSize`. It fails when something takes much longer than it should.
+
 After changing the interface, rebuild its styles:
 
 ```bash

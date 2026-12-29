@@ -95,17 +95,22 @@ type view struct {
 
 // Diamond judges every facet. It only reads. saved tells whether this cluster has a saved setup.
 func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
+	d, _, err := c.diamond(ctx, saved)
+	return d, err
+}
+
+func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, error) {
 	version, err := c.kube.Discovery().ServerVersion()
 	if err != nil {
-		return nil, fmt.Errorf("reach the cluster: %w", err)
+		return nil, nil, fmt.Errorf("reach the cluster: %w", err)
 	}
 	ws, err := c.Workloads(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	l, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list namespaces: %w", err)
+		return nil, nil, fmt.Errorf("list namespaces: %w", err)
 	}
 	v := &view{c: c, ws: ws, ns: map[string]corev1.Namespace{}, saved: saved}
 	for _, n := range l.Items {
@@ -137,7 +142,7 @@ func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
 			break
 		}
 	}
-	return d, nil
+	return d, v, nil
 }
 
 func (c *Cluster) ready(ctx context.Context) ([]Ready, error) {

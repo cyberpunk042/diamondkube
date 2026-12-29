@@ -8,7 +8,7 @@
 
 **[Follow the walkthrough](docs/walkthrough.md)** · [How it works](docs/how-it-works.md) · [All guides](#guides) · [An example shop, attacked and protected](https://github.com/cyberpunk042/diamondkube-example)
 
-**Status: first working version.** Every change is tested on real clusters with the real tools, but each has only one node. It hasn't been tried on a large cluster, so don't use it on production yet. [What else to know](docs/limits.md#limits).
+**Status: young.** Every change is tested on real clusters with the real tools, also with six nodes of which some die, and with 2,000 apps. It hasn't been tried on a managed cloud cluster, so begin on a copy of yours. [What we tried, and what not](docs/production.md).
 
 ## What it does
 
@@ -24,6 +24,8 @@
 | **[The wizard](docs/how-it-works.md#the-wizards-seven-steps)** | Turns a few answers into policies. Shows which apps would be blocked and [writes the fixes](docs/apps.md#fixing-the-weak-apps). Applies, watches your apps, and puts everything back if one breaks. Then attacks it to prove that it works |
 | **[Open a connection](docs/network.md#open-a-connection)** | Between any two apps, in and out of the mesh, for visitors, or to a website. One click opens it, one click closes it |
 | **[The check and the watcher](docs/watching.md)** | Tell you when protection is gone or an attack was blocked, through Slack, email or Prometheus |
+| **[Report for an auditor](docs/reports.md)** | What your cluster really refuses, next to the CIS Benchmark and two NIST standards |
+| **[All your clusters](docs/clusters.md)** | Side by side, the weakest first |
 | **[Export](docs/git.md)** | Everything as files for your infrastructure repository, also for Argo CD |
 
 It runs on your computer. It leaves no program in your cluster, unless you start the watcher.
@@ -85,11 +87,14 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Is it still protected?](docs/watching.md) | The check, the watcher and its messages |
 | [Ask](docs/ask.md) | The questions, permissions, and the language model |
 | [Keep it all in Git](docs/git.md) | The export, and Argo CD |
+| [Reports for auditors](docs/reports.md) | What the report measures, and what it doesn't claim |
+| [Several clusters](docs/clusters.md) | One view of all of them, and a check for your pipeline |
 
 **Before you rely on it**
 
 | Guide | What's in it |
 |---|---|
+| [Ready for production](docs/production.md) | Several nodes, upgrades, a large cluster, and what we haven't tried |
 | [Safety and limits](docs/limits.md) | What it does to stay safe, and what it can't do |
 | [Development](docs/development.md) | The tests, and how to run them |
 | [The plan](docs/plan.md) | What was asked, what's built, and what's next |

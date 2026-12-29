@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,7 +35,9 @@ type Server struct {
 	cluster *guard.Cluster
 	token   string
 	host    string
-	file    string // where the setup is saved
+	// kubeconfig is the file that names all your clusters, or empty for the usual one.
+	kubeconfig string
+	file       string // where the setup is saved
 
 	mu     sync.Mutex // one change at a time
 	before guard.Snapshot
@@ -47,8 +50,8 @@ type Server struct {
 }
 
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
-func New(c *guard.Cluster, token, host, file string) http.Handler {
-	s := &Server{cluster: c, token: token, host: host, file: file}
+func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
+	s := &Server{cluster: c, kubeconfig: kubeconfig, token: token, host: host, file: file}
 	files, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err) // the files are built in, so this can't happen
@@ -56,6 +59,9 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/diamond", s.api(s.diamond))
+	mux.HandleFunc("GET /api/contexts", s.api(s.contexts))
+	mux.HandleFunc("POST /api/fleet", s.within(10*time.Minute, s.fleet))
+	mux.HandleFunc("GET /api/report", s.within(5*time.Minute, s.report))
 	mux.HandleFunc("GET /api/vulnerabilities", s.api(func(r *http.Request) (any, error) { return s.cluster.Vulnerabilities(r.Context()) }))
 	mux.HandleFunc("GET /api/refused", s.api(func(r *http.Request) (any, error) { return s.cluster.Refusals(r.Context()) }))
 	mux.HandleFunc("POST /api/why", s.api(s.why))
@@ -235,6 +241,57 @@ func (s *Server) diamond(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return s.cluster.Diamond(r.Context(), saved)
+}
+
+// report is for an auditor: the facts, and the same as a page of its own.
+func (s *Server) report(r *http.Request) (any, error) {
+	saved, err := s.hasSaved(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	x, err := s.cluster.Report(r.Context(), saved)
+	if err != nil {
+		return nil, err
+	}
+	page, err := x.Page()
+	if err != nil {
+		return nil, err
+	}
+	counts := []map[string]string{}
+	for _, y := range x.Standards {
+		counts = append(counts, map[string]string{"name": y.Name, "counts": y.Counts()})
+	}
+	return map[string]any{"report": x, "page": string(page), "counts": counts}, nil
+}
+
+// contexts names the clusters in your kubeconfig. It asks none of them.
+func (s *Server) contexts(*http.Request) (any, error) {
+	l, err := guard.Contexts(s.kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"names": l, "here": s.cluster.Context}, nil
+}
+
+// fleet signs in to the clusters that you saw in that list, and reads them.
+func (s *Server) fleet(r *http.Request) (any, error) {
+	var in struct {
+		Contexts []string `json:"contexts"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	known, err := guard.Contexts(s.kubeconfig)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range in.Contexts {
+		if !slices.Contains(known, n) {
+			return nil, badInput{fmt.Errorf("%q isn't in your kubeconfig", n)}
+		}
+	}
+	setup, _ := guard.LoadRecord(s.file) // without one, no cluster counts as saved
+	return guard.Fleet(r.Context(), s.kubeconfig, in.Contexts, setup), nil
 }
 
 // hasSaved tells whether the saved setup belongs to this cluster.

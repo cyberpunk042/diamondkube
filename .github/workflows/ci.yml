@@ -32,7 +32,7 @@ jobs:
       - name: The built styles match their source
         run: npm --prefix ui ci && npm --prefix ui run build && git diff --exit-code internal/web/static
       - name: The documentation's diagrams match their source, and its links work
-        run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js
+        run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 
   # What the makers of tools like Longhorn publish must not be refused
   node-tools:
@@ -548,6 +548,36 @@ jobs:
           kubectl get pods -A | grep -v "^team-" || true
           kubectl logs -n kyverno deployment/kyverno-admission-controller --tail=60 || true
 
+  # Three clusters in one view: one with nothing, one with the standard policies, and one that's gone.
+  clusters:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: better}
+      - name: Two more clusters, and Kyverno's standard policies in one
+        run: |
+          kind create cluster --name weak --wait 120s
+          kind create cluster --name away
+          docker stop away-control-plane
+          kubectl config use-context kind-better
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          helm install kyverno-policies oci://ghcr.io/kyverno/charts/kyverno-policies --version 3.10.0 -n kyverno --set validationFailureAction=Enforce --set 'vpolExclude.excludeNamespaces={local-path-storage}'
+          for c in better weak; do kubectl --context "kind-$c" create deployment web --image=registry.k8s.io/pause:3.10; done
+          sleep 15
+      - name: The weakest comes first, and the one that's gone doesn't hold up the rest
+        run: |
+          go build -o diamondkube .
+          code=0; ./diamondkube clusters -json > clusters.json || code=$?
+          ./diamondkube clusters || true
+          jq -e '[.[].context] == ["kind-weak","kind-better","kind-away"] and (.[0].sides | length) == 8 and ([.[1].sides[] | select(.id == "starting")][0].level) > 0 and .[2].problem != null' clusters.json
+          test "$code" = 2
+          ! ./diamondkube clusters -least baseline kind-weak
+
   # The watcher together with the usual Prometheus, Alertmanager and Grafana. There's always a
   # team that could hear the alerts, but only in one case a route that leads to it.
   prometheus:
@@ -682,7 +712,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, nodes, size, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

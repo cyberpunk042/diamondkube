@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -459,6 +460,43 @@ func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts m
 	return apps, restarts, nil
 }
 
+// outOfMemory says so if an app or a pod was stopped because it needed more memory than it may use.
+// That can follow from new rules, when a tool has to look at every app again. But the rules didn't cut it off.
+func (c *Cluster) outOfMemory(ctx context.Context, app string) string {
+	ns, name, _ := strings.Cut(app, "/")
+	l, err := c.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return ""
+	}
+	for _, p := range l.Items {
+		if p.Name != name && !strings.HasPrefix(p.Name, name+"-") {
+			continue
+		}
+		if most, yes := starved(p); yes {
+			return fmt.Sprintf("%s ran out of memory after the change%s. Our rules didn't cut it off, but it may have had more to do. Give it more memory, and try again", app, most)
+		}
+	}
+	return ""
+}
+
+// starved tells whether a container of a pod was last stopped for using too much memory.
+func starved(p corev1.Pod) (limit string, yes bool) {
+	for _, s := range slices.Concat(p.Status.ContainerStatuses, p.Status.InitContainerStatuses) {
+		for _, x := range []corev1.ContainerState{s.State, s.LastTerminationState} {
+			if x.Terminated == nil || x.Terminated.Reason != "OOMKilled" {
+				continue
+			}
+			for _, c := range slices.Concat(p.Spec.Containers, p.Spec.InitContainers) {
+				if m := c.Resources.Limits.Memory(); c.Name == s.Name && !m.IsZero() {
+					limit = ". It may use " + m.String()
+				}
+			}
+			return limit, true
+		}
+	}
+	return "", false
+}
+
 // watchFor is long enough for three failed health checks at Kubernetes' usual pace.
 const watchFor = 40 * time.Second
 
@@ -476,11 +514,17 @@ func (c *Cluster) stillWorks(ctx context.Context, before map[string]bool, restar
 		}
 		for _, k := range slices.Sorted(maps.Keys(before)) {
 			if ok, exists := now[k]; before[k] && exists && !ok {
+				if m := c.outOfMemory(ctx, k); m != "" {
+					return errors.New(m)
+				}
 				return fmt.Errorf("%s stopped working after the change", k)
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(again)) {
 			if was, known := restarts[k]; known && again[k] > was {
+				if m := c.outOfMemory(ctx, k); m != "" {
+					return errors.New(m)
+				}
 				return fmt.Errorf("%s restarted after the change", k)
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -169,6 +170,33 @@ func TestAsWanted(t *testing.T) {
 		have = made()
 		if change(); asWanted(made(), have) {
 			t.Errorf("another %s must be written again", what)
+		}
+	}
+}
+
+func TestKyvernoFits(t *testing.T) {
+	part := func(limit string, died bool) corev1.Pod {
+		p := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "guards", Labels: map[string]string{"app.kubernetes.io/component": "reports-controller", "app.kubernetes.io/part-of": "kv-kyverno", "app.kubernetes.io/instance": "kv", "app.kubernetes.io/version": "3.10.0"}},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"memory": resource.MustParse(limit)}}}}}}
+		if died {
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "c", LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled"}}}}
+		}
+		return p
+	}
+	for _, x := range []struct {
+		limit string
+		died  bool
+		more  int
+		want  string
+	}{{"128Mi", false, 10, Good}, {"128Mi", true, 10, Gap}, {"128Mi", false, manyPods, Gap}, {"2Gi", false, manyPods, Good}} {
+		got, command := "", ""
+		(&Cluster{}).kyvernoFits(append(make([]corev1.Pod, x.more), part(x.limit, x.died)), func(_, _, kind string, s *Step, _ string, _ ...any) {
+			if got = kind; s != nil {
+				command = s.Command
+			}
+		})
+		if got != x.want || got == Gap && !strings.Contains(command, "helm upgrade kv oci://ghcr.io/kyverno/charts/kyverno --version 3.10.0 -n guards --reuse-values --wait --set reportsController.resources.limits.memory=") {
+			t.Errorf("%+v: %s, %s", x, got, command)
 		}
 	}
 }

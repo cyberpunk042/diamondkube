@@ -13,6 +13,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 )
@@ -56,6 +57,8 @@ func (c *Cluster) judgeReady(ctx context.Context, nodes []corev1.Node, pods []co
 	if err := c.kyvernoStays(ctx, pods, add); err != nil {
 		return nil, err
 	}
+
+	c.kyvernoFits(pods, add)
 
 	found := false
 	for _, p := range protectors {
@@ -182,6 +185,61 @@ func (c *Cluster) kyvernoStays(ctx context.Context, pods []corev1.Pod, add func(
 		add(id, title, Good, nil, "The part that checks new apps runs %d times on %d nodes, and an upgrade of your nodes can't stop them together.", n, len(on))
 	}
 	return nil
+}
+
+// Kyverno's chart gives most of its parts 128 MB. That's too little for thousands of pods: with 6,000, the
+// part that reports kept running out of memory as soon as it had rules.
+const (
+	manyPods   = 1500
+	muchMemory = "1Gi"
+)
+
+// kyvernoFits looks at whether Kyverno has enough memory for a cluster of this size.
+func (c *Cluster) kyvernoFits(pods []corev1.Pod, add func(string, string, string, *Step, string, ...any)) {
+	const id, title = "memory", "Enough memory for Kyverno"
+	part := map[string]string{"admission-controller": "admissionController.container", "background-controller": "backgroundController", "reports-controller": "reportsController"}
+	space, release, chart := "", "", ""
+	var died, small []string
+	for _, p := range pods {
+		of := part[p.Labels["app.kubernetes.io/component"]]
+		if of == "" || p.Labels["app.kubernetes.io/part-of"] == "" || !strings.Contains(p.Labels["app.kubernetes.io/part-of"], "kyverno") || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue // also old ones that ended
+		}
+		space, release = p.Namespace, cmp.Or(p.Labels["app.kubernetes.io/instance"], "kyverno")
+		if v := p.Labels["app.kubernetes.io/version"]; v != "" && v[0] != 'v' {
+			chart = v
+		}
+		if _, yes := starved(p); yes && !slices.Contains(died, of) {
+			died = append(died, of)
+		}
+		for _, x := range p.Spec.Containers {
+			if m := x.Resources.Limits.Memory(); len(pods) >= manyPods && !m.IsZero() && m.Cmp(resource.MustParse(muchMemory)) < 0 && !slices.Contains(small, of) {
+				small = append(small, of)
+			}
+		}
+	}
+	if space == "" {
+		return
+	}
+	l := slices.Concat(died, small)
+	slices.Sort(l)
+	l = slices.Compact(l)
+	if len(l) == 0 {
+		add(id, title, Good, nil, "None of its parts ran out of memory, with %d pods to look after.", len(pods))
+		return
+	}
+	step := &Step{Text: "Give those parts up to " + muchMemory + ". They only take what they need."}
+	if chart != "" {
+		step.Command = "helm upgrade " + release + " oci://ghcr.io/kyverno/charts/kyverno --version " + chart + " -n " + space + " --reuse-values --wait"
+		for _, x := range l {
+			step.Command += " --set " + x + ".resources.limits.memory=" + muchMemory
+		}
+	}
+	if len(died) > 0 {
+		add(id, title, Gap, step, "A part of it ran out of memory and was stopped. Then rules may not be loaded, or reports are missing.")
+		return
+	}
+	add(id, title, Gap, step, "You have %d pods, and Kyverno's usual memory is meant for fewer. With 6,000 pods, we saw a part of it stop again and again.", len(pods))
 }
 
 // budgeted says whether a disruption budget covers these pods.
