@@ -88,7 +88,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 
 ## Real clusters
 
-These have the build tag `cluster`, so `go test ./...` leaves them out. They change the cluster that they get, so use one that you can throw away. [CI](repository.md#continuous-integration) gives each group a new cluster with exactly the tools that it needs.
+These have the build tag `cluster`, so `go test ./...` leaves them out. They change the cluster that they get, so use one that you can throw away. [CI](pipelines.md) gives each group a new cluster with exactly the tools that it needs.
 
 Most follow the same pattern: see that something works, apply a plan, try the attack, see that it's refused, and see that the app *still* works. The last step matters most. Refusing everything is easy.
 
@@ -129,4 +129,5 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 - a type, or a function longer than a few lines, has no comment,
 - a function of the page has none, or one of its files doesn't say what it's for,
 - the guide of `internal/guard` forgets a file,
-- **any file of this repository isn't explained in these pages,** or these pages name a function that doesn't exist.
+- **any file of this repository isn't explained in these pages,** or these pages name a function that doesn't exist,
+- a job of the pipeline isn't explained, or the image could be published without it.

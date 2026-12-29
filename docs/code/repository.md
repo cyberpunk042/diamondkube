@@ -91,35 +91,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every push. Each job makes a cluster of its own with real tools, and throws it away.
-
-| Job | What it needs a cluster of its own for |
-|---|---|
-| `unit` | No cluster: formatting, the fast tests, known vulnerabilities in our own libraries, and that styles, diagrams and links are right |
-| `node-tools` | No cluster either: what the makers of tools for nodes publish |
-| `kyverno` | Kyverno alone, with signed images, all steps in the browser, and the exported install script |
-| `ask` | A cluster with an audit log and encrypted secrets |
-| `apps` | App by app, and the cluster's own namespaces |
-| `tools` | cert-manager and Vault |
-| `visitors` | One run each for Traefik, Envoy Gateway, Contour, Kong, and Istio's gateway in both modes |
-| `egress` | Websites by name through Istio |
-| `argo` | Argo CD with a Git server |
-| `kubearmor` | K3s with KubeArmor: the guards, the watcher, and K3s' own namespaces |
-| `tetragon` | The same with Tetragon |
-| `istio` | One run for ambient mode, one for sidecars |
-| `cilium`, `calico` | Clusters with that network |
-| `learn` | Learning, with each of these two networks |
-| `nodes` | Nodes that stop, are replaced or join |
-| `size` | 2,000 apps |
-| `clusters` | Three clusters at once, one of which is gone |
-| `prometheus` | The watcher with Prometheus, Alertmanager and Grafana, with and without someone who hears the alerts |
-| `vulnerabilities`, `kubescape` | One for each scanner that we can read |
-| `publish` | Builds the watcher's image, publishes it and signs it. It only runs when every other job passed |
-
-**Good to know**
-
-- Every action is named by its exact commit, because a version tag can be moved to other code.
-- A new push stops the run before it.
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every push. Each job makes a cluster of its own with real tools, and throws it away. [The page about the pipeline](pipelines.md) explains every job, how the image is published, and what to do when a job fails.
 
 ## Files at the top
 
@@ -171,6 +143,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`code/overview.md`](overview.md) | The files that judge a cluster |
 | [`code/packages.md`](packages.md) | The program, the page and the smaller packages |
 | [`code/tests.md`](tests.md) | Every test |
+| [`code/pipelines.md`](pipelines.md) | The pipeline, job by job |
 | [`code/repository.md`](repository.md) | This page |
 
 ### Pictures of the guides

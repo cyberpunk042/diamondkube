@@ -23,7 +23,8 @@ These pages go through the whole repository, file by file: what each one is for,
 | [Judging the cluster](code/overview.md) | The diamond, several clusters, and the report |
 | [The program, the page and the smaller packages](code/packages.md) | The commands, the server, the page, learning, the language model and alerts |
 | [The tests](code/tests.md) | What each test makes sure of |
-| [The rest of the repository](code/repository.md) | Demo clusters, browser tests, CI, and the documentation |
+| [The pipeline](code/pipelines.md) | What each job of CI proves, how the image is published, and what to do when a job fails |
+| [The rest of the repository](code/repository.md) | Demo clusters, browser tests, and the documentation |
 
 A test fails if a file is missing there.
 

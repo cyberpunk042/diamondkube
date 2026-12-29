@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -152,6 +153,32 @@ func TestEveryFileIsExplained(t *testing.T) {
 	for name, page := range named {
 		if !functions[name] {
 			t.Errorf("%s names %s(), which doesn't exist", page, name)
+		}
+	}
+}
+
+// Every job of the pipeline is explained, and nothing is published unless all of them passed.
+func TestPipelineIsExplained(t *testing.T) {
+	pipeline, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile("docs/code/pipelines.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, jobs, _ := strings.Cut(string(pipeline), "\njobs:\n")
+	needs := regexp.MustCompile(`(?m)^    needs: \[(.*)\]$`).FindStringSubmatch(jobs)
+	names := regexp.MustCompile(`(?m)^  ([\w-]+):$`).FindAllStringSubmatch(jobs, -1)
+	if needs == nil || len(names) < 2 {
+		t.Fatal("the pipeline looks different now")
+	}
+	for _, m := range names {
+		if !strings.Contains(string(page), "`"+m[1]+"`") {
+			t.Errorf("docs/code/pipelines.md doesn't explain the job %s", m[1])
+		}
+		if m[1] != "publish" && !slices.Contains(strings.Split(needs[1], ", "), m[1]) {
+			t.Errorf("an image could be published although %s failed", m[1])
 		}
 	}
 }

@@ -441,7 +441,7 @@ jobs:
           kubectl logs -n kube-system daemonset/tetragon -c tetragon --tail=60 || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
-  # A cluster whose network is Calico: a trial, one rule for the whole cluster, and the same walk
+  # The real Istio, in both of its modes: its rules, its own namespace, and attacks from both sides
   istio:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -477,6 +477,8 @@ jobs:
           kubectl get networkpolicies,authorizationpolicies,peerauthentications -A || true
           kubectl logs -n istio-system deployment/istiod --tail=30 || true
           kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
+
+  # A cluster whose network is Cilium: websites by name, and Kubernetes by what it is
   cilium:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -508,6 +510,8 @@ jobs:
           kubectl get pods -A
           kubectl get ciliumclusterwidenetworkpolicies,ciliumnetworkpolicies,networkpolicies -A -o yaml || true
           kubectl logs -n kube-system daemonset/cilium -c cilium-agent --tail=60 || true
+
+  # A cluster whose network is Calico: a trial, one rule for the whole cluster, and the same walk
   calico:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
