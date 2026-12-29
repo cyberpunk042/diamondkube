@@ -13,7 +13,7 @@ import (
 func TestExportRebuildsEverything(t *testing.T) {
 	c, ctx := testCluster(t)
 	ch := Choices{Profile: Production, Strictness: Enforce, Network: NetworkSeparate, Images: ImagesKnown, Runtime: "Off"}
-	if c.guardAPI() {
+	if k, t, _ := c.keeper(ctx); k != nil && t.Ready {
 		ch.Runtime = RuntimeBlock
 	}
 	ws, err := c.Workloads(ctx)

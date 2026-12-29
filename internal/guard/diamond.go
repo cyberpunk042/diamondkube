@@ -171,7 +171,7 @@ var facets = []struct {
 	{Facet{ID: "vulnerabilities", Title: "Vulnerabilities", Limit: LevelZeroTrust, Why: "You know which running apps have holes that attackers know too.",
 		Goals: [3]string{"Every running app is scanned", "You're told about those being exploited now", "Images with one of those can't start"}}, judgeVulnerabilities},
 	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
-		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
+		Goals: [3]string{"KubeArmor or Tetragon watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
 	{Facet{ID: "network", Title: "Network", Limit: LevelZeroTrust, Why: "A hacked app can't reach the others, or send your data away.",
 		Goals: [3]string{"Every app namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
 	{Facet{ID: "identity", Title: "Service identity", Limit: LevelZeroTrust, Why: "Services prove who they are, instead of trusting an address.",
@@ -624,6 +624,10 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 		return nil
 	}
 	f.say(Good, "%s scans this cluster.", s.scanner)
+	retired := slices.ContainsFunc(v.ws, func(w Workload) bool { t := toolOf(w); return t != nil && t.name == "ingress-nginx" })
+	if retired {
+		f.say(Gap, "ingress-nginx lets visitors in here. Its makers retired it in March 2026, so nobody repairs new holes in it.")
+	}
 	infected := false
 	s.each(func(x *scan) {
 		infected = infected || s.scanner == trivyOperator && slices.Contains(infectedTrivy, x.version)
@@ -666,6 +670,11 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 	}
 	f.Level = LevelBaseline
 	f.say(Good, "Every app is scanned.")
+	if retired {
+		f.Next = &Step{Text: "Replace ingress-nginx with something that still gets repairs, such as Envoy Gateway, Traefik, Contour, Kong, HAProxy, or the NGINX Ingress Controller, which its own company keeps up. DiamondKube recognises each of these.",
+			Risk: "Visitors come in through it, so let both run until the new one answers for every address."}
+		return nil
+	}
 
 	w, err := v.c.WatcherState(ctx)
 	if err != nil {
@@ -718,41 +727,35 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 }
 
 func judgeRunning(ctx context.Context, v *view, f *Facet) error {
-	t, err := v.c.kubearmor(ctx)
+	k, t, err := v.c.keeper(ctx)
 	if err != nil {
 		return err
 	}
 	if !t.Installed {
 		f.say(Gap, "Nothing limits what happens inside a running app.")
-		f.Next = &Step{Text: "Install KubeArmor.", Risk: "It loads a monitor on every node, so try it on a test cluster first.", Command: installKubeArmor}
+		f.Next = &Step{Text: "Install " + k.name + ".", Risk: "It loads a monitor on every node, so try it on a test cluster first.", Command: k.install}
 		return nil
 	}
-	if !t.Ready || !v.c.guardAPI() {
-		f.say(Gap, "KubeArmor is installed, but not running properly.")
-		f.Next = &Step{Text: "Find out why KubeArmor isn't ready.", Command: "kubectl get pods -n kubearmor"}
+	if !t.Ready {
+		f.say(Gap, "%s is installed, but not running properly.", k.name)
+		f.Next = &Step{Text: "Find out why " + k.name + " isn't ready.", Command: k.broken}
 		return nil
 	}
 	f.Level = LevelBaseline
-	f.say(Good, "KubeArmor is running.")
-	modes, err := v.c.enforcers(ctx)
+	f.say(Good, "%s is running.", k.name)
+	weak, err := v.c.powerless(ctx, k)
 	if err != nil {
 		return err
 	}
-	block, others := map[string]bool{}, 0
-	if _, err := v.c.each(ctx, guardGVR, func(o unstructured.Unstructured) {
-		if o.GetLabels()[managedByLabel] != managedBy {
-			others++
-		}
-		action, _, _ := unstructured.NestedString(o.Object, "spec", "action")
-		block[o.GetNamespace()+"/"+o.GetName()] = action == "Block"
-	}); err != nil {
+	block, others, err := v.c.guarded(ctx, v.ws)
+	if err != nil {
 		return err
 	}
 	if others > 0 {
-		f.say(Info, "%s that DiamondKube didn't write, and can't judge.", there(others, "KubeArmor policy", "KubeArmor policies"))
+		f.say(Info, "%s that DiamondKube didn't write, and can't judge.", there(others, "policy about running apps", "policies about running apps"))
 	}
-	if modes[""] > 0 {
-		f.say(Gap, "It can't block anything on %s.", plural(modes[""], "node", "nodes"))
+	if weak > 0 {
+		f.say(Gap, "It can't block anything on %s.", plural(weak, "node", "nodes"))
 		return nil
 	}
 	open := func(ids ...string) (out []Workload) {

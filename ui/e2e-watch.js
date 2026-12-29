@@ -57,13 +57,13 @@ async function main() {
   await p.goto(url); await idle();
   await p.evaluate(() => call('remove', {})); // from a run that stopped halfway
   await p.click('.btn-main[data-do=step]'); await idle(); await next(); await next();
-  const armor = await p.evaluate(() => state.overview.kubearmor.ready);
+  const armor = await p.evaluate(() => state.overview.keeper.ready), keeper = await p.evaluate(() => state.overview.keeperName);
   await p.check('input[value=Progressive]'); await p.check('input[name=network][value=Separate]');
   if (armor) await p.check('input[name=runtime][value=Block]', { force: true });
   await next(); await next(); await p.click('[data-do=apply]'); await idle(); await next(); await next();
   await p.click('[data-do=keep]'); await idle();
   const prom = await p.evaluate(() => state.watcher.prometheus);
-  console.log(`      KubeArmor: ${armor}. Prometheus: ${JSON.stringify(prom)}`);
+  console.log(`      ${keeper}: ${armor}. Prometheus: ${JSON.stringify(prom)}`);
   let f = await facet();
   ok('a saved setup alone is only the baseline', f.level === 1 && /Nothing checks by itself/.test(JSON.stringify(f)), JSON.stringify(f));
 
@@ -94,7 +94,7 @@ async function main() {
   ok('a deleted rule gives a message', await wait('stopped working', 120) === 1, all());
   if (armor) {
     for (let i = 0; i < 5; i++) kc('exec -n frontend deployment/storefront -- sh -c id');
-    ok('five blocked shells give one message', await wait('Blocked on', 60) === 1 && /storefront in frontend: open a shell/.test(all()), all() + kc('logs -n kubearmor deployment/kubearmor-relay --tail=5'));
+    ok('five blocked shells give one message', await wait('Blocked on', 60) === 1 && /storefront in frontend: open a shell/.test(all()), all() + kc(keeper === 'Tetragon' ? 'logs -n kube-system daemonset/tetragon -c export-stdout --tail=5' : 'logs -n kubearmor deployment/kubearmor-relay --tail=5'));
   }
   // The wizard's own changes are no reason for an alarm. This also puts the deleted rule back.
   await step(1); await step(3);

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -233,7 +234,8 @@ type Overview struct {
 	Nodes      int                `json:"nodes"`
 	Workloads  int                `json:"workloads"`
 	Kyverno    Tool               `json:"kyverno"`
-	KubeArmor  Tool               `json:"kubearmor"`
+	Keeper     Tool               `json:"keeper"` // KubeArmor or Tetragon
+	KeeperName string             `json:"keeperName"`
 	Istio      bool               `json:"istio"`   // and we can work with it
 	Scanner    string             `json:"scanner"` // finds known vulnerabilities. Empty if there's none
 	Namespaces []NamespaceSummary `json:"namespaces"`
@@ -255,7 +257,7 @@ func (c *Cluster) tool(ctx context.Context, selector string) (Tool, error) {
 	}
 	image := func(s corev1.PodSpec) {
 		if t.Version == "" && len(s.Containers) > 0 {
-			i := s.Containers[0].Image
+			i := s.Containers[len(s.Containers)-1].Image // helpers come first, where there are any
 			if at := strings.LastIndex(i, ":"); at > strings.LastIndex(i, "/") && !strings.Contains(i, "@") {
 				t.Version = i[at+1:]
 			}
@@ -282,10 +284,6 @@ func (c *Cluster) kyverno(ctx context.Context) (Tool, error) {
 }
 
 const kyvernoLabels = "app.kubernetes.io/part-of=kyverno,app.kubernetes.io/component=admission-controller"
-
-func (c *Cluster) kubearmor(ctx context.Context) (Tool, error) {
-	return c.tool(ctx, "kubearmor-app=kubearmor")
-}
 
 // policyAPI reports whether the cluster serves the policy type the wizard writes.
 func (c *Cluster) policyAPI() bool { return c.serves(policyGVR) }
@@ -317,13 +315,15 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if o.Kyverno, err = c.kyverno(ctx); err != nil {
 		return nil, err
 	}
-	if o.KubeArmor, err = c.kubearmor(ctx); err != nil {
+	k, t, err := c.keeper(ctx)
+	if err != nil {
 		return nil, err
 	}
+	o.Keeper, o.KeeperName = t, k.name
 	for _, x := range []struct {
 		gvr  schema.GroupVersionResource
 		tool *Tool
-	}{{policyGVR, &o.Kyverno}, {imagePolicyGVR, &o.Kyverno}, {guardGVR, &o.KubeArmor}} {
+	}{{policyGVR, &o.Kyverno}, {imagePolicyGVR, &o.Kyverno}, {k.gvr, &o.Keeper}} {
 		if !c.serves(x.gvr) {
 			continue
 		}
@@ -493,67 +493,36 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	if slices.ContainsFunc(groups.Groups, func(g metav1.APIGroup) bool { return g.Name == "constraints.gatekeeper.sh" }) {
-		out = append(out, CheckItem{Title: "Other policy tools", Status: "warn", Detail: "Gatekeeper is installed too. Both tools will check every pod, and either one can block it."})
+	var others []string
+	for _, t := range [][2]string{{"constraints.gatekeeper.sh", "Gatekeeper"}, {"policies.kubewarden.io", "Kubewarden"}} {
+		if slices.ContainsFunc(groups.Groups, func(g metav1.APIGroup) bool { return g.Name == t[0] }) {
+			others = append(others, t[1])
+		}
+	}
+	// Kubernetes can also check pods by itself. Kyverno may write such rules for its own policies.
+	if l, err := c.kube.AdmissionregistrationV1().ValidatingAdmissionPolicies().List(ctx, metav1.ListOptions{}); err == nil {
+		if n := len(slices.DeleteFunc(l.Items, func(p admissionv1.ValidatingAdmissionPolicy) bool {
+			return p.Labels["app.kubernetes.io/managed-by"] == "kyverno" || !aboutPods(p)
+		})); n > 0 {
+			others = append(others, plural(n, "policy of Kubernetes itself", "policies of Kubernetes itself"))
+		}
+	}
+	if len(others) > 0 {
+		out = append(out, CheckItem{Title: "Other rules", Status: "warn", Detail: "Also here: " + strings.Join(others, ", ") + ". They work next to Kyverno. A pod only starts if everyone allows it, and DiamondKube can't see what those others refuse."})
 	} else {
-		out = append(out, CheckItem{Title: "Other policy tools", Status: "pass", Detail: "Gatekeeper is not installed."})
+		out = append(out, CheckItem{Title: "Other rules", Status: "pass", Detail: "Nothing besides Kyverno decides which pods may start."})
 	}
 
-	a, err := c.checkKubeArmor(ctx)
+	a, err := c.checkKeeper(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return append(append(out, a...), net), nil
 }
 
-const installKubeArmor = "helm install kubearmor-operator kubearmor-operator --repo https://kubearmor.github.io/charts --namespace kubearmor --create-namespace --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true"
-
-const allowAlerts = "kubectl patch kubearmorconfig kubearmor-default -n kubearmor --type merge -p '{\"spec\":{\"enableStdOutAlerts\":true}}'"
-
-// checkKubeArmor looks at the optional protection for running apps.
-func (c *Cluster) checkKubeArmor(ctx context.Context) ([]CheckItem, error) {
-	item := func(status, detail, help string) []CheckItem {
-		return []CheckItem{{Title: "KubeArmor (optional)", Status: status, Detail: detail, Help: help}}
-	}
-	t, err := c.kubearmor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !t.Installed && !c.guardAPI() {
-		return item("unknown", "Not installed. You only need it to protect apps while they run. It loads a monitor on every node, so try it on a test cluster first.", installKubeArmor), nil
-	}
-	if !t.Ready || !c.guardAPI() {
-		return item("warn", "Installed, but not running yet. Without it, you can still use every other step.", ""), nil
-	}
-	modes, err := c.enforcers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []CheckItem
-	switch {
-	case modes[""] > 0:
-		out = item("warn", fmt.Sprintf("Version %s is running, but it can't block anything on %d of your nodes.", t.Version, modes[""]), "")
-	case modes["apparmor"] > 0:
-		out = item("warn", "Version "+t.Version+" is running with AppArmor. Apps that started before KubeArmor aren't protected until you restart them.", "")
-	default:
-		out = item("pass", "Version "+t.Version+" is running, and can block on every node.", "")
-	}
-	for _, p := range [][3]string{{"create", guardGVR.Group, guardGVR.Resource}, {"update", guardGVR.Group, guardGVR.Resource}, {"delete", guardGVR.Group, guardGVR.Resource}} {
-		ok, err := c.can(ctx, p[0], p[1], p[2])
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return append(out, CheckItem{Title: "KubeArmor permissions", Status: "warn", Detail: "You are not allowed to " + p[0] + " KubeArmor policies, so leave runtime protection off."}), nil
-		}
-	}
-	on, err := c.alertsOn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !on {
-		out = append(out, CheckItem{Title: "KubeArmor alerts", Status: "warn", Help: allowAlerts,
-			Detail: "They aren't written to its log, so the wizard can't see what apps really do or confirm what stopped a test. This turns them on:"})
-	}
-	return out, nil
+// aboutPods tells whether one of Kubernetes' own policies looks at new pods.
+func aboutPods(p admissionv1.ValidatingAdmissionPolicy) bool {
+	return p.Spec.MatchConstraints != nil && slices.ContainsFunc(p.Spec.MatchConstraints.ResourceRules, func(r admissionv1.NamedRuleWithOperations) bool {
+		return (slices.Contains(r.APIGroups, "") || slices.Contains(r.APIGroups, "*")) && (slices.Contains(r.Resources, "pods") || slices.Contains(r.Resources, "*"))
+	})
 }

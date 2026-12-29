@@ -45,7 +45,7 @@ func (w *Watcher) measure() {
 	}
 	about("diamondkube_messages_waiting", "Messages that couldn't be sent yet.")
 	fmt.Fprintf(b, "diamondkube_messages_waiting %d\n", len(n.Waiting))
-	about("diamondkube_attack_last_timestamp_seconds", "When KubeArmor last saw this, by app and attack.")
+	about("diamondkube_attack_last_timestamp_seconds", "When KubeArmor or Tetragon last saw this, by app and attack.")
 	for _, id := range slices.Sorted(maps.Keys(n.Attacks)) {
 		if x := n.Attacks[id]; !x.Test {
 			fmt.Fprintf(b, "diamondkube_attack_last_timestamp_seconds{app=%s,attack=%s,stopped=\"%t\"} %d\n", label(x.Where), label(x.What), x.Stopped, at(x.Last))

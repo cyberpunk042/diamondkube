@@ -17,7 +17,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	mail "github.com/cyberpunk042/diamondkube/internal/alert"
 )
@@ -55,6 +54,7 @@ type attack struct {
 	Where   string    `json:"where"`
 	What    string    `json:"what"`
 	Program string    `json:"program"`
+	By      string    `json:"by,omitempty"` // the tool that saw it. Empty means KubeArmor, in notes of older versions
 	Stopped bool      `json:"stopped"`
 	Test    bool      `json:"test,omitempty"` // it came while DiamondKube ran its own
 	Last    time.Time `json:"last"`
@@ -65,7 +65,7 @@ type attack struct {
 type Notes struct {
 	Started  time.Time           `json:"started"`
 	Checked  time.Time           `json:"checked"` // the last check that worked
-	Alerts   time.Time           `json:"alerts"`  // KubeArmor's alerts are read up to here
+	Alerts   time.Time           `json:"alerts"`  // alerts about running apps are read up to here
 	Summary  time.Time           `json:"summary"`
 	Through  []string            `json:"through"` // how it tells people
 	Policies int                 `json:"policies"`
@@ -196,7 +196,7 @@ func (n *Notes) failed(now time.Time, cluster string, err error) {
 	}
 }
 
-// attacked adds what KubeArmor saw. Only the first of each kind is urgent. Our own test attacks are
+// attacked adds what KubeArmor or Tetragon saw. Only the first of each kind is urgent. Our own test attacks are
 // kept apart, so that they never hide a real one.
 func (n *Notes) attacked(now time.Time, cluster string, as []alert, ours func(alert) bool) {
 	var fresh []mail.Item
@@ -224,13 +224,13 @@ func (n *Notes) attacked(now time.Time, cluster string, as []alert, ours func(al
 				if x != nil {
 					old = x.Count
 				}
-				x = &attack{Where: app + " in " + a.NamespaceName, What: g.Attack, Program: a.ProcessName, Stopped: stopped, Test: test, Count: old}
+				x = &attack{Where: app + " in " + a.NamespaceName, What: g.Attack, Program: a.ProcessName, By: a.by, Stopped: stopped, Test: test, Count: old}
 				n.Attacks[id] = x
 			}
 			x.Last = now
 			x.Count++
 			if first && stopped && !test {
-				fresh = append(fresh, mail.Item{Title: x.Where + ": " + lower(x.What), Detail: "KubeArmor stopped it. Program: " + x.Program})
+				fresh = append(fresh, mail.Item{Title: x.Where + ": " + lower(x.What), Detail: cmp.Or(x.By, kubeArmor.name) + " stopped it. Program: " + x.Program})
 			}
 		}
 	}
@@ -268,9 +268,10 @@ func (n *Notes) summarize(now time.Time, cluster string, hello bool) {
 	for _, id := range slices.Sorted(maps.Keys(n.Attacks)) {
 		x := n.Attacks[id]
 		if x.Count > 0 {
-			did := "KubeArmor stopped it "
+			by := cmp.Or(x.By, kubeArmor.name)
+			did := by + " stopped it "
 			if !x.Stopped {
-				did = "KubeArmor only watches this, and saw it "
+				did = by + " only watches this, and saw it "
 			}
 			if x.Test {
 				did = "During DiamondKube's own test. " + did
@@ -439,11 +440,11 @@ func (w *Watcher) check(ctx context.Context, full bool) error {
 		if err != nil {
 			return nil, err
 		}
-		if full && slices.ContainsFunc(r.policies(), func(o *unstructured.Unstructured) bool { return o.GetKind() == "KubeArmorPolicy" }) {
-			if on, err := w.Cluster.alertsOn(ctx); err != nil {
+		if k := keptBy(r.policies()); full && k != nil {
+			if on, err := w.Cluster.alertsOn(ctx, k); err != nil {
 				return nil, err
 			} else if !on {
-				v.add(Unsure, "Blocked attacks can't be seen", "KubeArmor's relay doesn't write its alerts where DiamondKube can read them. Step 2 of the wizard shows how to turn that on.")
+				v.add(Unsure, "Blocked attacks can't be seen", k.name+" doesn't write its alerts where DiamondKube can read them. Step 2 of the wizard shows how to turn that on.")
 			}
 		}
 		if full && r.Answers.refusesExploited() && w.Refresh {
@@ -478,17 +479,14 @@ func (w *Watcher) check(ctx context.Context, full bool) error {
 	return nil
 }
 
-// alerts reads what KubeArmor saw since the last time, and a little before, in case a line was late.
+// alerts reads what KubeArmor or Tetragon saw since the last time, and a little before, in case a line was late.
 func (w *Watcher) alerts(ctx context.Context) {
 	const late = 10 * time.Second
-	if !w.Cluster.guardAPI() {
-		return
-	}
 	now := time.Now()
 	as, err := w.Cluster.alerts(ctx, min(now.Sub(w.notes.Alerts), day)+late)
 	if err != nil { // the full check says so
 		if !errors.Is(err, errNoAlerts) && ctx.Err() == nil {
-			w.Log("KubeArmor's alerts can't be read: " + err.Error())
+			w.Log(err.Error())
 		}
 		return
 	}

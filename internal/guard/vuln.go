@@ -518,12 +518,9 @@ func day0(t time.Time) string { return t.UTC().Format("2 January 2006") }
 
 // stops lists, for each app, what would hold back an attacker who used a hole in it.
 func (c *Cluster) stops(ctx context.Context, ws []Workload) ([][]string, error) {
-	block, deny := map[string]bool{}, map[string]bool{}
-	if _, err := c.each(ctx, guardGVR, func(o unstructured.Unstructured) {
-		if a, _, _ := unstructured.NestedString(o.Object, "spec", "action"); ours(&o) && a == "Block" {
-			block[o.GetNamespace()+"/"+o.GetName()] = true
-		}
-	}); err != nil {
+	deny := map[string]bool{}
+	block, _, err := c.guarded(ctx, ws)
+	if err != nil {
 		return nil, err
 	}
 	for _, gvr := range []schema.GroupVersionResource{networkGVR, ciliumGVR} {
@@ -539,7 +536,7 @@ func (c *Cluster) stops(ctx context.Context, ws []Workload) ([][]string, error) 
 	for i, w := range ws {
 		for _, g := range Guards {
 			if block[w.Namespace+"/"+guardName(g, w)] {
-				out[i] = append(out[i], "KubeArmor blocks this: "+lower(g.Attack))
+				out[i] = append(out[i], "This is blocked while it runs: "+lower(g.Attack))
 			}
 		}
 		if deny[w.Namespace] {

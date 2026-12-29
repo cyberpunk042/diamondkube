@@ -45,8 +45,8 @@ var (
 	clusterSpaces = append(slices.Clone(systemNamespaces), "gatekeeper-system", "istio-system", "longhorn-system", "metallb-system", "nirmata", "rook-ceph", "tigera-operator")
 	// The usual homes of tools. They get limits, but only once we can see what they need. Closing
 	// one the moment it's created would break the installation.
-	toolSpaces = []string{"argocd", "cert-manager", "diamondkube", "external-dns", "external-secrets", "flux-system", "hashicorp-vault", "ingress-nginx", "keda",
-		"monitoring", "sealed-secrets", "traefik", "trivy-system", "vault", "vault-secrets-operator-system", "velero"}
+	toolSpaces = []string{"argocd", "cert-manager", "diamondkube", "envoy-gateway-system", "external-dns", "external-secrets", "flux-system", "haproxy-controller",
+		"hashicorp-vault", "ingress-nginx", "keda", "kong", "monitoring", "nginx-gateway", "nginx-ingress", "projectcontour", "sealed-secrets", "traefik", "trivy-system", "vault", "vault-secrets-operator-system", "velero"}
 	clusterPrefixes = []string{"calico-", "cilium", "gke-", "gmp-", "kube-", "linkerd", "openshift-"}
 )
 

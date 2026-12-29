@@ -41,6 +41,7 @@ func TestCalico(t *testing.T) {
 		}
 		s := str(p.policies[i].Object, "spec", "namespaceSelector")
 		list, _, _ := strings.Cut(s, "}")
+		list += str(p.policies[i].Object, "spec", "selector") // the names that don't fit in the first
 		for ns, open := range map[string]bool{"longhorn-system": true, "vault": true, "shop": false, "cert-manager": false, "wide": name == refuseOut} {
 			if strings.Contains(list, `"`+ns+`"`) != open {
 				t.Errorf("%s: %s open should be %v: %s", name, ns, open, list)

@@ -56,7 +56,7 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, routeGVR, ingressGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, routeGVR, ingressGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -134,12 +134,12 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		return nil, nil, errNoScanner
 	}
 	if p.Choices.Runtime != RuntimeOff {
-		a, err := c.kubearmor(ctx)
+		k, t, err := c.keeper(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		if !a.Ready || !c.guardAPI() {
-			return nil, nil, errors.New("KubeArmor isn't ready. See step 2, or turn off runtime protection in step 3")
+		if !t.Ready {
+			return nil, nil, errors.New(k.name + " isn't ready. See step 2, or turn off runtime protection in step 3")
 		}
 	}
 	emit(Event{"ok", "The cluster still matches your preview.", 10})
@@ -261,6 +261,12 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.waitReady(ctx, p.policies); err != nil {
 		return fail(err)
 	}
+	if k := keptBy(p.policies); k == tetragon {
+		emit(Event{"info", "Waiting for Tetragon to load its policies on every node…", 77})
+		if err := c.waitKept(ctx, p.policies); err != nil {
+			return fail(err)
+		}
+	}
 	if err := c.ciliumTook(ctx, p.policies); err != nil {
 		return fail(err)
 	}
@@ -318,8 +324,11 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		}
 	}
 	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]+n["GeneratingPolicy"]), 100})
-	if g := n["KubeArmorPolicy"]; g > 0 {
+	if g := n[kubeArmor.kind]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
+	}
+	if g := n[tetragon.kind]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("Tetragon loaded all %d policies, on every node.", g), 100})
 	}
 	if g := n["GlobalNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", "Calico refuses everything else in every app namespace, today's and tomorrow's.", 100})
@@ -406,7 +415,7 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 	defer cancel()
 	want := map[string]string{} // policy name to its failurePolicy
 	for _, p := range ps {
-		// KubeArmor doesn't report when it has loaded a policy.
+		// For the policies about running apps, see waitKept.
 		if k := p.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" {
 			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
 		}
@@ -712,9 +721,10 @@ func together(ctx context.Context, l []*unstructured.Unstructured, f func(contex
 // that only watch the inside of an app, and for the network of a namespace that's paused or stays closed.
 func oneByOne(ctx context.Context, l []*unstructured.Unstructured, way passage, f func(context.Context, *unstructured.Unstructured) error) error {
 	free := func(o *unstructured.Unstructured) bool {
-		switch o.GetKind() {
-		case "KubeArmorPolicy":
+		if keeperOf(o) != nil {
 			return true
+		}
+		switch o.GetKind() {
 		case "NetworkPolicy", "CiliumNetworkPolicy":
 			return way.closed["network/"+o.GetNamespace()] || way.paused["NetworkPolicy/"+o.GetNamespace()+"/"+pausePolicy]
 		}

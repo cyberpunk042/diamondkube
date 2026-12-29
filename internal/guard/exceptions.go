@@ -69,11 +69,16 @@ var (
 		{name: "OpenEBS", main: []string{"openebs/"}, may: onNodes, why: "OpenEBS manages the disks of your nodes and mounts your volumes."},
 		{name: "Tigera Operator", main: []string{"tigera/operator", "calico/operator"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It installs Calico, so it has to work before there is a network."},
 		{name: "Calico", main: []string{"calico/", "mirrored-calico-"}, may: onNodes, why: "Calico is your cluster's network, and sets it up on each node."},
+		{name: "Tetragon", main: []string{"cilium/tetragon", "cilium/tetragon-", "cilium/hubble-export-stdout"}, may: onNodes, why: "Tetragon watches and limits running apps from inside each node."},
 		{name: "Cilium", main: []string{"cilium/"}, may: onNodes, why: "Cilium is your cluster's network, and sets it up on each node."},
+		{name: "Antrea", main: []string{"antrea/"}, may: onNodes, why: "Antrea is your cluster's network, and sets it up on each node."},
+		{name: "Flannel", main: []string{"flannel-io/flannel"}, may: onNodes, why: "Flannel is your cluster's network, and sets it up on each node."},
 		{name: "MetalLB", main: []string{"metallb/speaker"}, may: []string{"no-host-access", "no-root", "no-privilege-gain", "read-only-files"}, why: "MetalLB answers for your public addresses on the node's own network."},
 		{name: "Istio", main: []string{"/install-cni", "/ztunnel"}, may: onNodes, why: "This part of Istio directs the traffic of every app on its node."},
 		{name: "Linkerd", main: []string{"linkerd/cni-plugin"}, may: onNodes, why: "This part of Linkerd sets up the network on each node."},
 		{name: "Falco", main: []string{"falcosecurity/"}, may: onNodes, why: "Falco watches everything that happens on a node."},
+		{name: "Tracee", main: []string{"aquasec/tracee"}, may: onNodes, why: "Tracee watches everything that happens on a node."},
+		{name: "NeuVector", main: []string{"neuvector/"}, may: onNodes, why: "NeuVector watches and limits running apps on each node."},
 		{name: "Node exporter", main: []string{"prometheus/node-exporter"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It measures the node itself."},
 		{name: "Datadog", main: []string{"datadog/agent", "datadog/system-probe"}, may: onNodes, why: "The Datadog agent measures the node itself."},
 		{name: "Velero", main: []string{"velero/velero"}, may: onDisks, why: "Velero copies the files of your volumes from the node."},
@@ -175,7 +180,8 @@ func usual(image string) bool {
 	}
 	owner, _, _ := strings.Cut(path, "/")
 	return slices.Contains([]string{"longhornio", "rancher", "rook", "ceph", "cephcsi", "openebs", "tigera", "calico", "cilium", "metallb", "istio", "istio-release", "release", "linkerd",
-		"falcosecurity", "prometheus", "datadog", "velero", "nvidia", "kubereboot", "grafana", "fluent", "beats", "timberio"}, owner)
+		"falcosecurity", "prometheus", "datadog", "velero", "nvidia", "kubereboot", "grafana", "fluent", "beats", "timberio",
+		"antrea", "flannel-io", "aquasec", "neuvector"}, owner)
 }
 
 // toolExceptions works out what the tools on the nodes need. broken holds the rules each app breaks.

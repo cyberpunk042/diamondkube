@@ -94,7 +94,7 @@ function connect() {
     t.installed ? count(t.policies, 'policy', 'policies') : 'Nothing found', t.ready ? 'text-emerald-400' : 'text-amber-400');
   return heading(`We found ${count(o.workloads, 'app')} in ${count(o.namespaces.length, 'namespace')}`, 'This only read your cluster. Nothing was changed.', chip('green', 'Connected'))
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">${tile('Kubernetes', o.version, count(o.nodes, 'node'))}
-      ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool('KubeArmor', o.kubearmor)}</div>
+      ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool(o.keeper.installed ? o.keeperName : 'KubeArmor or Tetragon', o.keeper)}</div>
     ${state.file?.answers ? `<p class="mb-6 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-100 break-words">Step 3 starts with your answers from <span class="font-mono">${esc(state.file.path)}</span>.</p>` : ''}
     ${state.file?.problem ? `<p class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">Your saved answers weren’t used: ${esc(state.file.problem)}</p>` : ''}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">Namespaces</h3>
@@ -117,7 +117,7 @@ function check() {
 }
 
 function choose() {
-  const armor = state.overview.kubearmor.ready, istio = state.overview.istio;
+  const armor = state.overview.keeper.ready, keeper = state.overview.keeperName, istio = state.overview.istio;
   const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
@@ -133,9 +133,9 @@ function choose() {
       ['Enforce', 'Block now', 'Blocks every problem, in every app namespace.']])
     + group('runtime', 'Protect apps while they run?', [
       ['Off', 'Off', 'Only checks apps when they start.'],
-      ['Watch', 'Watch first', 'KubeArmor records risky actions, such as opening a shell. Blocks nothing.'],
-      ['Block', 'Block', 'KubeArmor blocks them, except where we see signs that the app needs them.']], !armor && state.choices.runtime === 'Off')
-    + (armor ? '' : '<p class="text-sm text-slate-400 -mt-4 mb-7">This needs KubeArmor, which isn’t running here. Step 2 shows how to install it.</p>')
+      ['Watch', 'Watch first', `${keeper} records risky actions, such as opening a shell. Blocks nothing.`],
+      ['Block', 'Block', `${keeper} blocks them, except where we see signs that the app needs them.`]], !armor && state.choices.runtime === 'Off')
+    + (armor ? '' : '<p class="text-sm text-slate-400 -mt-4 mb-7">This needs KubeArmor or Tetragon, and neither is running here. Step 2 shows how to install it.</p>')
     + group('network', 'Who may apps talk to?', [
       ['Off', 'Off', 'Adds no limits.'],
       ['Cloud', NETWORK.Cloud, 'Apps can’t ask your cloud provider for the node’s credentials.'],
@@ -195,7 +195,7 @@ const answers = () => ({ ...state.choices, signKey: state.signer === 'key' ? sta
 function running(w) {
   if (state.choices.runtime === 'Off') return '';
   const title = '<h3 class="label mt-6 pt-5 border-t border-slate-800">While it runs</h3>';
-  if (!w.runtime) return title + '<p class="text-sm text-slate-400 mt-3">KubeArmor can’t protect this app, because its pods have no labels to find them by.</p>';
+  if (!w.runtime) return title + '<p class="text-sm text-slate-400 mt-3">Nothing can protect this app while it runs, because its pods have no labels to find them by.</p>';
   return title + '<div>' + w.runtime.map(g => `<div class="py-3 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
     <h4 class="font-semibold text-sm">${esc(guard(g.guard).title)}</h4>${g.mode === 'Block' ? chip('green', 'Enforced') : chip('grey', 'Watching')}</div>
     <p class="text-sm text-slate-400 mt-1">${esc(g.why || guard(g.guard).why)}</p></div>`).join('') + '</div>';
@@ -430,7 +430,7 @@ function apply() {
   if (!p) return '';
   const done = state.applied === p.digest;
   const color = { ok: 'text-emerald-400', error: 'text-rose-300', info: 'text-slate-300' };
-  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ' KubeArmor starts within seconds.') + (state.choices.network === 'Off' ? '' : ' The network limits are on too.') + (state.choices.mesh === 'Off' ? '' : ' So are Istio’s rules.')
+  return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ` ${state.overview.keeperName} starts within seconds.`) + (state.choices.network === 'Off' ? '' : ' The network limits are on too.') + (state.choices.mesh === 'Off' ? '' : ' So are Istio’s rules.')
       : blockedNow() ? `${count(blockedNow(), 'app')} would be blocked the next time a pod starts.` : p.blocked ? `${count(p.blocked, 'app')} would be blocked later. The preview shows from which day.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
     + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
       ${state.canUndo ? '<button data-do="undo" class="btn-risk">Undo</button>' : ''}<button data-do="yaml" class="btn-soft">View YAML</button></div>
@@ -456,7 +456,7 @@ function prove() {
 function proveRuntime() {
   const top = '<div class="mt-10 pt-8 border-t border-slate-800">', mode = state.choices.runtime;
   if (mode !== 'Block') return top + heading('What about someone inside a running app?', mode === 'Off' ? 'Not tested. Protection for running apps is off. You can change that in step 3.'
-    : 'Not tested. KubeArmor is only watching, so nothing would be blocked. Come back to step 4 later to see what it recorded.') + '</div>';
+    : 'Not tested. The limits only watch, so nothing would be blocked. Come back to step 4 later to see what it recorded.') + '</div>';
   return top + heading('Would it stop someone inside a running app?', 'This runs a few harmless commands inside one pod of each protected app, such as opening a shell and copying a small tool to /tmp. The copy is deleted afterwards.',
     `<button data-do="proveRuntime" class="btn-main">${state.runtimeProof ? 'Run again' : 'Test my running apps'}</button>`)
     + byApp(state.runtimeProof, 'No app has a blocking limit, so there was nothing to test.') + '</div>';

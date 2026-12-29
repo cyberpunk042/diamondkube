@@ -50,6 +50,7 @@ var systemParts = []systemPart{
 	{"KubeArmor's controller", [2]string{"kubearmor-app", "kubearmor-controller"}, []string{needAPI}, nil},
 	{"KubeArmor's relay", [2]string{"kubearmor-app", "kubearmor-relay"}, []string{needAPI, needNodes}, []int32{32767}},
 	{"KubeArmor's node check", [2]string{"kubearmor-app", "kubearmor-snitch"}, []string{needAPI}, nil},
+	{"Tetragon's operator", [2]string{"app.kubernetes.io/name", "tetragon-operator"}, []string{needAPI}, nil},
 	{"Istio's control plane", [2]string{"app", "istiod"}, []string{needAPI}, nil},
 	{"Istio's node agent", [2]string{"k8s-app", "istio-cni-node"}, []string{needAPI}, nil},
 	{"Istio's ztunnel", [2]string{"app", "ztunnel"}, []string{}, nil},

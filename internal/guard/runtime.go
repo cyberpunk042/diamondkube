@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/remotecommand"
@@ -35,33 +36,37 @@ const (
 	RuntimeBlock = "Block"
 )
 
-// Guard is one limit on what a running app may do, enforced by KubeArmor.
+// Guard is one limit on what a running app may do. KubeArmor or Tetragon keeps it.
 type Guard struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Why      string `json:"why"`
 	Attack   string `json:"attack"`
 	severity int64
-	spec     map[string]any
+	// One of these says what the app may not do.
+	programs []string // start these, in any folder
+	folders  []string // start anything from these folders
+	reads    []string // open files in these folders
 	// conflict explains why the app's own definition suggests it needs this, or returns "".
 	conflict func(pod map[string]any) string
 }
 
-// named matches programs by file name, in any folder.
-func named(names ...string) []any {
-	var out []any
-	for _, n := range names {
-		out = append(out, map[string]any{"execname": n})
+// armor writes what the guard is about in KubeArmor's words.
+func (g Guard) armor() map[string]any {
+	var paths, folders []any
+	for _, n := range g.programs {
+		paths = append(paths, map[string]any{"execname": n})
 	}
-	return out
-}
-
-func directories(names ...string) []any {
-	var out []any
-	for _, n := range names {
-		out = append(out, map[string]any{"dir": n, "recursive": true})
+	for _, n := range slices.Concat(g.folders, g.reads) {
+		folders = append(folders, map[string]any{"dir": n, "recursive": true})
 	}
-	return out
+	switch {
+	case len(g.programs) > 0:
+		return map[string]any{"process": map[string]any{"matchPaths": paths}}
+	case len(g.folders) > 0:
+		return map[string]any{"process": map[string]any{"matchDirectories": folders}}
+	}
+	return map[string]any{"file": map[string]any{"matchDirectories": folders}}
 }
 
 var (
@@ -76,9 +81,8 @@ var Guards = []Guard{
 	{
 		ID: "no-credentials", Title: "Nothing reads the app's Kubernetes credentials", Attack: "Read the app's Kubernetes credentials",
 		Why: "Stolen credentials let an attacker talk to your cluster.", severity: 9,
-		spec: map[string]any{"file": map[string]any{"matchDirectories": directories(
-			// /var/run is a link to /run in most images, but not in small ones such as BusyBox.
-			"/run/secrets/kubernetes.io/serviceaccount/", "/var/run/secrets/kubernetes.io/serviceaccount/")}},
+		// /var/run is a link to /run in most images, but not in small ones such as BusyBox.
+		reads: []string{"/run/secrets/kubernetes.io/serviceaccount/", "/var/run/secrets/kubernetes.io/serviceaccount/"},
 		conflict: func(pod map[string]any) string {
 			spec, _ := pod["spec"].(map[string]any)
 			if mounts, set := spec["automountServiceAccountToken"].(bool); set && !mounts {
@@ -93,7 +97,7 @@ var Guards = []Guard{
 	{
 		ID: "no-dropped-tools", Title: "Nothing runs from temporary folders", Attack: "Drop a tool and run it",
 		Why: "Attackers often save their tools there, then start them.", severity: 8,
-		spec: map[string]any{"process": map[string]any{"matchDirectories": directories("/tmp/", "/var/tmp/", "/dev/shm/")}},
+		folders: []string{"/tmp/", "/var/tmp/", "/dev/shm/"},
 		conflict: func(pod map[string]any) string {
 			for _, c := range commands(pod) {
 				if len(c) > 0 && (strings.HasPrefix(c[0], "/tmp/") || strings.HasPrefix(c[0], "/var/tmp/") || strings.HasPrefix(c[0], "/dev/shm/")) {
@@ -106,7 +110,7 @@ var Guards = []Guard{
 	{
 		ID: "no-shell", Title: "Nobody opens a shell", Attack: "Open a shell",
 		Why: "A shell is the usual first step after a break-in. This also stops kubectl exec with a shell.", severity: 7,
-		spec: map[string]any{"process": map[string]any{"matchPaths": named("sh", "bash", "dash", "ash", "zsh", "ksh")}},
+		programs: []string{"sh", "bash", "dash", "ash", "zsh", "ksh"},
 		conflict: func(pod map[string]any) string {
 			for _, c := range commands(pod) {
 				for i, word := range c {
@@ -127,7 +131,7 @@ var Guards = []Guard{
 	{
 		ID: "no-package-managers", Title: "Nobody installs packages", Attack: "Start the package manager",
 		Why: "A running app shouldn't install software. Attackers do.", severity: 6,
-		spec: map[string]any{"process": map[string]any{"matchPaths": named("apt", "apt-get", "dpkg", "apk", "yum", "dnf", "microdnf", "rpm")}},
+		programs: []string{"apt", "apt-get", "dpkg", "apk", "yum", "dnf", "microdnf", "rpm"},
 		conflict: func(pod map[string]any) string {
 			for _, c := range commands(pod) {
 				if m := packageWord.FindStringSubmatch(strings.Join(c, " ")); m != nil {
@@ -176,9 +180,12 @@ type GuardResult struct {
 	Why   string `json:"why,omitempty"`
 }
 
-// Seen maps a guard policy ("namespace/name") to what KubeArmor saw while only watching.
+// Seen maps a guard ("namespace/name", see guardName) to what a tool saw the app do while only watching,
+// as a sentence.
 type Seen map[string]string
 
+// guardName names one guard on one app. KubeArmor's policies have this name. Alerts and proofs use it for
+// every tool.
 func guardName(g Guard, w Workload) string {
 	n := policyPrefix + g.ID + "-" + strings.ToLower(w.Kind) + "-" + w.Name
 	if len(n) > 253 {
@@ -188,22 +195,16 @@ func guardName(g Guard, w Workload) string {
 	return n
 }
 
-// guardsFor works out the guards for one app. Without labels, KubeArmor can't pick out its pods.
-func guardsFor(w Workload, c Choices, seen Seen) ([]GuardResult, []*unstructured.Unstructured) {
+// guardsFor works out the guards for one app. Without labels, nothing can pick out its pods.
+func guardsFor(w Workload, c Choices, seen Seen) []GuardResult {
 	if len(w.Selector) == 0 || c.Runtime == RuntimeOff {
-		return nil, nil
-	}
-	selector := map[string]any{}
-	for k, v := range w.Selector {
-		selector[k] = v
+		return nil
 	}
 	var out []GuardResult
-	var ps []*unstructured.Unstructured
 	for _, g := range Guards {
-		name := guardName(g, w)
 		r := GuardResult{Guard: g.ID, Mode: RuntimeBlock}
-		if used := seen[w.Namespace+"/"+name]; used != "" {
-			r.Mode, r.Why = RuntimeWatch, "KubeArmor saw the app do this: "+used
+		if used := seen[w.Namespace+"/"+guardName(g, w)]; used != "" {
+			r.Mode, r.Why = RuntimeWatch, used
 		} else if t := nodeToolOf(w); t != nil {
 			r.Mode, r.Why = RuntimeWatch, t.why+" Blocking part of that could stop your other apps too."
 		} else if r.Why = g.conflict(w.Pod); r.Why != "" {
@@ -214,27 +215,41 @@ func guardsFor(w Workload, c Choices, seen Seen) ([]GuardResult, []*unstructured
 		if c.Runtime == RuntimeWatch {
 			r.Mode = RuntimeWatch
 		}
-		action := "Block"
-		if r.Mode == RuntimeWatch {
-			action = "Audit"
-		}
-		spec := map[string]any{"severity": g.severity, "message": g.Attack, "action": action,
-			"selector": map[string]any{"matchLabels": selector}}
-		for k, v := range g.spec {
-			spec[k] = v
-		}
 		out = append(out, r)
-		ps = append(ps, &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": guardGVR.GroupVersion().String(), "kind": "KubeArmorPolicy",
-			"metadata": map[string]any{"name": name, "namespace": w.Namespace, "labels": map[string]any{managedByLabel: managedBy}},
-			"spec":     spec,
-		}})
 	}
-	return out, ps
+	return out
 }
 
-// guardAPI reports whether the cluster accepts KubeArmor policies.
-func (c *Cluster) guardAPI() bool { return c.serves(guardGVR) }
+// armorPolicies writes KubeArmor's policies: one for each guard on each app.
+func armorPolicies(ws []Workload, guards [][]GuardResult) []*unstructured.Unstructured {
+	var out []*unstructured.Unstructured
+	for i, w := range ws {
+		selector := map[string]any{}
+		for k, v := range w.Selector {
+			selector[k] = v
+		}
+		for _, r := range guards[i] {
+			g, action := guardByID(r.Guard), "Block"
+			if r.Mode == RuntimeWatch {
+				action = "Audit"
+			}
+			spec := g.armor()
+			spec["severity"], spec["message"], spec["action"] = g.severity, g.Attack, action
+			spec["selector"] = map[string]any{"matchLabels": runtime.DeepCopyJSON(selector)}
+			out = append(out, &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": guardGVR.GroupVersion().String(), "kind": "KubeArmorPolicy",
+				"metadata": map[string]any{"name": guardName(g, w), "namespace": w.Namespace, "labels": map[string]any{managedByLabel: managedBy}},
+				"spec":     spec,
+			}})
+		}
+	}
+	return out
+}
+
+// armorGuards reads one of KubeArmor's policies back. Its name says which app and guard it's for.
+func armorGuards(o *unstructured.Unstructured, _ []Workload) map[string]bool {
+	return map[string]bool{o.GetNamespace() + "/" + o.GetName(): str(o.Object, "spec", "action") == "Block"}
+}
 
 // enforcers counts nodes by how KubeArmor can block there: "bpf", "apparmor", or "" for not at all.
 func (c *Cluster) enforcers(ctx context.Context) (map[string]int, error) {
@@ -257,18 +272,19 @@ type alert struct {
 	NamespaceName, PolicyName, Action, ProcessName, Resource, UpdatedTime string
 
 	id [sha256.Size]byte // the same line gives the same one
+	by string            // the tool that saw it
 }
 
-var errNoAlerts = errors.New("KubeArmor's alerts can't be read")
+var errNoAlerts = errors.New("the alerts about running apps can't be read")
 
-// alerts reads KubeArmor's alerts about this wizard's policies from its relay.
-func (c *Cluster) alerts(ctx context.Context, since time.Duration) ([]alert, error) {
+// armorAlerts reads KubeArmor's alerts about this wizard's policies from its relay.
+func (c *Cluster) armorAlerts(ctx context.Context, since time.Duration) ([]alert, error) {
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: "kubearmor-app=kubearmor-relay"})
 	if err != nil {
 		return nil, err
 	}
 	if len(pods.Items) == 0 {
-		return nil, errNoAlerts
+		return nil, fmt.Errorf("%w: KubeArmor's relay isn't running", errNoAlerts)
 	}
 	var out []alert
 	for _, p := range pods.Items {
@@ -291,7 +307,7 @@ func (c *Cluster) alerts(ctx context.Context, since time.Duration) ([]alert, err
 			}
 			var a alert
 			if json.Unmarshal(s.Bytes()[i:], &a) == nil {
-				a.id = sha256.Sum256(s.Bytes()[i:])
+				a.id, a.by = sha256.Sum256(s.Bytes()[i:]), kubeArmor.name
 				out = append(out, a)
 			}
 		}
@@ -302,8 +318,8 @@ func (c *Cluster) alerts(ctx context.Context, since time.Duration) ([]alert, err
 	return out, nil
 }
 
-// alertsOn reports whether KubeArmor writes its alerts where the wizard can read them.
-func (c *Cluster) alertsOn(ctx context.Context) (bool, error) {
+// armorAlertsOn reports whether KubeArmor writes its alerts where the wizard can read them.
+func (c *Cluster) armorAlertsOn(ctx context.Context) (bool, error) {
 	l, err := c.kube.AppsV1().Deployments("").List(ctx, metav1.ListOptions{LabelSelector: "kubearmor-app=kubearmor-relay"})
 	if err != nil {
 		return false, err
@@ -320,12 +336,9 @@ func (c *Cluster) alertsOn(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-// Seen lists what KubeArmor saw apps do that a watching guard would have blocked.
+// Seen lists what KubeArmor or Tetragon saw apps do that a watching guard would have blocked.
 func (c *Cluster) Seen(ctx context.Context) (Seen, error) {
 	out := Seen{}
-	if !c.guardAPI() {
-		return out, nil
-	}
 	as, err := c.alerts(ctx, 0)
 	if errors.Is(err, errNoAlerts) {
 		return out, nil // the check step tells the person about this
@@ -342,7 +355,7 @@ func (c *Cluster) Seen(ctx context.Context) (Seen, error) {
 			what += " read its credentials"
 		}
 		for _, n := range strings.Split(a.PolicyName, ",") {
-			out[a.NamespaceName+"/"+n] = what
+			out[a.NamespaceName+"/"+n] = a.by + " saw the app do this: " + what
 		}
 	}
 	return out, nil
@@ -353,23 +366,18 @@ const maxTestedApps = 20
 // ProveRuntime runs harmless commands inside one pod of each app that has blocking guards.
 func (c *Cluster) ProveRuntime(ctx context.Context) ([]Proof, error) {
 	out := []Proof{}
-	if !c.guardAPI() {
-		return out, nil
-	}
-	defer c.testing(ctx)()
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, err
 	}
-	l, err := c.dyn.Resource(guardGVR).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+	blocks, _, err := c.guarded(ctx, ws)
 	if err != nil {
 		return nil, err
 	}
-	blocks := map[string]bool{}
-	for _, p := range l.Items {
-		a, _, _ := unstructured.NestedString(p.Object, "spec", "action")
-		blocks[p.GetNamespace()+"/"+p.GetName()] = a == "Block"
+	if len(blocks) == 0 {
+		return out, nil
 	}
+	defer c.testing(ctx)()
 	start := time.Now()
 	var (
 		wg     sync.WaitGroup
@@ -412,7 +420,7 @@ func proof(g Guard, w Workload, outcome, detail string) Proof {
 	return Proof{Rule: g.ID, Name: g.Attack, Namespace: w.Namespace, App: w.Name, Outcome: outcome, Detail: detail, policy: guardName(g, w)}
 }
 
-// confirm looks for KubeArmor's own alert behind every refusal.
+// confirm looks for the tool's own alert behind every refusal.
 func (c *Cluster) confirm(ctx context.Context, ps []Proof, start time.Time) {
 	refused := func(p Proof) bool { return p.Outcome == "blocked" }
 	if !slices.ContainsFunc(ps, refused) {
@@ -431,21 +439,22 @@ func (c *Cluster) confirm(ctx context.Context, ps []Proof, start time.Time) {
 			if !refused(p) || p.confirmed {
 				continue
 			}
-			ps[i].confirmed = slices.ContainsFunc(as, func(a alert) bool {
+			at := slices.IndexFunc(as, func(a alert) bool {
 				return a.Action == "Block" && a.NamespaceName == p.Namespace && slices.Contains(strings.Split(a.PolicyName, ","), p.policy)
 			})
-			missing = missing || !ps[i].confirmed
+			if ps[i].confirmed = at >= 0; at >= 0 {
+				ps[i].Detail = "The app was refused, and " + as[at].by + " reported it."
+			}
+			missing = missing || at < 0
 		}
 		if !missing {
 			break
 		}
 	}
 	for i, p := range ps {
-		if refused(p) && p.confirmed {
-			ps[i].Detail = "The app was refused, and KubeArmor reported it."
-		} else if refused(p) {
+		if refused(p) && !p.confirmed {
 			ps[i].Outcome = "blocked-by-other"
-			ps[i].Detail = "The app was refused, but we found no KubeArmor alert. Something else may have stopped it."
+			ps[i].Detail = "The app was refused, but we found no alert about it. Something else may have stopped it."
 		}
 	}
 }
@@ -471,7 +480,7 @@ func (c *Cluster) attackApp(ctx context.Context, w Workload, gs []Guard) []Proof
 	var out []Proof
 	for _, g := range gs {
 		var outcome, detail string
-		// KubeArmor doesn't say when it has loaded a policy, so give a new one time to start.
+		// A tool may need some time before it follows a new policy.
 		for try := range 5 {
 			if try > 0 {
 				time.Sleep(3 * time.Second)
@@ -523,10 +532,10 @@ func (c *Cluster) attack(ctx context.Context, pod *corev1.Pod, guard string) (ou
 		switch {
 		case r.err == nil && strings.Contains(r.out, want):
 			if guard == "no-shell" {
-				return "allowed", cmd[0] + " started. In Alpine and similar images, the shell is part of BusyBox, which also runs most other commands. KubeArmor can't block one without the other."
+				return "allowed", cmd[0] + " started. In Alpine and similar images, the shell is part of BusyBox, which also runs most other commands. No tool can block one without the other."
 			}
 			return "allowed", "It worked. This guard isn't stopping it."
-		case r.denied():
+		case r.denied() || r.killed(): // KubeArmor refuses programs, and Tetragon stops them
 			refused = true
 		case r.missing():
 		default:
@@ -565,6 +574,11 @@ func shorten(s string) string {
 
 func (r execResult) denied() bool {
 	return strings.Contains(strings.ToLower(r.reason()), "permission denied")
+}
+
+// killed means that something stopped the program from outside.
+func (r execResult) killed() bool {
+	return strings.Contains(r.reason(), "exit code 137")
 }
 
 func (r execResult) missing() bool {

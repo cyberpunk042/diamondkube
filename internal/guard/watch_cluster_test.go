@@ -27,7 +27,7 @@ func TestWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	armor := os.Getenv("DIAMONDKUBE_TEST_KUBEARMOR") != ""
+	armor := os.Getenv("DIAMONDKUBE_TEST_RUNTIME") != ""
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		t.Fatal(err)

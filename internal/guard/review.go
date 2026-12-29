@@ -209,23 +209,23 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 			}
 		}
 	}
-	if uses("KubeArmorPolicy") {
-		a, err := c.kubearmor(ctx)
+	if k := keptBy(slices.Collect(maps.Values(saved))); k != nil {
+		t, err := c.keeperTool(ctx, k)
 		if err != nil {
 			return err
 		}
 		switch {
-		case !a.Installed:
-			v.add(Broken, "KubeArmor is gone", "Nothing limits what running apps do.")
-		case !a.Ready:
-			v.add(Broken, "KubeArmor isn't running on every node", "Apps on the other nodes aren't limited while they run.")
+		case !t.Installed:
+			v.add(Broken, k.name+" is gone", "Nothing limits what running apps do.")
+		case !t.Ready:
+			v.add(Broken, k.name+" isn't running on every node", "Apps on the other nodes aren't limited while they run.")
 		default:
-			modes, err := c.enforcers(ctx)
+			n, err := c.powerless(ctx, k)
 			if err != nil {
 				return err
 			}
-			if modes[""] > 0 {
-				v.add(Broken, fmt.Sprintf("KubeArmor can't block on %d of your nodes", modes[""]), "It only watches there.")
+			if n > 0 {
+				v.add(Broken, fmt.Sprintf("%s can't block on %d of your nodes", k.name, n), "It only watches there.")
 			}
 		}
 	}
@@ -244,6 +244,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 	}
 	about := describer(ws)
 	loaded := map[string]string{}
+	var tracing []*unstructured.Unstructured
 	gone := 0
 	for _, o := range r.policies() { // in the order they were applied
 		title, exists := about(o)
@@ -284,6 +285,18 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 		}
 		if k := o.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
 			loaded[o.GetName()], _, _ = unstructured.NestedString(o.Object, "spec", "failurePolicy")
+		}
+		if keeperOf(o) == tetragon {
+			tracing = append(tracing, now) // the live one says when it changed
+		}
+	}
+	if len(tracing) > 0 {
+		wrong, _, err := c.tetragonLoaded(ctx, tracing)
+		if err != nil {
+			v.add(Unsure, "Tetragon couldn't be asked whether it loaded its policies", err.Error())
+		}
+		for _, w := range wrong {
+			v.add(Broken, "Tetragon isn't using a policy", "The policy is there, but Tetragon couldn't load it, so it protects nothing. "+w+tetragonHelp(w)+" It doesn't try again by itself. Restart Tetragon once that's solved.")
 		}
 	}
 	if len(loaded) > 0 && v.Count(Broken) == 0 {
@@ -336,6 +349,26 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return t, true
 			}
 			return ns + ": " + name, false
+		case "TracingPolicyNamespaced":
+			on := tracingGuards(o, ws)
+			if len(on) == 0 {
+				return ns + ": " + name, false
+			}
+			var apps, what []string
+			for _, w := range ws {
+				for _, g := range Guards {
+					if blocks, ok := on[w.Namespace+"/"+guardName(g, w)]; ok {
+						t := lower(g.Title)
+						if !blocks {
+							t += " (only watched)"
+						}
+						apps, what = append(apps, w.Name), append(what, t)
+					}
+				}
+			}
+			slices.Sort(apps)
+			slices.Sort(what)
+			return few3(slices.Compact(apps)) + " in " + ns + ": " + strings.Join(slices.Compact(what), ", "), true
 		case "PeerAuthentication":
 			if name == strictPolicy {
 				return ns + ": calls must be encrypted", spaces[ns]
@@ -661,6 +694,14 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 	}
 	about := describer(ws)
 	told := map[string]bool{}
+	keep, was := keptBy(slices.Collect(maps.Values(saved))), map[string]*bool{} // the saved guards, and whether they block
+	for _, o := range saved {
+		if k := keeperOf(o); k != nil {
+			for g, blocks := range k.guards(o, ws) {
+				was[g] = &blocks
+			}
+		}
+	}
 	once := func(id, level, title, detail string) {
 		if !told[id] {
 			told[id] = true
@@ -704,6 +745,7 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 				once(k, Warning, "Apps in "+ns+" may be cut off from something", "What they connect to, or the address of Kubernetes or of name lookups, isn't the same as when the limits were set. Run the wizard again.")
 			}
 		case was == nil && live[k] != nil: // counted as extra
+		case keeperOf(o) == tetragon: // its policies hold many apps, so those are compared below
 		case was == nil && o.GetKind() == "KubeArmorPolicy":
 			once("app "+app, Warning, app+" isn't limited while it runs", "It's new since you saved. Run the wizard again to cover it.")
 		case was == nil && opening:
@@ -790,11 +832,13 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		}
 		for _, g := range res.Runtime {
 			at := slices.IndexFunc(Guards, func(x Guard) bool { return x.ID == g.Guard })
-			o := saved["KubeArmorPolicy/"+res.Namespace+"/"+guardName(Guards[at], ws[i])]
-			if o == nil || g.Mode != RuntimeWatch || p.Choices.Runtime != RuntimeBlock {
+			if keep == tetragon && was[res.Namespace+"/"+guardName(Guards[at], ws[i])] == nil {
+				once("app "+res.Name+" in "+res.Namespace, Warning, res.Name+" in "+res.Namespace+" isn't limited while it runs", "It's new since you saved, or its labels changed. Run the wizard again to cover it.")
+			}
+			if g.Mode != RuntimeWatch || p.Choices.Runtime != RuntimeBlock {
 				continue
 			}
-			if a, _, _ := unstructured.NestedString(o.Object, "spec", "action"); a == "Block" {
+			if b := was[res.Namespace+"/"+guardName(Guards[at], ws[i])]; b != nil && *b {
 				v.add(Warning, res.Name+" in "+res.Namespace+" may need something you block", g.Why+" The limit \""+Guards[at].Title+"\" would stop that.")
 			}
 		}
@@ -957,10 +1001,10 @@ func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) erro
 	if err := c.waitReady(ctx, done); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(done, func(o *unstructured.Unstructured) bool { return o.GetKind() == "KubeArmorPolicy" }) {
+	if keptBy(done) == kubeArmor {
 		time.Sleep(5 * time.Second) // KubeArmor doesn't say when it has loaded a policy
 	}
-	return nil
+	return c.waitKept(ctx, done)
 }
 
 // ReviewProofs runs every test attack and adds the ones that got through.

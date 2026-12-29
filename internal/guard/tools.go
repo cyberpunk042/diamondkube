@@ -52,6 +52,11 @@ var tools = []tool{
 		everyApp: "Prometheus collects metrics from your apps.", outside: "Prometheus also collects them from your nodes, and Alertmanager sends you messages.", nodes: true},
 	{name: "Grafana", images: []string{"grafana/grafana"}},
 	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Contour", images: []string{"projectcontour/contour"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Kong", images: []string{"kong", "kong/kong-gateway", "kong/kubernetes-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "HAProxy", images: []string{"haproxytech/kubernetes-ingress"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "NGINX", images: []string{"nginx/nginx-ingress", "nginx/nginx-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Envoy Gateway", images: []string{"envoyproxy/gateway"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 	{name: "Traefik", images: []string{"traefik", "mirrored-library-traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 }
 

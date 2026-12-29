@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,7 +34,7 @@ const (
 )
 
 // gvrs lists every kind of policy the wizard writes.
-var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "NetworkPolicy": networkGVR,
+var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "TracingPolicyNamespaced": tracingGVR, "NetworkPolicy": networkGVR,
 	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
@@ -48,7 +49,7 @@ var systemNamespaces = []string{egressSpace, "kube-node-lease", "kube-public", "
 type Choices struct {
 	Profile    string   `json:"profile"`
 	Strictness string   `json:"strictness"`
-	Runtime    string   `json:"runtime"`           // KubeArmor: Off, Watch or Block. Empty means Off.
+	Runtime    string   `json:"runtime"`           // KubeArmor or Tetragon: Off, Watch or Block. Empty means Off.
 	Network    string   `json:"network"`           // Off, Cloud, Separate or Deny. Empty means Off.
 	Outside    []string `json:"outside,omitempty"` // namespaces that may connect to anything outside the cluster
 	// Sites are the websites and addresses that a namespace, or one app as namespace/kind/name, may
@@ -163,7 +164,7 @@ type WorkloadResult struct {
 	Name      string    `json:"name"`
 	Findings  []Finding `json:"findings"`
 	Blocked   bool      `json:"blocked"`
-	// Runtime is what KubeArmor would do for this app once it runs.
+	// Runtime is what KubeArmor or Tetragon would do for this app once it runs.
 	Runtime []GuardResult `json:"runtime,omitempty"`
 	// Allowed lists the rules it breaks with an exception.
 	Allowed []Allowed `json:"allowed,omitempty"`
@@ -346,9 +347,13 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		return nil, err
 	}
 	// The policies already hold each guard's mode. The reasons may change without changing the effect.
+	guards := make([][]GuardResult, len(ws))
 	for i, w := range ws {
-		guards, ps := guardsFor(w, c, f.Seen)
-		p.Results[i].Runtime, p.Results[i].Allowed, p.Results[i].Ports = guards, allowed[i], listens(w)
+		guards[i] = guardsFor(w, c, f.Seen)
+	}
+	p.policies = append(p.policies, cmp.Or(f.Keeper, kubeArmor).write(ws, guards)...)
+	for i, w := range ws {
+		p.Results[i].Runtime, p.Results[i].Allowed, p.Results[i].Ports = guards[i], allowed[i], listens(w)
 		for j, x := range p.Results[i].Findings {
 			p.Results[i].Findings[j].Detail = details[fmt.Sprint(i, x.Rule)]
 			if at := slices.IndexFunc(p.Rules, func(r Rule) bool { return r.ID == x.Rule }); p.Rules[at].from != nil {
@@ -357,7 +362,6 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 				}
 			}
 		}
-		p.policies = append(p.policies, ps...)
 	}
 	c.Sites = tidySites(c.Sites)
 	p.Choices.Sites = c.Sites

@@ -268,7 +268,7 @@ var powers = []power{
 	{"Act as another person or app %s", []string{"impersonate"}, []string{"/users", "/groups", "/serviceaccounts"}},
 	// Without one of these two, Kubernetes lets nobody hand out more than they have.
 	{"Give itself more permissions %s", []string{"bind", "escalate"}, []string{"rbac.authorization.k8s.io/clusterroles", "rbac.authorization.k8s.io/roles"}},
-	{"Switch off protection %s", []string{"delete", "deletecollection", "update", "patch"}, []string{"networking.k8s.io/networkpolicies", "policies.kyverno.io/validatingpolicies", "kyverno.io/clusterpolicies", "security.kubearmor.com/kubearmorpolicies",
+	{"Switch off protection %s", []string{"delete", "deletecollection", "update", "patch"}, []string{"networking.k8s.io/networkpolicies", "policies.kyverno.io/validatingpolicies", "kyverno.io/clusterpolicies", "security.kubearmor.com/kubearmorpolicies", "cilium.io/tracingpoliciesnamespaced",
 		"admissionregistration.k8s.io/validatingwebhookconfigurations", "admissionregistration.k8s.io/validatingadmissionpolicies"}},
 	{"Control the nodes %s", []string{"get", "create", "update", "patch", "delete"}, []string{"/nodes/proxy"}},
 }

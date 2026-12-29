@@ -37,6 +37,7 @@ type protector struct {
 
 var protectors = []protector{
 	{"KubeArmor", "kubearmor-app=kubearmor", "Nothing limits what running apps do there."},
+	{"Tetragon", "app.kubernetes.io/name=tetragon", "Nothing limits what running apps do there."},
 	{"Istio's ztunnel", "app=ztunnel", "Apps of the mesh can't call each other from there."},
 	{"Cilium", "k8s-app=cilium", "No network rule holds there."},
 	{"Calico", "k8s-app=calico-node", "No network rule holds there."},
@@ -76,7 +77,7 @@ func (c *Cluster) judgeReady(ctx context.Context, nodes []corev1.Node, pods []co
 			"It isn't ready on %s with apps: %s. %s", plural(len(missing), "node", "nodes"), few3(missing), p.without)
 	}
 	if !found {
-		add("protectors", "Protection on every node", Info, nil, "Nothing here has to run on each node yet, such as KubeArmor.")
+		add("protectors", "Protection on every node", Info, nil, "Nothing here has to run on each node yet, such as KubeArmor or Tetragon.")
 	}
 
 	x, err := c.readCilium(ctx)

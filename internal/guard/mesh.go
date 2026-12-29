@@ -430,10 +430,7 @@ func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route
 		return out
 	}
 	n.routes(web, func(g string) ([]string, bool) {
-		ns, name, _ := strings.Cut(g, "/")
-		if l := find(func(p corev1.Pod) bool {
-			return p.Namespace == ns && p.Labels[gatewayName] == name
-		}); len(l) > 0 {
+		if l := find(func(p corev1.Pod) bool { return gatewayOf(p) == g }); len(l) > 0 {
 			return l, true
 		}
 		who := cmp.Or(n.gates[g], "none")

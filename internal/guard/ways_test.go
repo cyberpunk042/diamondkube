@@ -21,9 +21,9 @@ func waysNetwork() (*Network, []Workload) {
 	s.Spec.Selector = map[string]string{"app": "web"}
 	n.services["shop/web"] = s
 	n.spaces = nil
-	n.classes = map[string]string{"traefik": "traefik.io/ingress-controller", "odd": "example.com/unknown"}
-	n.gates = map[string]string{"edge/plain": "traefik.io/gateway-controller"}
-	n.fronts = map[string][]string{"traefik.io/ingress-controller": {"traefik"}, "traefik.io/gateway-controller": {"traefik"}}
+	n.classes = map[string]string{"traefik": "Traefik"}
+	n.gates = map[string]string{"edge/plain": "Traefik"}
+	n.fronts = map[string][]string{"Traefik": {"traefik"}}
 	n.labels = map[string]map[string]string{"shop": {"team": "sales"}}
 	n.doors = []Door{
 		{ID: "ingress/traefik", Title: "Traefik"}, {ID: "ingress/odd", Title: "Odd"},
@@ -148,14 +148,49 @@ func TestFindsWhatLetsVisitorsIn(t *testing.T) {
 	n := newNetwork()
 	n.findFronts([]corev1.Pod{pod("kube-system", "rancher/mirrored-library-traefik:3.7.1", "", false), pod("edge", "envoy:1", "door", false), pod("shop", "shop/web:1", "", false),
 		pod("ingress-nginx", "registry.k8s.io/ingress-nginx/controller:v1", "", false), pod("ingress-nginx", "registry.k8s.io/ingress-nginx/controller:v1", "", true)})
-	if got := n.fronts["traefik.io/gateway-controller"]; len(got) != 1 || got[0] != "kube-system" {
+	if got := n.fronts["Traefik"]; len(got) != 1 || got[0] != "kube-system" {
 		t.Errorf("K3s' own Traefik: %v", got)
 	}
 	if got := n.fronts[gatewayDoor+"edge/door"]; len(got) != 1 || got[0] != "edge" {
 		t.Errorf("a gateway with pods of its own: %v", got)
 	}
-	if got := n.fronts["k8s.io/ingress-nginx"]; got != nil {
+	if got := n.fronts["ingress-nginx"]; got != nil {
 		t.Errorf("one of its pods uses its node's network: %v", got)
+	}
+}
+
+// The tools that took over from ingress-nginx differ in which pods meet the visitors, and how you find them.
+func TestKnowsEachToolThatLetsVisitorsIn(t *testing.T) {
+	pod := func(ns string, l map[string]string, images ...string) corev1.Pod {
+		p := corev1.Pod{}
+		p.Namespace, p.Labels = ns, l
+		for _, i := range images {
+			p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Image: i})
+		}
+		return p
+	}
+	n := newNetwork()
+	n.findFronts([]corev1.Pod{
+		pod("projectcontour", nil, "ghcr.io/projectcontour/contour:v1.34.0", "docker.io/envoyproxy/envoy:distroless-v1.40.2"),
+		pod("contour-control", nil, "ghcr.io/projectcontour/contour:v1.34.0"),
+		pod("kong", nil, "kong/kubernetes-ingress-controller:3.5", "kong:3.9"),
+		pod("kong-control", nil, "kong/kubernetes-ingress-controller:3.5"),
+		pod("haproxy", nil, "haproxytech/kubernetes-ingress:3.2"),
+		pod("nginx", nil, "nginx/nginx-ingress:5.8.2"),
+		pod("web", nil, "docker.io/library/nginx:1.30"),
+		pod("envoy-gateway-system", map[string]string{envoyGateName: "door", envoyGateSpace: "edge"}, "envoyproxy/envoy:v1.40"),
+	})
+	for class, want := range map[string]string{
+		"projectcontour.io/gateway-controller": "projectcontour", "ingress-controllers.konghq.com/kong": "kong", "konghq.com/kic-gateway-controller": "kong",
+		"haproxy.org/ingress-controller": "haproxy", "haproxy.org/ingress-controller/second": "haproxy", "nginx.org/ingress-controller": "nginx",
+		"example.com/unknown": "", "": "",
+	} {
+		if got := strings.Join(n.fronts[frontOf(class)], " "); got != want {
+			t.Errorf("%s: visitors come from %q, want %q", class, got, want)
+		}
+	}
+	if got := n.fronts[gatewayDoor+"edge/door"]; len(got) != 1 || got[0] != "envoy-gateway-system" {
+		t.Errorf("Envoy Gateway keeps its pods in its own namespace: %v", got)
 	}
 }
 
@@ -166,8 +201,8 @@ func TestOpensWhatLetsVisitorsIn(t *testing.T) {
 		n, ws := waysNetwork()
 		p := corev1.Pod{}
 		p.Namespace, p.Labels = "traefik", map[string]string{"app": "traefik"}
-		n.frontPods = map[string][]corev1.Pod{"traefik.io/ingress-controller": {p}}
-		for _, name := range []string{"web", "metrics"} {
+		n.frontPods = map[string][]corev1.Pod{"Traefik": {p}}
+		for _, name := range []string{"web", "metrics", "admin-api"} {
 			s := service("traefik", "traefik-"+name, corev1.ServicePort{Name: name, Port: 80, Protocol: "TCP", TargetPort: intstr.FromInt32(8000)})
 			s.Spec.Selector = map[string]string{"app": "traefik"}
 			n.services["traefik/traefik-"+name] = s
@@ -179,8 +214,10 @@ func TestOpensWhatLetsVisitorsIn(t *testing.T) {
 		if open := specOf(ps, "NetworkPolicy", "traefik", openPrefix+"traefik-web") != nil; open != routed {
 			t.Errorf("a route: %v, open: %v", routed, open)
 		}
-		if specOf(ps, "NetworkPolicy", "traefik", openPrefix+"traefik-metrics") != nil {
-			t.Error("the metrics are open")
+		for _, own := range []string{"metrics", "admin-api"} {
+			if specOf(ps, "NetworkPolicy", "traefik", openPrefix+"traefik-"+own) != nil {
+				t.Errorf("%s: open", own)
+			}
 		}
 	}
 }

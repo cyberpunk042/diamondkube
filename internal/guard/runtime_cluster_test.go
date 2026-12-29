@@ -4,6 +4,7 @@ package guard
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -12,9 +13,10 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// eventually retries for a while, because KubeArmor doesn't say when it has loaded a policy.
+// eventually retries for a while, because a tool may need some time before it follows a policy.
 func eventually(t *testing.T, what string, f func() (bool, string)) {
 	t.Helper()
 	detail := ""
@@ -29,10 +31,24 @@ func eventually(t *testing.T, what string, f func() (bool, string)) {
 	t.Errorf("%s: %s", what, detail)
 }
 
-func TestRuntime(t *testing.T) {
-	if os.Getenv("DIAMONDKUBE_TEST_KUBEARMOR") == "" {
-		t.Skip("DIAMONDKUBE_TEST_KUBEARMOR is not set")
+// keeperUnderTest is KubeArmor or Tetragon, whichever this cluster should have.
+func keeperUnderTest(t *testing.T) *keeper {
+	t.Helper()
+	switch want := os.Getenv("DIAMONDKUBE_TEST_RUNTIME"); want {
+	case "":
+		t.Skip("DIAMONDKUBE_TEST_RUNTIME is not set")
+	case tetragon.name:
+		return tetragon
+	case kubeArmor.name:
+		return kubeArmor
+	default:
+		t.Fatalf("nobody knows %q", want)
 	}
+	return nil
+}
+
+func TestRuntime(t *testing.T) {
+	keep := keeperUnderTest(t)
 	c, ctx := testCluster(t)
 	outcomes := func() map[string]string {
 		ps, err := c.ProveRuntime(ctx)
@@ -111,7 +127,7 @@ func TestRuntime(t *testing.T) {
 		t.Errorf("watching apps must not be attacked: %v", o)
 	}
 	name := "frontend/" + guardName(Guards[2], Workload{Kind: "Deployment", Name: "storefront"})
-	eventually(t, "KubeArmor sees the app open a shell", func() (bool, string) {
+	eventually(t, keep.name+" sees the app open a shell", func() (bool, string) {
 		if r := shell(); r.err != nil {
 			return false, "watching blocked it: " + r.reason()
 		}
@@ -136,9 +152,7 @@ func TestRuntime(t *testing.T) {
 
 // The check must stay quiet when nothing changed, and notice what did.
 func TestRuntimeReview(t *testing.T) {
-	if os.Getenv("DIAMONDKUBE_TEST_KUBEARMOR") == "" {
-		t.Skip("DIAMONDKUBE_TEST_KUBEARMOR is not set")
-	}
+	keep := keeperUnderTest(t)
 	c, ctx := testCluster(t)
 	look := readOnly(t, c)
 	r := saved(t, c, ctx, Choices{Profile: Production, Strictness: AuditOnly, Runtime: RuntimeBlock})
@@ -159,7 +173,12 @@ func TestRuntimeReview(t *testing.T) {
 	}
 
 	name := guardName(Guards[0], Workload{Kind: "Deployment", Name: "storefront"})
-	kubectl(t, "", "delete", "kubearmorpolicies", "-n", "frontend", name)
+	for _, o := range r.policies() { // Tetragon's are for several apps
+		if keep == tetragon && o.GetNamespace() == "frontend" && strings.HasPrefix(o.GetName(), credentialsPrefix) {
+			name = o.GetName()
+		}
+	}
+	kubectl(t, "", "delete", keep.gvr.Resource, "-n", "frontend", name)
 	if got := review(); !strings.Contains(got, name+" is missing") || !strings.Contains(got, "storefront in frontend") {
 		t.Errorf("a deleted limit: %s", got)
 	}
@@ -179,6 +198,75 @@ func TestRuntimeReview(t *testing.T) {
 	kubectl(t, refunds, "apply", "-f", "-")
 	if got := review(); !strings.Contains(got, "refunds in refunds isn't limited while it runs") || strings.Contains(got, "NOT PROTECTED") {
 		t.Errorf("a new app: %s", got)
+	}
+}
+
+// The cluster takes more policies than the kernel does. Whoever applies or checks must hear about it.
+func TestTetragonIsFull(t *testing.T) {
+	if keeperUnderTest(t) != tetragon {
+		t.Skip("this is about Tetragon")
+	}
+	c, ctx := testCluster(t)
+	r := saved(t, c, ctx, Choices{Profile: Production, Strictness: AuditOnly, Runtime: RuntimeBlock})
+	if err := c.Restore(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	kubectl(t, "", "create", "namespace", "crowd")
+	t.Cleanup(func() { kubectl(t, "", "delete", "namespace", "crowd") })
+	var crowd []*unstructured.Unstructured
+	w := app(nil)
+	w.Namespace, w.Name, w.Selector = "crowd", "web", map[string]string{"app": "web"}
+	for _, o := range tracingPolicies([]Workload{w}, [][]GuardResult{{{Guard: "no-credentials", Mode: RuntimeBlock}}}) {
+		for i := range 40 {
+			x := o.DeepCopy()
+			x.SetName(fmt.Sprintf("crowd%d", i))
+			x.SetLabels(nil) // somebody else's
+			if _, err := c.client(x).Create(ctx, x, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			crowd = append(crowd, x)
+		}
+	}
+	eventually(t, "the kernel is full", func() (bool, string) {
+		wrong, waiting, err := c.tetragonLoaded(ctx, crowd)
+		return err == nil && len(waiting) == 0 && len(wrong) > 0, fmt.Sprint(len(wrong), len(waiting), err)
+	})
+
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Facts(ctx, ws, r.Answers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := BuildPlan(ws, r.Answers, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.Apply(ctx, r.Answers, p.Digest, func(e Event) { t.Log(e.Message) })
+	if err == nil || !strings.Contains(err.Error(), "couldn't load") || !strings.Contains(err.Error(), "The kernel only lets") {
+		t.Fatalf("it should have said that Tetragon is full: %v", err)
+	}
+	if l, err := c.managed(ctx); err != nil || len(l) > 0 {
+		t.Fatalf("a failed change left %d policies, %v", len(l), err)
+	}
+
+	// Somebody restores the policies by hand, and an account that may only read checks them.
+	for _, o := range r.policies() {
+		if err := c.put(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for who, x := range map[string]*Cluster{"we": c, "an account that only reads": readOnly(t, c)} {
+		eventually(t, who+" notice it", func() (bool, string) {
+			v, err := x.Review(ctx, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := v.Text("test")
+			return strings.Contains(got, "Tetragon isn't using a policy"), got
+		})
 	}
 }
 

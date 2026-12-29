@@ -128,7 +128,7 @@ func (c *Cluster) doors(ctx context.Context, n *Network) error {
 		}
 		d := Door{ID: gatewayDoor + o.GetNamespace() + "/" + o.GetName(), Title: "The gateway " + o.GetName() + " in " + o.GetNamespace()}
 		// Many gateways get pods of their own. Others share those of their controller.
-		if n.gates[o.GetNamespace()+"/"+o.GetName()] = classes[str(o.Object, "spec", "gatewayClassName")]; n.fronts[d.ID] != nil {
+		if n.gates[o.GetNamespace()+"/"+o.GetName()] = frontOf(classes[str(o.Object, "spec", "gatewayClassName")]); n.fronts[d.ID] != nil {
 			n.gates[o.GetNamespace()+"/"+o.GetName()] = d.ID
 		}
 		l, _, _ := unstructured.NestedSlice(o.Object, "spec", "listeners")
@@ -168,9 +168,9 @@ func (c *Cluster) doors(ctx context.Context, n *Network) error {
 	}
 	for _, x := range l.Items {
 		n.doors = append(n.doors, Door{ID: ingressDoor + x.Name, Title: "The Ingress controller " + x.Name})
-		n.classes[x.Name] = x.Spec.Controller
+		n.classes[x.Name] = frontOf(x.Spec.Controller)
 		if x.Annotations[networkingv1.AnnotationIsDefaultIngressClass] == "true" {
-			n.classes[""] = x.Spec.Controller
+			n.classes[""] = frontOf(x.Spec.Controller)
 		}
 	}
 	return nil
@@ -188,11 +188,57 @@ func selectorOf(m map[string]any) labels.Selector {
 	return out
 }
 
-// Controllers whose own pods make the connection to your app, and the tools that they are.
-var controllers = map[string]string{"k8s.io/ingress-nginx": "ingress-nginx", "traefik.io/ingress-controller": "Traefik", "traefik.io/gateway-controller": "Traefik"}
+// front is a tool that lets visitors in with pods that all of its web routes share.
+type front struct {
+	name string
+	// classes is how a kind of Ingress or of gateway names it. One that ends in "/" is the start of more.
+	classes []string
+	images  []string // its pods run all of these
+}
 
-// gatewayName is the label that gateways put on their pods, whoever makes them.
-const gatewayName = "gateway.networking.k8s.io/gateway-name"
+// Read in each project's own code and manifests, December 2026.
+var fronts = []front{
+	{"ingress-nginx", []string{"k8s.io/ingress-nginx"}, []string{"ingress-nginx/controller"}},
+	{"Traefik", []string{"traefik.io/"}, []string{"traefik"}},
+	{"Traefik", nil, []string{"mirrored-library-traefik"}},
+	{"Contour", []string{"projectcontour.io/"}, []string{"projectcontour/contour", "envoyproxy/envoy"}}, // not Contour's other pods, which only direct these
+	{"Kong", []string{"ingress-controllers.konghq.com/kong", "konghq.com/kic-gateway-controller"}, []string{"kong"}},
+	{"Kong", nil, []string{"kong/kong-gateway"}},
+	{"HAProxy", []string{"haproxy.org/ingress-controller", "haproxy.org/ingress-controller/"}, []string{"haproxytech/kubernetes-ingress"}},
+	{"NGINX", []string{"nginx.org/ingress-controller"}, []string{"nginx/nginx-ingress"}},
+	{"NGINX", nil, []string{"nginx/nginx-ingress-controller"}}, // for NGINX Plus
+}
+
+// frontOf finds the tool behind a kind of Ingress or gateway. It's empty for one that we don't know.
+func frontOf(class string) string {
+	for _, f := range fronts {
+		for _, c := range f.classes {
+			if class == c || (strings.HasSuffix(c, "/") && strings.HasPrefix(class, c)) {
+				return f.name
+			}
+		}
+	}
+	return ""
+}
+
+const (
+	// gatewayName is the label that gateways put on their pods, whoever makes them.
+	gatewayName = "gateway.networking.k8s.io/gateway-name"
+	// Envoy Gateway keeps the pods of every gateway in its own namespace, and labels them like this.
+	envoyGateName  = "gateway.envoyproxy.io/owning-gateway-name"
+	envoyGateSpace = "gateway.envoyproxy.io/owning-gateway-namespace"
+)
+
+// gatewayOf returns the namespace/name of the gateway that a pod belongs to, or nothing.
+func gatewayOf(p corev1.Pod) string {
+	if n := p.Labels[gatewayName]; n != "" {
+		return p.Namespace + "/" + n
+	}
+	if n := p.Labels[envoyGateName]; n != "" {
+		return p.Labels[envoyGateSpace] + "/" + n
+	}
+	return ""
+}
 
 // findFronts looks where the pods run that let visitors in. They can be in the cluster's own namespaces,
 // like the Traefik that K3s brings. On its node's network, a pod has no address of its own to name.
@@ -207,20 +253,19 @@ func (n *Network) findFronts(pods []corev1.Pod) {
 		}
 	}
 	for _, p := range pods {
-		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || len(p.Spec.Containers) == 0 {
+		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			continue
 		}
-		for _, t := range tools {
-			if fromImage(p.Spec.Containers[0].Image, t.images) {
-				for controller, name := range controllers {
-					if name == t.name {
-						add(controller, p)
-					}
-				}
+		runs := func(image string) bool {
+			return slices.ContainsFunc(p.Spec.Containers, func(c corev1.Container) bool { return fromImage(c.Image, []string{image}) })
+		}
+		for _, f := range fronts {
+			if !slices.ContainsFunc(f.images, func(i string) bool { return !runs(i) }) {
+				add(f.name, p)
 			}
 		}
-		if g := p.Labels[gatewayName]; g != "" {
-			add(gatewayDoor+p.Namespace+"/"+g, p)
+		if g := gatewayOf(p); g != "" {
+			add(gatewayDoor+g, p)
 		}
 	}
 	for _, l := range n.fronts {
@@ -236,7 +281,7 @@ func (n *Network) letIn(pods ...corev1.Pod) {
 			s := n.services[k]
 			if s.Namespace != p.Namespace || len(s.Spec.Selector) == 0 || !labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(p.Labels)) ||
 				!slices.ContainsFunc(s.Spec.Ports, func(x corev1.ServicePort) bool {
-					return !strings.Contains(x.Name, "webhook") && !strings.Contains(x.Name, "metrics")
+					return !slices.ContainsFunc([]string{"webhook", "metrics", "admin", "status"}, func(own string) bool { return strings.Contains(x.Name, own) })
 				}) {
 				continue
 			}
@@ -257,7 +302,7 @@ func (n *Network) throughIngress(ns, service, class string) {
 		n.use(ns, service, "", "A web route sends visitors to it.")
 	}
 	for _, from := range homes {
-		n.use(ns, service, from, controllers[n.classes[class]]+" sends visitors to it.")
+		n.use(ns, service, from, n.classes[class]+" sends visitors to it.")
 	}
 }
 

@@ -51,7 +51,7 @@ func (c *Cluster) charts(ctx context.Context) (map[string]chart, error) {
 	out := map[string]chart{}
 	for _, d := range l.Items {
 		label := d.Labels["helm.sh/chart"]
-		for _, name := range []string{"kyverno", "kubearmor-operator", "trivy-operator"} {
+		for _, name := range []string{"kyverno", "kubearmor-operator", "tetragon", "trivy-operator"} {
 			if v, ok := strings.CutPrefix(label, name+"-"); ok && v != "" && v[0] >= '0' && v[0] <= '9' {
 				// A label can't hold a plus sign, so Helm charts write an underscore.
 				out[name] = chart{strings.ReplaceAll(v, "_", "+"), d.Labels["app.kubernetes.io/instance"], d.Namespace}
@@ -96,7 +96,7 @@ func (c *Cluster) installScript(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	armor, err := c.kubearmor(ctx)
+	k, armor, err := c.keeper(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -159,7 +159,10 @@ install() {
 		}
 		fmt.Fprintf(b, "\n# Kyverno's standard policies. %s\ninstall kyverno-policies kyverno %s%s --set podSecurityStandard=%s --set validationFailureAction=%s\n", note, policiesChart, version, level, action)
 	}
-	if armor.Installed {
+	if armor.Installed && k == tetragon {
+		some = true
+		add("tetragon", "Tetragon", "kube-system", "Tetragon "+armor.Version, `tetragon --repo https://helm.cilium.io --set-literal 'tetragon.exportAllowList={"event_set":["PROCESS_KPROBE"]}'`)
+	} else if armor.Installed {
 		some = true
 		add("kubearmor-operator", "KubeArmor", "kubearmor", "KubeArmor "+armor.Version,
 			"kubearmor-operator --repo https://kubearmor.github.io/charts --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true")
@@ -185,7 +188,7 @@ func facetOf(o *unstructured.Unstructured) string {
 	case strings.HasSuffix(o.GetKind(), "NetworkPolicy"), o.GetKind() == "GeneratingPolicy", o.GetKind() == "HTTPRoute", o.GetKind() == "Ingress",
 		o.GetKind() == "Namespace", o.GetNamespace() == egressSpace:
 		return "network"
-	case o.GetKind() == "KubeArmorPolicy":
+	case keeperOf(o) != nil:
 		return "running"
 	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication":
 		return "identity"

@@ -305,7 +305,7 @@ jobs:
           $command --timeout 5m
       - name: Install KubeArmor with the command the wizard shows
         run: |
-          command=$(sed -n 's/^const installKubeArmor = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          command=$(sed -n 's/^\tinstallKubeArmor *= "\(.*\)"$/\1/p' internal/guard/keeper.go)
           test -n "$command"
           echo "$command"
           $command
@@ -319,7 +319,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
       - name: Close the namespaces of K3s, Kyverno and KubeArmor, and restart everything in them
         run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno kubearmor" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
@@ -328,7 +328,7 @@ jobs:
           kubectl delete pod -n kubearmor -l kubearmor-app=kubearmor-relay # and waits until it is gone
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Test the watcher
-        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Build the watcher's image
@@ -356,6 +356,84 @@ jobs:
           kubectl get kubearmorpolicies -A || true
           kubectl get deployment -n kubearmor kubearmor-relay -o yaml | grep -A1 STDOUT || true
           kubectl logs -n kubearmor deployment/kubearmor-relay --tail=30 || true
+          kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
+
+  # The same with Tetragon, which needs a real kernel with BTF, as these runners have.
+  tetragon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      K3S: v1.37.2+k3s1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - name: Start k3s
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 "https://raw.githubusercontent.com/k3s-io/k3s/${K3S/+/%2B}/install.sh" -o "$RUNNER_TEMP/k3s.sh"
+          sudo INSTALL_K3S_VERSION="$K3S" INSTALL_K3S_EXEC="--disable=traefik" sh "$RUNNER_TEMP/k3s.sh"
+          mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
+          for _ in $(seq 60); do kubectl get nodes | grep -q ' Ready' && break; sleep 2; done
+      - name: Install Kyverno with the command the wizard shows
+        run: |
+          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          test -n "$command"
+          echo "$command"
+          $command --timeout 5m
+      - name: Install Tetragon with the command the wizard shows
+        run: |
+          command=$(sed -n 's/^\tinstallTetragon *= "\(.*\)"$/\1/p' internal/guard/keeper.go | sed 's/\\"/"/g')
+          test -n "$command"
+          echo "$command"
+          eval "$command --wait --timeout 5m"
+      - name: Start the demo shop
+        run: |
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Test runtime protection
+        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRuntime|TestTetragon' ./internal/guard/
+      - name: Close the namespaces of K3s, Kyverno and Tetragon, and restart everything in them
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
+      # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
+      - name: Forget what Tetragon saw
+        run: |
+          sudo find /var/run/cilium/tetragon -name '*.log' -delete # where it keeps them on the node
+          kubectl delete pod -n kube-system -l app.kubernetes.io/name=tetragon
+          kubectl rollout status daemonset/tetragon -n kube-system --timeout=3m
+      - name: Test the watcher
+        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
+      - name: Walk through it in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - name: Build the watcher's image
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
+          docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
+      - name: Watch the cluster, delete a rule, and open shells
+        run: |
+          sudo find /var/run/cilium/tetragon -name '*.log' -delete # where it keeps them on the node
+          kubectl delete pod -n kube-system -l app.kubernetes.io/name=tetragon
+          kubectl rollout status daemonset/tetragon -n kube-system --timeout=3m
+          DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+      - name: Run the exported install script
+        run: |
+          script=shots/diamondkube-infra/tools/install.sh
+          grep '^install ' "$script" | tee /dev/stderr | grep -qE '^install kyverno kyverno .* --version [0-9]'
+          sh "$script" | tee /dev/stderr | grep -q 'kyverno is already installed'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-tetragon, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get tracingpoliciesnamespaced -A -o yaml || true
+          kubectl exec -n kube-system daemonset/tetragon -c tetragon -- tetra tracingpolicy list || true
+          kubectl logs -n kube-system daemonset/tetragon -c export-stdout --tail=30 || true
+          kubectl logs -n kube-system daemonset/tetragon -c tetragon --tail=60 || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
   # A cluster whose network is Calico: a trial, one rule for the whole cluster, and the same walk
@@ -721,7 +799,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

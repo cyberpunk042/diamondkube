@@ -12,6 +12,9 @@ get rook rook/rook/v1.21.5/deploy/examples/operator.yaml
 # This one is made for kube-system, which our rules skip. Calico's operator puts the same in its own.
 get calico projectcalico/calico/v3.33.1/manifests/calico.yaml
 sed -i 's/namespace: kube-system/namespace: calico-system/' calico.yaml
+get flannel flannel-io/flannel/v0.29.0/Documentation/kube-flannel.yml
+curl -fsSL --retry 5 --retry-delay 3 -o antrea.yaml https://github.com/antrea-io/antrea/releases/download/v2.8.0/antrea.yml
+sed -i 's/namespace: kube-system/namespace: antrea-system/' antrea.yaml
 [ "${2:-}" = charts ] || exit 0
 chart() { helm template "$1" "$2" --repo "$3" -n "$4" "${@:5}" > "$1.yaml"; }
 chart falco falco https://falcosecurity.github.io/charts falco
@@ -19,6 +22,9 @@ chart node-exporter prometheus-node-exporter https://prometheus-community.github
 chart fluent-bit fluent-bit https://fluent.github.io/helm-charts logging
 chart velero velero https://vmware-tanzu.github.io/helm-charts velero --set deployNodeAgent=true --set configuration.backupStorageLocation[0].provider=aws --set configuration.backupStorageLocation[0].bucket=x --set initContainers=null
 chart cilium cilium https://helm.cilium.io cilium
+chart tetragon tetragon https://helm.cilium.io tetragon --version 1.8.0 --set rthooks.enabled=true --set rthooks.interface=nri-hook
+chart tracee tracee https://aquasecurity.github.io/helm-charts tracee
+chart neuvector core https://neuvector.github.io/neuvector-helm neuvector
 # Istio's own release holds its charts.
 istio=1.32.2
 curl -fsSL --retry 5 --retry-delay 3 "https://github.com/istio/istio/releases/download/$istio/istio-$istio-linux-amd64.tar.gz" | tar xz

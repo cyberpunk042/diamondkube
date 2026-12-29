@@ -43,7 +43,9 @@ func TestGuardConflicts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rs, ps := guardsFor(app(tt.edit), Choices{Runtime: RuntimeBlock}, nil)
+			w := app(tt.edit)
+			rs := guardsFor(w, Choices{Runtime: RuntimeBlock}, nil)
+			ps := armorPolicies([]Workload{w}, [][]GuardResult{rs})
 			for i, r := range rs {
 				want := RuntimeBlock
 				if slices.Contains(tt.watch, r.Guard) {
@@ -63,7 +65,7 @@ func TestGuardConflicts(t *testing.T) {
 func TestGuardModes(t *testing.T) {
 	w := app(nil)
 	modes := func(w Workload, c Choices, seen Seen) string {
-		rs, _ := guardsFor(w, c, seen)
+		rs := guardsFor(w, c, seen)
 		var out []string
 		for _, r := range rs {
 			out = append(out, r.Mode)
@@ -84,7 +86,7 @@ func TestGuardModes(t *testing.T) {
 	}
 	// An empty selector would match every pod in the namespace.
 	w.Selector = nil
-	if rs, ps := guardsFor(w, Choices{Runtime: RuntimeBlock}, nil); rs != nil || ps != nil {
+	if guardsFor(w, Choices{Runtime: RuntimeBlock}, nil) != nil {
 		t.Error("an app without labels got guards")
 	}
 	w.Name = strings.Repeat("x", 253)

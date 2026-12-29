@@ -92,8 +92,8 @@ type Network struct {
 	standard  map[string]bool              // the ones in foreign that are ordinary Kubernetes rules
 	guarded   map[string][]string          // parts of Argo CD that brought rules of their own about who may connect
 	doors     []Door                       // what can let visitors in
-	classes   map[string]string            // the controller behind each kind of Ingress. "" is the usual one
-	gates     map[string]string            // the controller behind each gateway, by namespace/name
+	classes   map[string]string            // the tool behind each kind of Ingress, if we know it. "" is the usual one
+	gates     map[string]string            // the tool behind each gateway, by namespace/name, or the gateway itself if it has pods of its own
 	asked     []asker                      // who connects through the egress gateway
 	waypoint  bool                         // Istio can make an egress gateway
 	trial     bool                         // the rules are only tried out
@@ -142,6 +142,7 @@ func newNetwork() *Network {
 
 // Facts is everything a plan needs besides the apps' own definitions.
 type Facts struct {
+	Keeper  *keeper // what limits running apps. Nil means KubeArmor
 	Seen    Seen
 	Network *Network
 	Images  ImageFacts
@@ -158,6 +159,11 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 		return Facts{}, err
 	}
 	f := Facts{Seen: seen}
+	if ch.Runtime != RuntimeOff && ch.Runtime != "" {
+		if f.Keeper, _, err = c.keeper(ctx); err != nil {
+			return f, err
+		}
+	}
 	if (ch.Network != NetworkOff && ch.Network != "") || (ch.Mesh != MeshOff && ch.Mesh != "") {
 		if f.Network, err = c.network(ctx, ws, ch.denies(), &ch); err != nil {
 			return f, err

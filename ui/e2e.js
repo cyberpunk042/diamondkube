@@ -1,6 +1,6 @@
 // Walks through the wizard in a real browser, and checks the cluster itself after each step.
 // It changes the cluster kubectl points at: use a disposable one with Kyverno and demo/shop.yaml.
-// If KubeArmor is running too, it also tests the protection for running apps.
+// If KubeArmor or Tetragon is running too, it also tests the protection for running apps.
 const { chromium } = require('playwright-core');
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
@@ -53,13 +53,14 @@ async function main() {
   // With a real Calico or Istio, their own parts are there too.
   const more = await p.evaluate(() => state.overview.namespaces.filter(n => /^(calico|tigera|istio)-/.test(n.name)).reduce((sum, n) => [sum[0] + n.workloads, sum[1] + 1], [0, 0]));
   ok('it finds the four apps', (await text()).includes(`We found ${4 + more[0]} apps in ${4 + more[1]} namespaces`), await text());
-  const armor = await p.evaluate(() => state.overview.kubearmor.ready);
-  console.log('      KubeArmor running: ' + armor);
+  const armor = await p.evaluate(() => state.overview.keeper.ready), keeper = await p.evaluate(() => state.overview.keeperName);
+  console.log(`      ${keeper} running: ${armor}`);
+  const limits = () => kc(`get ${keeper === 'Tetragon' ? 'tracingpoliciesnamespaced' : 'kubearmorpolicies'} -A -o name`).split('\n').filter(Boolean).length;
   await shot('1-connect');
   await next(); ok('Kyverno is ready', /Kyverno\s+Ready/.test(await text()), await text());
-  if (armor) ok('KubeArmor is ready and its alerts can be read', /can block on every node/.test(await text()) && !/KubeArmor alerts/.test(await text()), await text());
+  if (armor) ok(keeper + ' is ready and its alerts can be read', /can block on every node|whether it really loaded/.test(await text()) && !(await text()).includes(keeper + ' alerts'), await text());
   await shot('2-check');
-  await next(); ok('runtime protection can be chosen only with KubeArmor', await p.isDisabled('input[name=runtime][value=Block]') === !armor);
+  await next(); ok('runtime protection can be chosen only with a tool for it', await p.isDisabled('input[name=runtime][value=Block]') === !armor);
   await shot('3-choose');
   await next(); ok('"Step by step" blocks no current app', /Nothing would be blocked/.test(await text()));
   await p.click('#back'); await p.check('input[value=Enforce]');
@@ -78,7 +79,7 @@ async function main() {
     ok('the storefront loses its shell', /Nobody opens a shell\s+Enforced/.test(await text()), await text());
     await shot('4-preview-running');
     await p.click('[data-do=pick]:has-text("analytics-job")');
-    ok('it admits that KubeArmor can’t protect the job', /pods have no labels/.test(await text()), await text());
+    ok('it admits that nothing can protect the job', /pods have no labels/.test(await text()), await text());
     await p.click('[data-do=pick]:has-text("legacy-worker")');
   }
   ok('nothing changed yet', noPolicies());
@@ -95,7 +96,8 @@ async function main() {
   await shot('5-apply');
   ok('Kyverno has 7 policies', kc('get validatingpolicies -o name').split('\n').length === 7);
   // Four for each app, except the job, whose pods have no labels
-  if (armor) ok('KubeArmor has 12 policies', kc('get kubearmorpolicies -A -o name').split('\n').length === 12, kc('get kubearmorpolicies -A'));
+  // Tetragon has two for each namespace, and one more where a shell is only watched
+  if (armor) ok(keeper + ' has its policies', limits() === (keeper === 'Tetragon' ? 8 : 12), String(limits()));
   // One network limit and one cloud rule for each namespace, plus two exceptions
   // Istio's ambient mode needs one more in each, for health checks
   const nets = (kc('get networkpolicies -A -o name') + (cilium() ? '\n' + kc('get ciliumnetworkpolicies -A -o name') : '')).split('\n').filter(n => !n.includes('allow-health-checks'));
@@ -154,7 +156,7 @@ async function main() {
   fs.writeFileSync(yaml, await p.innerText('#yaml-text'));
   await p.keyboard.press('Escape');
   await p.click('[data-do=step][data-i="5"]'); await p.click('[data-do=undo]'); await idle();
-  ok('Undo removes every policy', noPolicies() && kc('get networkpolicies -A -o name') === '' && (!cilium() || kc('get ciliumnetworkpolicies,ciliumclusterwidenetworkpolicies -A -o name') === '') && (!armor || kc('get kubearmorpolicies -A -o name') === ''), await text());
+  ok('Undo removes every policy', noPolicies() && kc('get networkpolicies -A -o name') === '' && (!cilium() || kc('get ciliumnetworkpolicies,ciliumclusterwidenetworkpolicies -A -o name') === '') && (!armor || limits() === 0), await text());
   const dry = kc(`apply --dry-run=server -f ${yaml}`);
   ok('the exported YAML is accepted by the cluster', !dry.startsWith('FAILED'), dry);
   // Kubernetes waits longer after each refused start, so this can take a while
