@@ -569,7 +569,8 @@ func readAtRest(in io.Reader) (state int, plain int) {
 	return atRestAll, 0
 }
 
-// secretsAtRest finds out whether Kubernetes encrypts the secrets that it stores.
+// secretsAtRest finds out whether Kubernetes encrypts the secrets that it stores. It asks for one of them, so that
+// Kubernetes has something to count, and doesn't look at it.
 func (c *Cluster) secretsAtRest(ctx context.Context) (state, plain int, err error) {
 	l, err := c.kube.CoreV1().Secrets("").List(ctx, metav1.ListOptions{Limit: 1})
 	if err != nil {

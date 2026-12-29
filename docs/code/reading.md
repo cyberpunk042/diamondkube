@@ -163,7 +163,7 @@ The first half needs only the cluster: `Rights()` lists the accounts with their 
 
 - An audit log can hold whole objects, also secrets. Only the parts that say who did what are read, and nothing is kept.
 - A role that was measured gets a `fingerprint()`. If someone changes it later, it no longer counts as measured.
-- `secretsAtRest()` finds out whether Kubernetes encrypts what it stores, from numbers that the API server reports about itself. No secret is read.
+- `secretsAtRest()` finds out whether Kubernetes encrypts what it stores, from numbers that the API server reports about itself. It asks for a single secret, so that there's something to count, and drops it without looking.
 
 ## What really happens
 
