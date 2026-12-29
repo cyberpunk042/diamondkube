@@ -41,7 +41,7 @@ func TestCalico(t *testing.T) {
 		}
 		s := str(p.policies[i].Object, "spec", "namespaceSelector")
 		list, _, _ := strings.Cut(s, "}")
-		for ns, open := range map[string]bool{"kube-system": true, "longhorn-system": true, "vault": true, "shop": false, "cert-manager": false, "wide": name == refuseOut} {
+		for ns, open := range map[string]bool{"longhorn-system": true, "vault": true, "shop": false, "cert-manager": false, "wide": name == refuseOut} {
 			if strings.Contains(list, `"`+ns+`"`) != open {
 				t.Errorf("%s: %s open should be %v: %s", name, ns, open, list)
 			}
@@ -65,5 +65,36 @@ func TestCalico(t *testing.T) {
 	n.active = true
 	if _, err := BuildPlan(ws, c, Facts{Network: n}); err == nil || !strings.Contains(err.Error(), "already on") {
 		t.Errorf("a trial would take the real rules off: %v", err)
+	}
+}
+
+// Calico refuses a selector of more than 1024 bytes. No open namespace may get lost because of that.
+func TestCalicoFitsItsSelectors(t *testing.T) {
+	for _, x := range []struct {
+		open int
+		fits bool
+	}{{0, true}, {5, true}, {25, true}, {80, false}} {
+		var spaces []NamespaceNetwork
+		for i := range x.open {
+			spaces = append(spaces, NamespaceNetwork{Namespace: fmt.Sprintf("a-team-with-a-name-%02d", i)})
+		}
+		ps, why := refuseRest(spaces)
+		if (why == "") != x.fits || (len(ps) == 2) != x.fits {
+			t.Errorf("%d open: %d rules, %q", x.open, len(ps), why)
+		}
+		for _, o := range ps {
+			by, pods := str(o.Object, "spec", "namespaceSelector"), str(o.Object, "spec", "selector")
+			if len(by) > 1024 || len(pods) > 1024 {
+				t.Errorf("%d open: %d and %d bytes", x.open, len(by), len(pods))
+			}
+			for _, n := range append(spaces, NamespaceNetwork{Namespace: "vault"}, NamespaceNetwork{Namespace: egressSpace}) {
+				if strings.Count(by+pods, `"`+n.Namespace+`"`) != 1 {
+					t.Errorf("%d open: %s isn't in there once: %s %s", x.open, n.Namespace, by, pods)
+				}
+			}
+			if !strings.Contains(by, `starts with "kube-"`) {
+				t.Errorf("the cluster's own namespaces would close: %s", by)
+			}
+		}
 	}
 }

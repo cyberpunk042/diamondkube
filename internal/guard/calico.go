@@ -53,7 +53,8 @@ func calicoOwn(o unstructured.Unstructured) bool {
 
 // refuseRest makes the rules for the whole cluster. They follow what each namespace gets, so a
 // namespace that has to stay open stays open.
-func refuseRest(spaces []NamespaceNetwork) []*unstructured.Unstructured {
+func refuseRest(spaces []NamespaceNetwork) ([]*unstructured.Unstructured, string) {
+	full := false
 	rule := func(name, kind, direction string, closed func(NamespaceNetwork) bool) *unstructured.Unstructured {
 		// The usual homes of tools can appear later, and must work while they're being installed.
 		open := append(slices.Clone(clusterSpaces), "openshift")
@@ -66,25 +67,56 @@ func refuseRest(spaces []NamespaceNetwork) []*unstructured.Unstructured {
 			}
 		}
 		slices.Sort(open)
+		open = slices.DeleteFunc(slices.Compact(open), func(s string) bool { // these are covered below
+			return slices.ContainsFunc(clusterPrefixes, func(p string) bool { return strings.HasPrefix(s, p) })
+		})
 		const ns = "kubernetes.io/metadata.name"
-		selector := ns + ` not in {"` + strings.Join(slices.Compact(open), `", "`) + `"}`
+		selector := ""
 		for _, p := range clusterPrefixes {
 			selector += ` && !(` + ns + ` starts with "` + p + `")`
 		}
 		selector += ` && !(` + ns + ` starts with "` + testPrefix + `" && ` + managedByLabel + ` == "` + managedBy + `")`
+		// Calico takes 1024 bytes in each of its two selectors. The pods' one also knows their namespace.
+		// It leaves out the nodes themselves.
+		rest, pods := open, "projectcalico.org/orchestrator == 'k8s'"
+		names := func(label string, size int) string {
+			n := 0
+			for n < len(rest) && len(notIn(label, rest[:n+1]))+size <= calicoLongest {
+				n++
+			}
+			var l []string
+			l, rest = rest[:n], rest[n:]
+			return notIn(label, l)
+		}
+		selector = names(ns, len(selector)) + selector
+		if len(rest) > 0 {
+			pods += " && "
+			pods += names("projectcalico.org/namespace", len(pods))
+		}
+		full = full || len(rest) > 0
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": calicoGVR.GroupVersion().String(), "kind": "GlobalNetworkPolicy",
 			"metadata": map[string]any{"name": name, "labels": map[string]any{managedByLabel: managedBy},
 				"annotations": map[string]any{"policies.kyverno.io/title": kind}},
-			// Without an order, Calico reads it last. The first selector leaves out the nodes themselves.
-			"spec": map[string]any{"tier": "default", "selector": "projectcalico.org/orchestrator == 'k8s'",
+			// Without an order, Calico reads it last.
+			"spec": map[string]any{"tier": "default", "selector": pods,
 				"namespaceSelector": selector, "types": []any{direction}},
 		}}
 	}
-	return []*unstructured.Unstructured{
+	ps := []*unstructured.Unstructured{
 		rule(refuseIn, "Incoming connections are refused in every app namespace", "Ingress", func(n NamespaceNetwork) bool { return n.Separate }),
 		rule(refuseOut, "Outgoing connections are refused in every app namespace", "Egress", func(n NamespaceNetwork) bool { return n.Deny }),
 	}
+	if full {
+		return nil, "Calico could also hold one rule for the whole cluster. But so many namespaces stay open here that their names don't fit in it."
+	}
+	return ps, ""
+}
+
+const calicoLongest = 1024 // bytes in a selector
+
+func notIn(label string, names []string) string {
+	return label + ` not in {"` + strings.Join(names, `", "`) + `"}`
 }
 
 // tryOut turns network rules into ones that Calico only reports on.

@@ -4,6 +4,7 @@ package guard
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A cluster whose network is Calico, made by demo/calico.sh. First the limits are tried out: every
@@ -239,4 +241,54 @@ func mustProve(t *testing.T, c *Cluster) []Proof {
 		t.Fatal(err)
 	}
 	return ps
+}
+
+// So many namespaces stay open that their names don't fit in one of Calico's selectors. Those in the
+// other one must stay open too.
+func TestCalicoOnTheClusterWithManyOpen(t *testing.T) {
+	if os.Getenv("DIAMONDKUBE_TEST_CALICO") == "" {
+		t.Skip("needs demo/calico.sh")
+	}
+	c, ctx := testCluster(t)
+	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkDeny}
+	for i := range 25 {
+		ch.AuditNamespaces = append(ch.AuditNamespaces, fmt.Sprintf("z-a-team-with-a-name-%02d", i))
+	}
+	for _, ns := range ch.AuditNamespaces {
+		kubectl(t, "", "create", "namespace", ns)
+	}
+	t.Cleanup(func() {
+		_ = c.Restore(context.Background(), nil)
+		_ = c.removeTests(context.Background())
+		kubectl(t, "", append([]string{"delete", "namespace", "--wait=false"}, ch.AuditNamespaces...)...)
+	})
+	free, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := c.prober(ctx, free.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := c.listener(ctx, ch.AuditNamespaces[24])
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop, err := c.kube.CoreV1().Pods("payments").List(ctx, metav1.ListOptions{LabelSelector: "app=checkout-api"})
+	if err != nil || len(shop.Items) == 0 {
+		t.Fatal("no checkout: ", err)
+	}
+	p, _, _ := apply(t, c, ctx, ch)
+	i := slices.IndexFunc(p.policies, func(o *unstructured.Unstructured) bool { return o.GetName() == refuseIn })
+	if i < 0 || !strings.Contains(str(p.policies[i].Object, "spec", "selector"), ch.AuditNamespaces[24]) {
+		t.Fatalf("the names should have needed both selectors: %q", p.GlobalWhy)
+	}
+	eventually(t, "the shop closes", func() (bool, string) {
+		ok, _ := c.connects(ctx, stranger, shop.Items[0].Status.PodIP, 8080)
+		return !ok, "still open"
+	})
+	eventually(t, "a namespace that should stay open is reachable", func() (bool, string) {
+		ok, err := c.connects(ctx, stranger, last.Status.PodIP, testPort)
+		return ok, fmt.Sprint(err)
+	})
 }

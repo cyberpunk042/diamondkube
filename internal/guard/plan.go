@@ -370,7 +370,10 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 			p.Future, p.FutureWhy, p.policies = true, "", append(p.policies, o)
 		}
 		if f.Network.calico {
-			p.Global, p.policies = "Calico", append(p.policies, refuseRest(network)...)
+			o, why := refuseRest(network)
+			if p.GlobalWhy = why; why == "" {
+				p.Global, p.policies = "Calico", append(p.policies, o...)
+			}
 		} else if f.Network.cilium != nil {
 			o, why := f.Network.refuseRestOnCilium(network, p.Future, c.Network == NetworkApp)
 			if p.GlobalWhy = why; why == "" {

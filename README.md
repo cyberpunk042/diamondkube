@@ -388,7 +388,7 @@ Step 6 tests this too: a pod right next to your app tries to connect, and must b
 
 DiamondKube finds out whether your network is Calico, and then uses two things that Kubernetes doesn't have:
 
-- **One rule for the whole cluster.** Calico reads it after all other rules, so what they allow stays allowed. It keeps an app namespace closed even if someone deletes that namespace's own rules, or if Kyverno is down when a new one is made. The cluster's own namespaces are never in it.
+- **One rule for the whole cluster.** Calico reads it after all other rules, so what they allow stays allowed. It keeps an app namespace closed even if someone deletes that namespace's own rules, or if Kyverno is down when a new one is made. The cluster's own namespaces are never in it. The rule names every namespace that stays open. Calico has room for about 40 of yours, more or less depending on how long the names are. If yours don't fit, the preview says so, and only the other rules apply.
 - **A trial.** In the preview, choose "Only try them out". Nothing is refused, and Calico's own page (Whisker) shows which connections would have been. Turn the limits on when you're happy.
 
 Both need Calico's `projectcalico.org/v3` API, which new installations have. The trial needs Calico 3.30 or later. In older installations, [its API server](https://docs.tigera.io/calico/latest/operations/install-apiserver) has to be on. Without it, you still get the ordinary rules. DiamondKube never writes to Calico's internal storage, because its makers ask others not to.
