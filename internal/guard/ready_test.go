@@ -119,11 +119,11 @@ func TestOneByOne(t *testing.T) {
 		l = append(l, rule("NetworkPolicy", "paused", fmt.Sprint(i)))
 	}
 	l = append(l, rule("ValidatingPolicy", "", "c"), rule("ValidatingPolicy", "", "d"))
-	pauses := map[string]*unstructured.Unstructured{"NetworkPolicy/paused/" + pausePolicy: {}}
+	way := passage{paused: map[string]bool{"NetworkPolicy/paused/" + pausePolicy: true}}
 	var mu sync.Mutex
 	var done []string
 	now, most := 0, 0
-	err := oneByOne(t.Context(), l, pauses, func(_ context.Context, o *unstructured.Unstructured) error {
+	err := oneByOne(t.Context(), l, way, func(_ context.Context, o *unstructured.Unstructured) error {
 		mu.Lock()
 		now++
 		if o.GetNamespace() != "paused" && now > 1 {
@@ -146,7 +146,7 @@ func TestOneByOne(t *testing.T) {
 	}
 	n := 0
 	stop := errors.New("no")
-	if err := oneByOne(t.Context(), l, nil, func(context.Context, *unstructured.Unstructured) error { n++; return stop }); !errors.Is(err, stop) || n != 1 {
+	if err := oneByOne(t.Context(), l, passage{}, func(context.Context, *unstructured.Unstructured) error { n++; return stop }); !errors.Is(err, stop) || n != 1 {
 		t.Errorf("it went on after a problem: %d, %v", n, err)
 	}
 }
@@ -197,6 +197,58 @@ func TestKyvernoFits(t *testing.T) {
 		})
 		if got != x.want || got == Gap && !strings.Contains(command, "helm upgrade kv oci://ghcr.io/kyverno/charts/kyverno --version 3.10.0 -n guards --reuse-values --wait --set reportsController.resources.limits.memory=") {
 			t.Errorf("%+v: %s, %s", x, got, command)
+		}
+	}
+}
+
+// A closed namespace must stay closed while its rules change, and an app that's allowed before and after
+// must stay connected.
+func TestPassage(t *testing.T) {
+	deny := func(ns string) *unstructured.Unstructured {
+		return networkPolicy(ns, denyPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"}})
+	}
+	lets := func(ns, app, from string) *unstructured.Unstructured {
+		return networkPolicy(ns, policyPrefix+"app-"+app, map[string]any{"podSelector": selects(map[string]string{"app": app}), "policyTypes": []any{"Ingress"}, "ingress": []any{map[string]any{"from": []any{from}}}})
+	}
+	separate := func(ns string) *unstructured.Unstructured {
+		return networkPolicy(ns, separatePolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"}})
+	}
+	calls := access("a", noCalls, map[string]any{})
+	names := func(p passage) string {
+		l := []string{}
+		for _, o := range p.temporary {
+			types, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "policyTypes")
+			l = append(l, o.GetKind()+"/"+o.GetNamespace()+"/"+o.GetName()+" "+strings.Join(types, "+"))
+		}
+		slices.Sort(l)
+		return strings.Join(l, ", ")
+	}
+	const all, more = "NetworkPolicy/a/" + pausePolicy + " Ingress+Egress", "NetworkPolicy/a/" + pausePolicy + " Egress"
+	for _, x := range []struct {
+		name     string
+		from, to []*unstructured.Unstructured
+		want     string
+		last     int // old rules that may only leave at the end
+	}{
+		{"closing", nil, []*unstructured.Unstructured{deny("a")}, all, 0},
+		{"opening", []*unstructured.Unstructured{deny("a")}, nil, all, 0},
+		{"nothing changes", []*unstructured.Unstructured{deny("a"), lets("a", "x", "1")}, []*unstructured.Unstructured{deny("a"), lets("a", "x", "1")}, "", 2},
+		{"one rule changes, one goes", []*unstructured.Unstructured{deny("a"), lets("a", "x", "1"), lets("a", "y", "1")}, []*unstructured.Unstructured{deny("a"), lets("a", "x", "2")}, "NetworkPolicy/a/" + pausePolicy + "-app-x Ingress", 3},
+		{"another namespace closes", []*unstructured.Unstructured{deny("b")}, []*unstructured.Unstructured{deny("b"), deny("a")}, all, 1},
+		{"from half closed to closed", []*unstructured.Unstructured{separate("a")}, []*unstructured.Unstructured{deny("a")}, more, 1},
+		{"calls stay refused", []*unstructured.Unstructured{calls}, []*unstructured.Unstructured{calls}, "", 1},
+		{"calls are refused", nil, []*unstructured.Unstructured{calls}, "AuthorizationPolicy/a/" + pausePolicy + " ", 0},
+		{"left over from before", []*unstructured.Unstructured{pause("a", true, true)}, []*unstructured.Unstructured{deny("a")}, all, 0},
+	} {
+		p := passageFor(x.from, x.to)
+		n := 0
+		for _, o := range x.from {
+			if p.last(o) {
+				n++
+			}
+		}
+		if got := names(p); got != x.want || n != x.last {
+			t.Errorf("%s: %q and %d, but want %q and %d", x.name, got, n, x.want, x.last)
 		}
 	}
 }

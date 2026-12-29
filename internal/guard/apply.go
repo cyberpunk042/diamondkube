@@ -181,10 +181,10 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		emit(Event{"info", fmt.Sprintf("Wrote the list of refused images. It has %s so far.", plural(len(p.refused), "image", "images")), 10})
 	}
 
-	// A rule works the moment it arrives. So while they arrive one by one, a temporary rule allows
-	// everything. Taking it away turns all namespaces on together.
-	before = slices.DeleteFunc(before, func(o *unstructured.Unstructured) bool { return o.GetName() == pausePolicy })
-	pauses := map[string]*unstructured.Unstructured{}
+	// Temporary rules can be left over from a change that was interrupted.
+	stray := slices.DeleteFunc(slices.Clone(before), func(o *unstructured.Unstructured) bool { return !isTemporary(o.GetName()) })
+	before = slices.DeleteFunc(before, func(o *unstructured.Unstructured) bool { return isTemporary(o.GetName()) })
+	way := passageFor(before, p.policies)
 	var apps map[string]bool
 	var restarts map[string]int32
 	var parts map[string]bool
@@ -202,14 +202,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return nil, nil, fmt.Errorf("something was already wrong before we changed anything: %w", err)
 		}
 	}
-	leaving := map[string]bool{}                          // namespaces that may be going away
-	for i, o := range slices.Concat(before, p.policies) { // also the ones that go away
-		if x := pauseFor(o); x != nil && (pauses[key(x)] == nil || i >= len(before)) {
-			pauses[key(x)], leaving[key(x)] = x, i < len(before)
-		}
+	staying := map[string]bool{}
+	for _, o := range p.policies {
+		staying[o.GetNamespace()] = true
 	}
-	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, x *unstructured.Unstructured) error {
-		if err := c.put(ctx, x); err != nil && !(leaving[key(x)] && apierrors.IsForbidden(err)) {
+	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
+		// A namespace that we have no rules for any more may be going away.
+		if err := c.put(ctx, x); err != nil && (staying[x.GetNamespace()] || !apierrors.IsForbidden(err)) {
 			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
 		return nil
@@ -222,7 +221,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		keep[key(o)] = true
 	}
 	tell := progress(emit, len(p.policies))
-	if err := oneByOne(ctx, p.policies, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
+	if err := oneByOne(ctx, p.policies, way, func(ctx context.Context, o *unstructured.Unstructured) error {
 		if cur := is[key(o)]; cur == nil || !asWanted(o, cur) {
 			if err := c.put(ctx, o); err != nil {
 				return fmt.Errorf("apply %s: %w", o.GetName(), err)
@@ -234,13 +233,17 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		return fail(err)
 	}
 	// In reverse, a namespace's network limit goes before the exceptions to it.
-	old := Snapshot{}
+	old, last := Snapshot{}, slices.Concat(way.temporary, stray)
 	for _, o := range slices.Backward(before) {
-		if !keep[key(o)] {
+		switch {
+		case keep[key(o)]:
+		case way.last(o):
+			last = append(last, o)
+		default:
 			old = append(old, o)
 		}
 	}
-	if err := oneByOne(ctx, old, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
+	if err := oneByOne(ctx, old, way, func(ctx context.Context, o *unstructured.Unstructured) error {
 		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("remove old policy %s: %w", o.GetName(), err)
 		}
@@ -278,7 +281,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return fail(err)
 	}
-	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, o *unstructured.Unstructured) error {
+	if err := together(ctx, last, func(ctx context.Context, o *unstructured.Unstructured) error {
 		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err)
 		}
@@ -496,18 +499,109 @@ func hookPath(w admissionv1.WebhookClientConfig) string {
 	return ""
 }
 
-// pauseFor returns the temporary rule that keeps a namespace open while a rule that closes it comes or goes.
-func pauseFor(o *unstructured.Unstructured) *unstructured.Unstructured {
-	switch o.GetName() {
-	case denyPolicy:
-		if o.GetKind() == "NetworkPolicy" {
-			return pause(o.GetNamespace())
-		}
-	case noCalls:
-		return pauseCalls(o.GetNamespace())
-	}
-	return nil
+// passage says how to get from one set of rules to another without cutting an app off, and without
+// opening anything that's closed before and after. Rules arrive one by one, and work at once.
+type passage struct {
+	// temporary rules arrive first and leave last. Where something opens or closes, they allow everything.
+	// Where it stays closed, they are the old versions of rules that change, because rules there add up.
+	temporary []*unstructured.Unstructured
+	// closed has the namespaces that stay closed, by the kind of rule. Their old rules leave last too.
+	closed map[string]bool
+	paused map[string]bool // where a temporary rule allows everything, by its key
 }
+
+// shut names what refuses by default, for every pod of a namespace.
+func shut(l []*unstructured.Unstructured) map[string]bool {
+	m := map[string]bool{}
+	for _, o := range l {
+		if o.GetKind() == "AuthorizationPolicy" && o.GetName() == noCalls {
+			m["calls/"+o.GetNamespace()] = true
+		}
+		if o.GetKind() != "NetworkPolicy" || isTemporary(o.GetName()) {
+			continue
+		}
+		if s, _, _ := unstructured.NestedMap(o.Object, "spec", "podSelector"); len(s) > 0 {
+			continue // only some pods
+		}
+		types, _, _ := unstructured.NestedStringSlice(o.Object, "spec", "policyTypes")
+		for _, t := range types {
+			m[t+"/"+o.GetNamespace()] = true
+		}
+	}
+	return m
+}
+
+// isTemporary knows the rules that only exist during a change.
+func isTemporary(name string) bool {
+	return name == pausePolicy || strings.HasPrefix(name, pausePolicy+"-")
+}
+
+// addsUp returns where a rule belongs, if rules of its kind add up: each one allows more.
+func addsUp(o *unstructured.Unstructured) string {
+	switch o.GetKind() {
+	case "NetworkPolicy", "CiliumNetworkPolicy":
+		return "network/" + o.GetNamespace()
+	case "AuthorizationPolicy":
+		return "calls/" + o.GetNamespace()
+	}
+	return ""
+}
+
+func passageFor(from, to []*unstructured.Unstructured) passage {
+	p := passage{closed: map[string]bool{}, paused: map[string]bool{}}
+	a, b := shut(from), shut(to)
+	stays := func(what, ns string) bool { return a[what+"/"+ns] && b[what+"/"+ns] }
+	seen := map[string]bool{}
+	for _, o := range slices.Concat(to, from) {
+		ns := o.GetNamespace()
+		if seen[o.GetKind()+"/"+ns] || isTemporary(o.GetName()) {
+			continue
+		}
+		var x *unstructured.Unstructured
+		switch {
+		case o.GetKind() == "NetworkPolicy" && o.GetName() == denyPolicy:
+			in, out := stays("Ingress", ns), stays("Egress", ns)
+			if in || out {
+				p.closed["network/"+ns] = true
+			}
+			if in && out {
+				seen["NetworkPolicy/"+ns] = true
+				continue
+			}
+			x = pause(ns, !in, !out)
+		case o.GetKind() == "AuthorizationPolicy" && o.GetName() == noCalls:
+			if stays("calls", ns) {
+				p.closed["calls/"+ns], seen["AuthorizationPolicy/"+ns] = true, true
+				continue
+			}
+			x = pauseCalls(ns)
+		default:
+			continue
+		}
+		seen[o.GetKind()+"/"+ns], p.paused[key(x)] = true, true
+		p.temporary = append(p.temporary, x)
+	}
+	want := map[string]*unstructured.Unstructured{}
+	for _, o := range to {
+		want[key(o)] = o
+	}
+	for _, o := range from {
+		next := want[key(o)]
+		if next == nil || isTemporary(o.GetName()) || !p.closed[addsUp(o)] || asWanted(next, o) {
+			continue
+		}
+		x := &unstructured.Unstructured{Object: map[string]any{"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(), "spec": o.Object["spec"]}}
+		x.SetNamespace(o.GetNamespace())
+		x.SetName(pausePolicy + "-" + strings.TrimPrefix(o.GetName(), policyPrefix))
+		x.SetLabels(map[string]string{managedByLabel: managedBy})
+		p.temporary = append(p.temporary, x)
+	}
+	return p
+}
+
+// last says whether an old rule leaves only at the very end, because it may be all that keeps an app
+// connected until then.
+func (p passage) last(o *unstructured.Unstructured) bool { return p.closed[addsUp(o)] }
 
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
@@ -515,14 +609,8 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	if err != nil {
 		return err
 	}
-	// Rules go one by one, and half of them would cut apps off. So allow everything until it's done.
-	pauses := map[string]*unstructured.Unstructured{}
-	for _, o := range slices.Concat(now, before) {
-		if x := pauseFor(o); x != nil {
-			pauses[key(x)] = x
-		}
-	}
-	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, x *unstructured.Unstructured) error {
+	way := passageFor(now, before)
+	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
 		if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
 			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
@@ -537,7 +625,7 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	for _, o := range now {
 		is[key(o)] = o
 	}
-	if err := oneByOne(ctx, before, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
+	if err := oneByOne(ctx, before, way, func(ctx context.Context, o *unstructured.Unstructured) error {
 		clean := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(),
 			"metadata": map[string]any{"name": o.GetName()}, "spec": o.Object["spec"],
@@ -561,16 +649,24 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		}
 		return nil
 	}
-	old := Snapshot{}
+	passing := map[string]bool{}
+	for _, o := range way.temporary {
+		passing[key(o)] = true
+	}
+	old, last := Snapshot{}, slices.Clone(way.temporary)
 	for _, o := range slices.Backward(now) {
-		if !keep[key(o)] && pauses[key(o)] == nil {
+		switch {
+		case keep[key(o)] || passing[key(o)]:
+		case way.last(o) || isTemporary(o.GetName()):
+			last = append(last, o)
+		default:
 			old = append(old, o)
 		}
 	}
-	if err := oneByOne(ctx, old, pauses, remove); err != nil {
+	if err := oneByOne(ctx, old, way, remove); err != nil {
 		return err
 	}
-	return together(ctx, slices.Collect(maps.Values(pauses)), remove)
+	return together(ctx, last, remove)
 }
 
 // fewRules is how many we name one by one while they're applied.
@@ -613,14 +709,14 @@ func together(ctx context.Context, l []*unstructured.Unstructured, f func(contex
 }
 
 // oneByOne does something with each rule in this order, except where the order can't matter: for rules
-// that only watch the inside of an app, and for the network of a namespace that's paused.
-func oneByOne(ctx context.Context, l []*unstructured.Unstructured, pauses map[string]*unstructured.Unstructured, f func(context.Context, *unstructured.Unstructured) error) error {
+// that only watch the inside of an app, and for the network of a namespace that's paused or stays closed.
+func oneByOne(ctx context.Context, l []*unstructured.Unstructured, way passage, f func(context.Context, *unstructured.Unstructured) error) error {
 	free := func(o *unstructured.Unstructured) bool {
 		switch o.GetKind() {
 		case "KubeArmorPolicy":
 			return true
 		case "NetworkPolicy", "CiliumNetworkPolicy":
-			return pauses["NetworkPolicy/"+o.GetNamespace()+"/"+pausePolicy] != nil
+			return way.closed["network/"+o.GetNamespace()] || way.paused["NetworkPolicy/"+o.GetNamespace()+"/"+pausePolicy]
 		}
 		return false
 	}

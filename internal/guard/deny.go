@@ -327,10 +327,17 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 	return out, networkPolicy(ns, outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules})
 }
 
-// pause allows everything in a namespace while other rules come or go.
-func pause(ns string) *unstructured.Unstructured {
-	return networkPolicy(ns, pausePolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"},
-		"ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
+// pause allows everything in a namespace, in these directions, while other rules come or go.
+func pause(ns string, in, out bool) *unstructured.Unstructured {
+	types, spec := []any{}, map[string]any{"podSelector": map[string]any{}}
+	if in {
+		types, spec["ingress"] = append(types, "Ingress"), []any{map[string]any{}}
+	}
+	if out {
+		types, spec["egress"] = append(types, "Egress"), []any{map[string]any{}}
+	}
+	spec["policyTypes"] = types
+	return networkPolicy(ns, pausePolicy, spec)
 }
 
 // outside allows everything but the cloud's credentials.

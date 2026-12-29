@@ -86,7 +86,7 @@ jobs:
             --set 'vpolExclude.excludeNamespaces={local-path-storage}' \
             --set podSecurityStandard=restricted --set validationFailureAction=Enforce > "$RUNNER_TEMP/chart.yaml"
           demo/node-tools.sh "$RUNNER_TEMP/manifests"
-          DIAMONDKUBE_TEST_MANIFESTS="$RUNNER_TEMP/manifests" DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v ./internal/guard/
+          DIAMONDKUBE_TEST_MANIFESTS="$RUNNER_TEMP/manifests" DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 20m -v ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Run the exported install script
@@ -413,7 +413,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Turn the limits on, and attack them
-        run: DIAMONDKUBE_TEST_CILIUM=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestCiliumOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_CILIUM=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCiliumOnTheCluster|TestChangesStayClosed' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -444,7 +444,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Try the limits out, turn them on, and attack them
-        run: DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestCalicoOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCalicoOnTheCluster|TestChangesStayClosed' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -498,6 +498,13 @@ jobs:
 
   # Nodes that stop, are replaced or join, while apps keep calling and someone keeps attacking.
   nodes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {network: kind's own, config: demo/nodes-kind.yaml, wait: 180s}
+          - {network: calico, config: demo/nodes-calico-kind.yaml, wait: 0s}
+    name: nodes (${{ matrix.network }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -506,7 +513,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: demo/nodes-kind.yaml, wait: 180s}
+        with: {cluster_name: diamondkube, config: "${{ matrix.config }}", wait: "${{ matrix.wait }}"}
+      - if: matrix.network == 'calico'
+        run: demo/calico.sh
       - name: Install Kyverno
         run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
       - name: Stop nodes, upgrade, and attack all the while

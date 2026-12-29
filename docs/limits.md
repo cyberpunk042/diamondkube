@@ -9,6 +9,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - **The preview is binding.** If the cluster or your choices change after the preview, Apply refuses.
 - **It only touches its own policies**, marked `app.kubernetes.io/managed-by=diamondkube`. It never overwrites a policy someone else made.
 - **It makes its policies exactly as previewed.** If someone added something to one of them, applying again removes it.
+- **A change doesn't open what's closed.** Not even for the seconds in which the new rules arrive. That's tested with an app that keeps trying to get in.
 - **Attack tests need a control.** A harmless pod must be accepted in the same namespace first. Otherwise the result is "Test not valid".
 - **Attacks inside running apps need your click.** They run a few harmless commands in one pod per app: opening a shell, asking a package manager for its version, reading one character of a credential, and running a copy of `echo` from `/tmp`, which is then deleted. A refusal only counts as KubeArmor's if KubeArmor reported it.
 - **Writing fixes only reads.** With your click, the wizard runs `id`, `date`, `cat` and `find` in one pod of each weak app. `find` goes through the container's whole disk once, which can take a while for big images. Saving never replaces a file that's already there.

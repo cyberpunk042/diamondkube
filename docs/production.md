@@ -38,11 +38,12 @@ A test with six nodes, three of them for the control plane, runs on every change
 | A control plane node joins at a new address | The check notices. After naming the range, every app reaches it |
 | A node is drained and restarted, as in an upgrade | No dangerous pod gets in. Good ones still start |
 | A node dies without a word | The same |
-| Kyverno is restarted | The same |
+| Your setup changes, or you undo that | Closed namespaces stay closed the whole time. No connection that's allowed before and after is lost |
+| Kyverno is restarted | The same as for a node |
 | Kyverno crashes, and can't come back for a while | No dangerous pod gets in. Good ones have to wait too |
 | Someone switches Kyverno off | The check says so at once |
 
-**The last one is a real gap.** When Kyverno is scaled to zero or uninstalled, it takes away its own gate first, so that your cluster stays usable. From then on, any pod may start. In our test, 267 dangerous ones could have. So:
+**The last one is a real gap.** When Kyverno is scaled to zero or uninstalled, it takes away its own gate first, so that your cluster stays usable. From then on, any pod may start. In our test, 267 dangerous ones got in within 83 seconds. So:
 
 - Limit who may change things in Kyverno's namespace. That's as powerful as cluster admin.
 - Never upgrade it by removing it first. `helm upgrade` replaces the copies one by one, and that kept the gate shut.

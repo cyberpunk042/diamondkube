@@ -61,7 +61,7 @@ All app namespaces close in one step. Before anything changes, the preview lists
 | A website, by its name | Only if you allow it. This needs [Cilium](#with-cilium), or [Istio in ambient mode](#an-egress-gateway) |
 | Everything outside the cluster | Only if you allow it for that namespace. If its settings mention a website, the preview says so |
 
-**Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
+**Turning it on is careful.** While the rules arrive one by one, a temporary rule keeps everything open. Taking that away closes all namespaces together. A namespace that's closed already stays closed when you change your setup later: new rules arrive first, and the old ones leave last. DiamondKube then watches your apps for 40 seconds. If one stops working or restarts, it puts everything back by itself and names the app.
 
 **New namespaces close by themselves,** a few seconds after they're created. Kyverno adds the rules. This needs a Kyverno version with `GeneratingPolicy`. If yours doesn't have it, the preview says so.
 

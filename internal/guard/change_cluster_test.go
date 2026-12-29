@@ -1,0 +1,89 @@
+//go:build cluster
+
+package guard
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Changing the setup of a closed cluster must not open it, not even while the rules arrive. And who may
+// connect before and after must stay connected.
+func TestChangesStayClosed(t *testing.T) {
+	c, ctx := testCluster(t)
+	call := func(to string) string {
+		return `while true; do if nc -z -w 1 ` + to + `; then echo ok; else echo lost; fi; sleep 0.1; done`
+	}
+	// Nobody can read from the stranger's settings where it goes, so nothing should allow it.
+	yaml := strings.ReplaceAll(movingYAML+movingApp("back", "default", "", "trap exit TERM; nc -lk -p 7070 -e cat & wait")+
+		movingApp("front", "default", "back:7070", call("back 7070"))+movingApp("stranger", "default", "", "x=ba; "+call("${x}ck 7070")), "replicas: 3", "replicas: 1")
+	kubectl(t, yaml, "apply", "-f", "-")
+	defer kubectl(t, "", "delete", "namespace", "moving", "--timeout=60s")
+	for _, a := range []string{"back", "front", "stranger"} {
+		kubectl(t, "", "rollout", "status", "-n", "moving", "deployment/"+a, "--timeout=3m")
+	}
+	heard := func(app string, since time.Time) (ok, lost int) {
+		pods, err := c.kube.CoreV1().Pods("moving").List(ctx, metav1.ListOptions{LabelSelector: "app=" + app})
+		if err != nil || len(pods.Items) != 1 {
+			t.Fatalf("%d pods, %v", len(pods.Items), err)
+		}
+		from := metav1.NewTime(since)
+		b, err := c.kube.CoreV1().Pods("moving").GetLogs(pods.Items[0].Name, &corev1.PodLogOptions{SinceTime: &from}).DoRaw(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), "ok\n"), strings.Count(string(b), "lost\n")
+	}
+	for start := time.Now(); ; time.Sleep(time.Second) {
+		if ok, _ := heard("stranger", start); ok > 0 {
+			break
+		}
+		if time.Since(start) > 30*time.Second {
+			t.Fatal("the stranger must get in before we close anything, or this proves nothing")
+		}
+	}
+
+	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkApp}
+	during := func(name string, f func()) {
+		t.Helper()
+		time.Sleep(3 * time.Second)
+		start := time.Now()
+		f()
+		time.Sleep(3 * time.Second)
+		in, out := heard("stranger", start)
+		ok, lost := heard("front", start)
+		t.Logf("%s: the stranger got in %d times and was kept out %d times. The app that may connect lost %d of %d calls", name, in, out, lost, ok+lost)
+		if in > 0 || out == 0 {
+			t.Errorf("%s: that opened the door", name)
+		}
+		if ok == 0 || lost > 0 {
+			t.Errorf("%s: that cut an app off", name)
+		}
+	}
+	apply(t, c, ctx, ch)
+	var before Snapshot
+	// This changes the rule of the app that calls, and what may reach Kubernetes.
+	during("another setup", func() {
+		ch.KubernetesRanges = []string{"198.51.100.0/24"}
+		ch.Sites = map[string][]string{"moving/deployment/front": {"203.0.113.7"}}
+		_, _, before = apply(t, c, ctx, ch)
+	})
+	during("undo", func() {
+		if err := c.Restore(ctx, before); err != nil {
+			t.Fatal(err)
+		}
+	})
+	l, err := c.managed(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range l {
+		if isTemporary(o.GetName()) {
+			t.Errorf("%s was left behind", key(o))
+		}
+	}
+}

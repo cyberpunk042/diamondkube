@@ -300,7 +300,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 	}
 	extra := 0
 	for k := range live {
-		if saved[k] == nil && live[k].GetLabels()[generatedBy] != newSpaces && live[k].GetName() != pausePolicy {
+		if saved[k] == nil && live[k].GetLabels()[generatedBy] != newSpaces && !isTemporary(live[k].GetName()) {
 			extra++
 		}
 	}
@@ -439,7 +439,7 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 		if in && saved[k+separatePolicy] != nil {
 			v.add(Broken, p.Namespace+": other namespaces can't connect", "The network policy "+p.Name+" lets them in again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
 		}
-		if hasAppRules(saved, p.Namespace) && len(p.Spec.Ingress) > 0 && p.Name != pausePolicy {
+		if hasAppRules(saved, p.Namespace) && len(p.Spec.Ingress) > 0 && !isTemporary(p.Name) {
 			v.add(Broken, p.Namespace+": each app only has the connections it needs", "The network policy "+p.Name+" allows more of them. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
 		}
 		if cloud && saved[k+cloudPolicy] != nil {
