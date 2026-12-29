@@ -358,12 +358,16 @@ func (n *Network) onCilium(w Workload, names []string) *unstructured.Unstructure
 		return nil
 	}
 	o := ciliumPolicy(w.Namespace, appPolicyName(w), map[string]any{"egress": rules})
+	o.Object["spec"].(map[string]any)["endpointSelector"] = map[string]any{"matchLabels": ciliumPods(w)}
+	return o
+}
+
+func ciliumPods(w Workload) map[string]any {
 	match := map[string]any{}
 	for k, v := range w.Selector {
 		match["k8s:"+k] = v
 	}
-	o.Object["spec"].(map[string]any)["endpointSelector"] = map[string]any{"matchLabels": match}
-	return o
+	return match
 }
 
 // asksNames tells a DNS service's port for lookups from its others, such as the one for metrics.

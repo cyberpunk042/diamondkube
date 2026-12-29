@@ -86,6 +86,21 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
+metadata: {name: site, namespace: mesh-plain}
+spec:
+  selector: {matchLabels: {app: site}}
+  template:
+    metadata: {labels: {app: site}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: site
+          image: docker.io/rancher/mirrored-library-busybox:1.38.0
+          command: [sh, -c, "mkdir -p /tmp/www && httpd -p 9100 -h /tmp/www && httpd -p 9101 -h /tmp/www && sleep 100000"]
+          readinessProbe: {tcpSocket: {port: 9100}, periodSeconds: 2, failureThreshold: 2}
+---
+apiVersion: apps/v1
+kind: Deployment
 metadata: {name: other, namespace: mesh-other}
 spec:
   selector: {matchLabels: {app: other}}
@@ -113,7 +128,7 @@ func TestIstioOnTheCluster(t *testing.T) {
 		label = "istio-injection: enabled"
 	}
 	kubectl(t, strings.ReplaceAll(meshShop, "LABEL", label), "apply", "-f", "-")
-	for _, x := range [][2]string{{"mesh-door", "gateway/door"}, {"payments", "deployment/mesh-ledger"}, {"payments", "deployment/mesh-nosy"}, {"mesh-plain", "deployment/old"}, {"mesh-other", "deployment/other"}} {
+	for _, x := range [][2]string{{"mesh-door", "gateway/door"}, {"payments", "deployment/mesh-ledger"}, {"payments", "deployment/mesh-nosy"}, {"mesh-plain", "deployment/old"}, {"mesh-plain", "deployment/site"}, {"mesh-other", "deployment/other"}} {
 		if strings.HasPrefix(x[1], "gateway") {
 			eventually(t, "the gateway starts", func() (bool, string) {
 				d, err := c.kube.AppsV1().Deployments(x[0]).Get(ctx, "door-istio", metav1.GetOptions{})
@@ -205,6 +220,54 @@ func TestIstioOnTheCluster(t *testing.T) {
 			return asks("frontend", "storefront", "checkout-api.payments", "8080"), "no answer"
 		})
 		eventually(t, "an old app outside the mesh calls the ledger", func() (bool, string) { return asks("mesh-plain", "old", "mesh-ledger.payments", "80"), "no answer" })
+	}
+	calls()
+
+	// A person opens connections that no setting mentions, in and out of the mesh.
+	plain := func() string {
+		l, err := c.kube.CoreV1().Pods("mesh-plain").List(ctx, metav1.ListOptions{LabelSelector: "app=site", FieldSelector: "status.phase=Running"})
+		if err != nil || len(l.Items) == 0 {
+			t.Fatal("no site", err)
+		}
+		return l.Items[0].Status.PodIP
+	}
+	ways := []struct {
+		link      Link
+		ns, app   string
+		ip        func() string
+		port      string
+		otherwise string // a port that stays closed
+	}{
+		{Link{From: "mesh-plain/Deployment/old", To: "payments/Deployment/mesh-ledger", Port: 9001}, "mesh-plain", "old", ledger, "9001", ""},
+		{Link{From: "mesh-other/Deployment/other", To: "mesh-plain/Deployment/site", Port: 9100}, "mesh-other", "other", plain, "9100", "9101"},
+		{Link{From: "mesh-other", To: "payments/Deployment/mesh-ledger", Port: 9001}, "mesh-other", "other", ledger, "9001", "9000"},
+	}
+	for _, x := range ways {
+		if asks(x.ns, x.app, x.ip(), x.port) {
+			t.Errorf("%s: it's open before anyone opened it", x.link.words())
+		}
+	}
+	for _, x := range ways { // one at a time, so that none works because of another
+		ch.Links = []Link{x.link}
+		p, _, _ := apply(t, c, ctx, ch)
+		t.Logf("%+v", p.Links)
+		if len(p.Links) != 1 || p.Links[0].Problem != "" {
+			t.Errorf("%+v", p.Links)
+		}
+		eventually(t, "it opens "+x.link.words(), func() (bool, string) { return asks(x.ns, x.app, x.ip(), x.port), "no answer" })
+		if x.otherwise != "" && asks(x.ns, x.app, x.ip(), x.otherwise) {
+			t.Errorf("%s: another port opened too", x.link.words())
+		}
+		for _, y := range ways {
+			if y.link != x.link && asks(y.ns, y.app, y.ip(), y.port) {
+				t.Errorf("%s also opened %s", x.link.words(), y.link.words())
+			}
+		}
+	}
+	ch.Links = nil
+	apply(t, c, ctx, ch)
+	for _, x := range ways {
+		eventually(t, "it closes "+x.link.words(), func() (bool, string) { return !asks(x.ns, x.app, x.ip(), x.port), "still open" })
 	}
 	calls()
 

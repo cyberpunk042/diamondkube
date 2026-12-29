@@ -4,20 +4,21 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) is built, but the shop's test doesn't pass on every side yet. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](../README.md#open-a-connection) and [Argo CD](../README.md#with-argo-cd) are built. Gateways are next. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
 - [Detect and adjust](#detect-and-adjust)
 - [The network](#the-network)
 - [The service mesh](#the-service-mesh)
+- [Connections at will](#connections-at-will)
 - [The standard Kubernetes policies](#the-standard-kubernetes-policies)
 - [Known vulnerabilities](#known-vulnerabilities)
 - [Watching and notifications](#watching-and-notifications)
 - [The assistant](#the-assistant)
 - [Exporting to an infrastructure repository](#exporting-to-an-infrastructure-repository)
 - [How it's built](#how-its-built)
-- [The five leaps](#the-five-leaps)
+- [The six leaps](#the-six-leaps)
 - [Decisions to confirm](#decisions-to-confirm)
 - [Sources](#sources)
 
@@ -45,6 +46,9 @@ The request, word for word, and where this plan answers it.
 | "an assistant with deterministic help and guidance and also LLM integration" | [The assistant](#the-assistant), leaps 1 and 5 |
 | "track CVEs for the running PODs if there isn't already an app that does that or we integrate it like the other and we use it via config and all" | [Known vulnerabilities](#known-vulnerabilities), leap 4 |
 | "Think about diamond in this context and how we want to cover all angles of the protection and attain the ultimate zero-trust if we want. or only the baseline or intermediary." | [The diamond](#the-diamond), all leaps |
+| "it should handle ingresses and egresses and in mesh too, like gateway possibly to be able to configure properly" | [Connections at will](#connections-at-will), leap 6 |
+| "we should also look to support argo cd" | [Connections at will](#connections-at-will), leap 6 |
+| "it should be easy to open the connection between two component, mesh-to-non-mesh and vice versa at Will and adding egress and ingress" | [Connections at will](#connections-at-will), leap 6 |
 | "we allow to export it all to be able to save it to an infra repository" | [Exporting](#exporting-to-an-infrastructure-repository), leap 1 |
 
 ## The diamond
@@ -196,6 +200,22 @@ Istio can try a policy without enforcing it, but that feature is still marked Al
 
 **When Linkerd is found:** the same goals with its own policies. It has an `audit` setting, which allows traffic but logs what would have been refused.
 
+## Connections at will
+
+Once everything is closed, opening one thing has to be easy. Otherwise people open too much. You pick two sides and a port, and DiamondKube writes every rule that this needs, on both sides and in both layers.
+
+| Part | Now |
+|---|---|
+| Between two apps, or from a whole namespace to an app | **Built** |
+| From the mesh to an app outside it, and the other way around | **Built.** A caller outside the mesh can't prove who it is. So only that one port opens, and the network rule limits who may use it |
+| From one app to an address outside the cluster | **Built** |
+| From one app to a website by its name | **Built with Cilium.** With Istio, to come: an egress gateway |
+| From everyone to one app | **Built,** for the rules. The address on the internet is to come |
+| A way in for visitors, through the gateway or Ingress that you have | To come. DiamondKube writes the route, and only the gateway may reach the app |
+| Argo CD closed and still deploying, and keeping our rules in the cluster | **Built** |
+
+**The egress gateway.** Istio can send calls to a website through a gateway of its own, which checks who calls and which name they ask for. That only holds if the apps can't go around it, so the network rules let them reach the gateway and nothing else outside. DiamondKube would make both together, or neither.
+
 ## The standard Kubernetes policies
 
 Kubernetes publishes one recommended set, the **[Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)**, at two levels: Baseline and Restricted. Kyverno has [a ready-made chart](https://kyverno.io/docs/guides/pod-security) with all of it:
@@ -296,7 +316,7 @@ It works with a provider you choose: Claude, any service with an OpenAI-style AP
 
 ## Exporting to an infrastructure repository
 
-One button, or `diamondkube export <folder>`, writes everything to files. The extra files for Argo CD and Flux come later in leap 1. The rest works:
+One button, or `diamondkube export <folder>`, writes everything to files. The extra file for Flux comes later. The rest works:
 
 ```text
 infra/
@@ -309,7 +329,7 @@ infra/
 └── kustomization.yaml      puts it all in the right order
 ```
 
-- **It works with plain `kubectl`, Argo CD or Flux.** Extra files for the last two are added if DiamondKube finds them.
+- **It works with plain `kubectl`, Argo CD or Flux.** If DiamondKube finds Argo CD, it adds [a file for it](../README.md#with-argo-cd). One for Flux is to come.
 - **The same choices always give the same files,** so Git shows only real changes.
 - **No secrets.** The watcher needs one. The folder's README names it, with instructions for creating it.
 - **It never overwrites your edits.** It shows the differences first.
@@ -348,7 +368,7 @@ flowchart TB
 - **What exists stays.** The wizard, the fixes and the check move into this structure step by step, and their tests keep passing.
 - **Rules that don't change:** look before changing, ask before applying, undo, prove, and say what wasn't tested.
 
-## The five leaps
+## The six leaps
 
 Each leap is useful by itself, is tested on real clusters, and shows up in [the example shop](https://github.com/cyberpunk042/diamondkube-example).
 
@@ -358,9 +378,10 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **2. Nothing connects by default** | Deny by default on every app namespace, incoming and outgoing, today's and tomorrow's. Istio gets its own rules | Tested on Calico, Cilium, a plain cluster, and Istio in both modes: the shop still works, and stolen data can't leave |
 | **3. It watches** | Get a Slack message or an email when protection drops or an attack is blocked. See it in Grafana | A deleted rule and a blocked shell each give exactly one message. Stopping the watcher is noticed |
 | **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
-| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **The assistant is done.** Zero trust is built, and being tested on the shop |
+| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **Done** |
+| **6. Connections at will** | Open or close the way between any two sides: two apps, in and out of the mesh, in and out of the cluster. Let Argo CD keep it all | Each way is closed before, open after one click, and closed again after another, on a real mesh. The same for a visitor through a gateway, and for a website through an egress gateway. Argo CD keeps deploying while closed. **Under way,** see [Connections at will](#connections-at-will) |
 
-**Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes last, because it can only explain facts that the other leaps collect.
+**Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with.
 
 ## Decisions to confirm
 

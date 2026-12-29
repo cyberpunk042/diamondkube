@@ -570,6 +570,10 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		spaces = append(spaces, w.Namespace)
 	}
 	slices.Sort(spaces)
+	byID := map[string]Workload{}
+	for _, w := range ws {
+		byID[w.id()] = w
+	}
 	var ps []*unstructured.Unstructured
 	for _, ns := range slices.Compact(spaces) {
 		if clusterSpace(ns) {
@@ -701,16 +705,25 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 			allow = append(allow, access(ns, callsPrefix+s.Name, map[string]any{"action": "ALLOW", "selector": selects(s.Spec.Selector), "rules": []any{rule}}))
 		}
 
-		if !r.Already {
-			for i, w := range ws {
-				if ports := plain[fmt.Sprint(i)]; len(ports) > 0 {
-					by := map[string]any{}
-					for _, p := range ports {
-						by[fmt.Sprint(p)] = map[string]any{"mode": "PERMISSIVE"}
-					}
-					ps = append(ps, encryption(ns, plainPrefix+w.Name, map[string]any{"selector": selects(w.Selector), "portLevelMtls": by}))
-				}
+		// A connection that you opened also gets in where someone else requires encryption: you asked for it.
+		mine := linksInto(ns, c.Links, byID)
+		for _, l := range mine {
+			if !m.proves(l, byID) {
+				i := slices.IndexFunc(ws, func(w Workload) bool { return w.id() == l.To })
+				plain[fmt.Sprint(i)] = append(plain[fmt.Sprint(i)], int(l.Port))
+				r.Plain = append(r.Plain, m.opening(l, byID))
 			}
+		}
+		for i, w := range ws {
+			if ports := plain[fmt.Sprint(i)]; len(ports) > 0 {
+				by := map[string]any{}
+				for _, p := range ports {
+					by[fmt.Sprint(p)] = map[string]any{"mode": "PERMISSIVE"}
+				}
+				ps = append(ps, encryption(ns, plainPrefix+w.Name, map[string]any{"selector": selects(w.Selector), "portLevelMtls": by}))
+			}
+		}
+		if !r.Already {
 			if n.solver {
 				ps = append(ps, encryption(ns, plainPrefix+"certificate-checks", map[string]any{"selector": selects(map[string]string{solverLabel: "true"}),
 					"portLevelMtls": map[string]any{"8089": map[string]any{"mode": "PERMISSIVE"}}}))
@@ -737,9 +750,15 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 				}
 				if r.Apps {
 					r.Shared = sharedAccounts(ns, ws)
-					ps = append(ps, n.callsToEach(ns, ws, each, c.Links, &r)...)
+					ps = append(ps, n.callsToEach(ns, ws, each)...)
 				} else {
 					ps = append(ps, access(ns, insideCalls, map[string]any{"action": "ALLOW", "rules": []any{map[string]any{"from": fromMesh(ns)}}}))
+				}
+				for _, l := range mine {
+					r.Open = append(r.Open, m.opening(l, byID))
+					o := access(ns, l.ruleName(linkPrefix+"calls-"), map[string]any{"action": "ALLOW", "selector": selects(byID[l.To].Selector), "rules": []any{m.admit(l, byID)}})
+					o.SetAnnotations(map[string]string{linkNote: l.words()})
+					ps = append(ps, o)
 				}
 				ps = append(ps, access(ns, noCalls, map[string]any{"action": "ALLOW"}))
 			}
@@ -757,26 +776,13 @@ func (n *Network) proxied(k, ns string) bool {
 	return slices.ContainsFunc(n.uses[k], func(u use) bool { return u.from == ns && u.proxy })
 }
 
-// callsToEach writes one rule for each app: its callers on their ports, the connections that a person
-// allowed, and its own copies.
-func (n *Network) callsToEach(ns string, ws []Workload, each map[string][]any, links []Link, r *NamespaceMesh) (ps []*unstructured.Unstructured) {
-	byID := map[string]Workload{}
-	for _, w := range ws {
-		byID[w.id()] = w
-	}
+// callsToEach writes one rule for each app: its callers on their ports, and its own copies.
+func (n *Network) callsToEach(ns string, ws []Workload, each map[string][]any) (ps []*unstructured.Unstructured) {
 	for _, w := range ws {
 		if w.Namespace != ns || len(w.Selector) == 0 {
 			continue
 		}
 		rules := append([]any{map[string]any{"from": fromAccounts(identity(w))}}, each[w.id()]...)
-		for _, l := range links {
-			from, ok := byID[l.From]
-			if l.To != w.id() || !ok {
-				continue
-			}
-			rules = append(rules, map[string]any{"from": fromAccounts(identity(from)), "to": []any{map[string]any{"operation": map[string]any{"ports": []any{fmt.Sprint(l.Port)}}}}})
-			r.Open = append(r.Open, Opening{Service: fmt.Sprintf("%s, port %d", w.Name, l.Port), From: []string{from.Name + " in " + from.Namespace}, Why: "You allowed it."})
-		}
 		ps = append(ps, access(ns, callsPrefix+strings.TrimPrefix(appPolicyName(w), policyPrefix), map[string]any{"action": "ALLOW", "selector": selects(w.Selector), "rules": rules}))
 	}
 	return ps

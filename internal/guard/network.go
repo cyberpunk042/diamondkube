@@ -89,6 +89,7 @@ type Network struct {
 	uses     map[string][]use          // by namespace/name of the service
 	foreign  map[string]string         // namespaces with network rules of their own. "" is the whole cluster
 	standard map[string]bool           // the ones in foreign that are ordinary Kubernetes rules
+	guarded  map[string][]string       // parts of Argo CD that brought rules of their own about who may connect
 	shared   map[string]string         // namespaces that something we can't pin down connects to
 	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
 
@@ -124,7 +125,7 @@ type Network struct {
 }
 
 func newNetwork() *Network {
-	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
@@ -301,6 +302,8 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		_, forNodes, _ := unstructured.NestedMap(o.Object, "spec", "nodeSelector") // Cilium's rules for the nodes themselves
 		if ours(&o) {
 			n.active = true
+		} else if part := argoPart(o); part != "" {
+			n.guarded[o.GetNamespace()] = append(n.guarded[o.GetNamespace()], part)
 		} else if !calicoOwn(o) && !forNodes {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
@@ -556,6 +559,10 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	}
 	slices.Sort(spaces)
 	spaces = slices.Compact(spaces)
+	byID := map[string]Workload{}
+	for _, w := range ws {
+		byID[w.id()] = w
+	}
 	byApp := map[string]bool{} // the namespaces where each app gets a rule
 	for _, ns := range spaces {
 		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, n.wide) == "" && n.mesh == "" && len(n.dns) > 0
@@ -636,12 +643,21 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 					r.Apps, own = n.appRules(ns, ws, byApp, c.Links, c.Sites)
 					ps = append(ps, own...)
 				} else {
-					ps = append(ps, sameNamespace(ns))
+					ps = append(ps, besides(ns, n.guarded[ns]))
+					if len(n.guarded[ns]) > 0 {
+						r.Open = append(r.Open, Opening{Service: "Its parts", From: []string{"whoever Argo CD's own rules let in"}, Why: "It brings strict ones along, so those stay as they are."})
+					}
 				}
 			}
 			if c.Network == NetworkApp && !byApp[ns] {
 				r.AppsWhy = cmp.Or(r.SeparateWhy, r.DenyWhy, n.notByApp(ns, ws))
 			}
+		}
+		open, exits, own := n.linkRules(ns, byID, c.Links, r.Separate, r.Deny, byApp[ns] && r.Separate)
+		r.Open, r.Exits, ps = append(r.Open, open...), append(r.Exits, exits...), append(ps, own...)
+		if r.Deny && !r.Outside && !(byApp[ns] && r.Separate) {
+			exits, own := n.siteRules(ns, ws, c.Sites)
+			r.Exits, ps = append(r.Exits, exits...), append(ps, own...)
 		}
 		if r.Deny {
 			ps = append(ps, denyAll(ns, r.Separate))

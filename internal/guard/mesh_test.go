@@ -293,7 +293,7 @@ func TestMeshAppByApp(t *testing.T) {
 	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"app-deployment-api")); !strings.Contains(s, "*/ns/web/sa/cron") || strings.Contains(s, "*/ns/web/sa/default") || strings.Contains(s, "namespaces") || !strings.Contains(s, "*/ns/payments/sa/default") {
 		t.Error(s)
 	}
-	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "web", callsPrefix+"app-deployment-cron")); !strings.Contains(s, "*/ns/payments/sa/default") || !strings.Contains(s, "7000") {
+	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "web", Link{From: "payments/Deployment/api", To: "web/Deployment/cron", Port: 7000}.ruleName(linkPrefix+"calls-"))); !strings.Contains(s, "*/ns/payments/sa/default") || !strings.Contains(s, "7000") {
 		t.Error(s)
 	}
 	if specOf(ps, "AuthorizationPolicy", "payments", noCalls) == nil {

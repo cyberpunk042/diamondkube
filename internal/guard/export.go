@@ -197,7 +197,7 @@ func facetOf(o *unstructured.Unstructured) string {
 }
 
 // exportFiles makes the files for a saved setup. The same setup always gives the same files.
-func exportFiles(r *Record, install string, fixes, watcher map[string]string) (map[string]string, error) {
+func exportFiles(r *Record, install string, fixes, watcher map[string]string, argo map[string]any) (map[string]string, error) {
 	if len(r.Policies) == 0 {
 		return nil, errors.New("your saved setup has no policies, so there's nothing to export")
 	}
@@ -212,6 +212,15 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string) (m
 			if strings.ContainsAny(s, `/\`) || s == ".." || s == "." {
 				return nil, fmt.Errorf("unexpected name %q", s)
 			}
+		}
+		if argo != nil && closes(o) { // what stays open comes first, so that nothing is cut off in between
+			o = o.DeepCopy()
+			a := o.GetAnnotations()
+			if a == nil {
+				a = map[string]string{}
+			}
+			a[argoWave] = "1"
+			o.SetAnnotations(a)
 		}
 		b, err := yaml.Marshal(o.Object)
 		if err != nil {
@@ -260,7 +269,14 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string) (m
 	for name, text := range fixes {
 		out["fixes/"+name] = text
 	}
-	out["README.md"] = exportReadme(spaces, len(fixes), watcher)
+	if argo != nil {
+		b, err := yaml.Marshal(argo)
+		if err != nil {
+			return nil, err
+		}
+		out[argoFile] = exportHeader + string(b)
+	}
+	out["README.md"] = exportReadme(spaces, len(fixes), watcher, argo)
 	if r.Answers.refusesExploited() {
 		how := "The watcher fills it within minutes, once the scanner has looked at your apps."
 		if len(watcher) == 0 {
@@ -271,7 +287,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string) (m
 	return out, nil
 }
 
-func exportReadme(spaces []string, fixes int, watcher map[string]string) string {
+func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any) string {
 	b := &strings.Builder{}
 	b.WriteString(`# Kubernetes protection
 
@@ -296,6 +312,9 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 			b.WriteString("| `monitoring/` | Alert rules and a dashboard, to load into Prometheus and Grafana yourself. `kustomization.yaml` leaves them out |\n")
 		}
 	}
+	if argo != nil {
+		b.WriteString("| `argocd/` | Tells Argo CD to keep the cluster like this folder. `kustomization.yaml` leaves it out |\n")
+	}
 	b.WriteString("\n## Use it\n\n1. On a new cluster, install the tools: `sh tools/install.sh`\n")
 	if len(spaces) > 0 {
 		fmt.Fprintf(b, "2. Some policies protect one namespace, so these must exist: `%s`\n", strings.Join(spaces, "`, `"))
@@ -303,13 +322,28 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 		b.WriteString("2. None of the policies need a namespace of their own.\n")
 	}
 	b.WriteString("3. See what would change, then apply it:\n\n```sh\nkubectl diff -k .\nkubectl apply -k .\n```\n\n" +
-		"With Argo CD or Flux, point it at this folder instead.\n\n" +
+		argoHelp(argo) +
 		"## Check it\n\n```sh\ndiamondkube check -file diamondkube.yaml\n```\n\n" +
 		"This works for the cluster that the setup was saved for. On another cluster, run the wizard there and save.\n\n" +
 		secretHelp(watcher) + "## Good to know\n\n" +
 		"- To remove a policy, turn it off in the wizard too. `kubectl apply` doesn't delete what's no longer here.\n" +
 		"- There are no secrets in here. But it does show your apps' names and what protects them, so think twice before making it public.\n")
 	return b.String()
+}
+
+func argoHelp(argo map[string]any) string {
+	if argo == nil {
+		return "With Argo CD or Flux, point it at this folder instead.\n\n"
+	}
+	change := ""
+	if address, _, _ := unstructured.NestedString(argo, "spec", "source", "repoURL"); address == noRepo {
+		change = "First put your repository's address, and this folder's place in it, into `" + argoFile + "`. "
+	}
+	return "## With Argo CD\n\n" + change + "Commit and push this folder, then run this once:\n\n```sh\nkubectl apply -f " + argoFile + "\n```\n\n" +
+		"- Argo CD applies the folder, and puts back what someone changes or deletes in the cluster. It also deletes a policy that you delete here.\n" +
+		"- It adds the rules that open something first, and the ones that close last.\n" +
+		"- **From then on, change things here.** If you turn on something else in the wizard, Argo CD undoes it until you save, export, commit and push.\n" +
+		"- If the repository is private, Argo CD needs its own access to it.\n\n"
 }
 
 func secretHelp(watcher map[string]string) string {
@@ -451,7 +485,13 @@ func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, writ
 	if err != nil {
 		return nil, fmt.Errorf("export the watcher: %w", err)
 	}
-	files, err := exportFiles(r, install, patches, watcher)
+	var argo map[string]any
+	if home, err := c.argoHome(ctx); err != nil {
+		return nil, err
+	} else if home != "" {
+		argo = argoApplication(home, repositoryOf(ctx, dir))
+	}
+	files, err := exportFiles(r, install, patches, watcher, argo)
 	if err != nil {
 		return nil, err
 	}

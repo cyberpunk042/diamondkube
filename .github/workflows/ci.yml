@@ -185,6 +185,33 @@ jobs:
           kubectl logs -n wallet -l app=wallet --all-containers --tail=50 || true
           kubectl logs -n cert-manager deployment/cert-manager --tail=50 || true
 
+  # The real Argo CD: closed, still deploying, and keeping our own rules in the cluster from Git
+  argo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno and Argo CD
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          demo/argo.sh
+      - name: Close Argo CD, deploy with it, and let it keep our rules
+        run: |
+          host=$(docker network inspect kind | jq -r '.[0].IPAM.Config[] | select(.Gateway // "" | test("^[0-9.]+$")) | .Gateway')
+          DIAMONDKUBE_TEST_HOST="$host" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestArgoOnTheCluster ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,networkpolicies -A
+          kubectl get applications -n argocd -o yaml
+          kubectl logs -n argocd deployment/argocd-repo-server --tail=60
+          kubectl logs -n argocd statefulset/argocd-application-controller --tail=100
+
   # Kyverno and KubeArmor. This uses k3s, which KubeArmor itself is tested on.
   kubearmor:
     runs-on: ubuntu-24.04
@@ -498,7 +525,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

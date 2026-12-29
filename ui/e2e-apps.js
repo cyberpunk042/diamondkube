@@ -93,15 +93,22 @@ async function main() {
   await shot('02-live');
   await p.click('[data-do=link][data-from="books/Deployment/writer"]'); await idle();
   ok('you can allow it', (await app('ledger')).calledBy.length === 1 && (await app('writer')).calls.length === 1);
-  await p.click('summary:has-text("that you know of")');
-  await p.selectOption('[name=link-from]', 'books/Deployment/stranger'); await p.selectOption('[name=link-to]', 'books/Deployment/ledger');
+  await p.selectOption('[name=link-from]', 'books/Deployment/stranger'); await p.selectOption('[name=link-to]', 'books/Deployment/ledger'); await idle();
   await click('addLink');
   ok('a connection needs a port', (await text()).includes('Fill in the port'));
   await p.fill('[name=link-port]', '7070'); await click('addLink');
   ok('you can allow one that you know of', (await app('ledger')).calledBy.length === 2, await text());
   await p.click('[data-do=link][data-from="books/Deployment/stranger"]'); await idle();
   ok('and take it back', (await app('ledger')).calledBy.length === 1);
-  await p.locator('summary', { hasText: /^books/ }).click();
+  await p.selectOption('[name=link-from]', 'books/Deployment/writer'); await p.selectOption('[name=link-to]', '>'); await idle();
+  await p.fill('[name=link-site]', '198.51.100.9:443'); await shot('02-open'); await click('addLink');
+  ok('the same place opens a connection to the outside', (await app('writer')).sites?.join() === '198.51.100.9:443', await text());
+  await p.click('[data-do=site][data-site="198.51.100.9:443"]'); await idle();
+  ok('and closes it', !(await app('writer')).sites, await text());
+  await p.selectOption('[name=link-from]', '*'); await p.selectOption('[name=link-to]', 'books/Deployment/ledger'); await idle();
+  await p.fill('[name=link-port]', '7070'); await click('addLink');
+  ok('an app can be opened to everyone', await p.evaluate(() => state.plan.links.some(l => l.from === '*' && l.notes.length)), await text());
+  await p.click('[data-do=link][data-from="*"]'); await idle(); // books is still unfolded, because we opened a place for it
   const box = 'input[name=site][data-ns="books/Deployment/writer"]';
   await p.fill(box, '203.0.113.0/24:5432'); await p.press(box, 'Enter'); await idle();
   ok('one app gets an address outside', (await app('writer')).sites.join() === '203.0.113.0/24:5432' && !(await app('stranger')).sites, await text());

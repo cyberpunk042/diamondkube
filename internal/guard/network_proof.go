@@ -63,6 +63,16 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 			public[p.Namespace] = append(public[p.Namespace], labels.SelectorFromSet(p.Spec.PodSelector.MatchLabels))
 		}
 	}
+	// Argo CD's own rules let more in than ours, so its parts can't show whether ours work.
+	all, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/part-of=argocd"})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range all.Items {
+		if argoOwn(&p) {
+			public[p.Namespace] = append(public[p.Namespace], labels.SelectorFromSet(p.Spec.PodSelector.MatchLabels))
+		}
+	}
 	x, err := c.readCilium(ctx)
 	if err != nil {
 		return nil, err

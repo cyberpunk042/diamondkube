@@ -321,6 +321,12 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 	}
 	return func(o *unstructured.Unstructured) (string, bool) {
 		ns, name := o.GetNamespace(), o.GetName()
+		if strings.HasPrefix(name, linkPrefix) {
+			if what := o.GetAnnotations()[linkNote]; what != "" {
+				return ns + ": you opened " + what, spaces[ns]
+			}
+			return ns + ": a connection that you opened", spaces[ns]
+		}
 		switch o.GetKind() {
 		case "KubeArmorPolicy":
 			if t := guards[ns+"/"+name]; t != "" {
@@ -423,6 +429,7 @@ func (c *Cluster) reviewNetwork(ctx context.Context, v *Review, saved map[string
 			continue
 		}
 		in, cloud := loosens(p)
+		in = in && !argoOwn(&p) // we know those, and left them on purpose
 		if saved[k+denyPolicy] != nil && letsOut(p) {
 			v.add(Broken, p.Namespace+": outgoing connections are denied by default", "The network policy "+p.Name+" allows more of them again. Network policies add up, so ours can't stop it. Delete it, or run the wizard again.")
 		}
@@ -674,6 +681,11 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		case broken[k] || strings.HasPrefix(o.GetKind(), "Staged"):
 		case was == nil && ns == WatcherSpace && !slices.ContainsFunc(ws, func(w Workload) bool { return w.Namespace == ns }):
 			// We made it, for the list of refused images. Nothing runs there without the watcher.
+		case strings.HasPrefix(name, linkPrefix):
+			if was == nil || !same(o.Object["spec"], was.Object["spec"]) {
+				title, _ := about(o)
+				once("link "+o.GetAnnotations()[linkNote], Warning, "A connection that you opened doesn't fit any more", title+". One of its sides changed since you saved. Run the wizard again.")
+			}
 		case was != nil && o.GetKind() == "GlobalNetworkPolicy" && !same(o.Object["spec"], was.Object["spec"]):
 			once("calico", Warning, "Calico's rule for the whole cluster doesn't fit any more", "Your namespaces, or what they need, changed since you saved. Run the wizard again.")
 		case was != nil && o.GetKind() == "CiliumClusterwideNetworkPolicy" && name != newReach && !same(o.Object["spec"], was.Object["spec"]):

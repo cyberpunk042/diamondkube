@@ -247,7 +247,7 @@ function connections() {
   const p = state.plan;
   if (!denies()) return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
-  return links() + `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
+  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
     <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no rules unless you choose that below. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
         <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', n.apps?.length ? 'A rule for each app' : 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
@@ -387,6 +387,7 @@ function preview() {
   return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar() + trial()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
+    + links()
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
@@ -682,9 +683,7 @@ const ACTIONS = {
   },
   addSite: d => {
     const box = [...document.querySelectorAll('input[name=site]')].find(i => i.dataset.ns === d.ns);
-    const typed = box.value.trim().toLowerCase();
-    let s = /^[[\d]/.test(typed) ? typed : typed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:443$/, '');
-    if (typed.startsWith('http://') && !s.includes(':')) s += ':80';
+    const s = cleanSite(box.value);
     if (!s) return box.focus();
     nameSites(d.ns, [...sitesAt(d.ns), s]);
   },
@@ -726,6 +725,12 @@ const ACTIONS = {
   report: () => save('diamondkube-report.md', reportText()),
 };
 
+// What someone typed or pasted, as a name or an address.
+function cleanSite(text) {
+  const typed = text.trim().toLowerCase(), s = /^[[\d]/.test(typed) ? typed : typed.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:443$/, '');
+  return typed.startsWith('http://') && !s.includes(':') ? s + ':80' : s;
+}
+
 // Changes the websites of one namespace. A name that the server refuses isn't kept.
 function nameSites(ns, sites) {
   const before = state.choices.sites, keep = state.picked;
@@ -749,7 +754,11 @@ document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site') return;
   if (name === 'rights-log') return readLog(e.target.files);
-  if (name.startsWith('link-')) return void (live[name.slice(5)] = value.trim());
+  if (name.startsWith('link-')) {
+    live[name.slice(5)] = value.trim();
+    if (name === 'link-to') { live.problem = ''; render(); document.querySelector('[name=link-to]').focus({ preventScroll: true }); } // its ports, or a place outside
+    return;
+  }
   if (name.startsWith('ask-')) return askChanged(name, value, checked);
   if (name.startsWith('alert-')) { state.alerts[name.slice(6)] = value; state.alerts.tested = ''; if (type === 'radio') { render(); document.querySelector('[name=alert-via]:checked').focus({ preventScroll: true }); } return; }
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);

@@ -54,7 +54,7 @@ type Choices struct {
 	Sites map[string][]string `json:"sites,omitempty"`
 	// System are the cluster's own namespaces that deny connections by default too, such as kube-system.
 	System []string `json:"system,omitempty"`
-	// Links are connections between apps that their settings don't show. Only for "App by app".
+	// Links are connections between apps that a person opened. Their settings don't show them.
 	Links           []Link   `json:"links,omitempty"`
 	Trial           bool     `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
 	Mesh            string   `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
@@ -154,6 +154,8 @@ type WorkloadResult struct {
 	// Account and Images are what an exception for it would name.
 	Account string   `json:"account"`
 	Images  []string `json:"images"`
+	// Ports are what its settings say it listens on.
+	Ports []int32 `json:"ports,omitempty"`
 }
 
 // Plan is what would be applied, and its effect on current workloads.
@@ -165,6 +167,7 @@ type Plan struct {
 	Network []NamespaceNetwork `json:"network"`
 	Mesh    []NamespaceMesh    `json:"mesh"`
 	System  []SystemSpace      `json:"system"`
+	Links   []LinkState        `json:"links"` // the connections you opened, and how they work out
 	// Exceptions are those that are valid now. Expired ones no longer count.
 	Exceptions []Exception `json:"exceptions"`
 	Expired    []Exception `json:"expired,omitempty"`
@@ -219,7 +222,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if slices.Sort(c.Outside); !c.denies() {
 		c.Outside, c.Sites, c.System = nil, nil, nil
 	}
-	if c.Links = tidyLinks(c.Links); (c.Network != NetworkApp && c.Mesh != MeshApp) || len(c.Links) == 0 {
+	if c.Links = tidyLinks(c.Links); ((c.Network == NetworkOff || c.Network == NetworkCloud) && c.Mesh == MeshOff) || len(c.Links) == 0 {
 		c.Links = nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff
@@ -322,7 +325,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	// The policies already hold each guard's mode. The reasons may change without changing the effect.
 	for i, w := range ws {
 		guards, ps := guardsFor(w, c, f.Seen)
-		p.Results[i].Runtime, p.Results[i].Allowed = guards, allowed[i]
+		p.Results[i].Runtime, p.Results[i].Allowed, p.Results[i].Ports = guards, allowed[i], listens(w)
 		for j, x := range p.Results[i].Findings {
 			p.Results[i].Findings[j].Detail = details[fmt.Sprint(i, x.Rule)]
 			if at := slices.IndexFunc(p.Rules, func(r Rule) bool { return r.ID == x.Rule }); p.Rules[at].from != nil {
@@ -385,6 +388,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	} else {
 		p.Mesh = []NamespaceMesh{}
 	}
+	p.Links = p.linkStates(ws, f.Network)
 
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)

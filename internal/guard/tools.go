@@ -42,7 +42,7 @@ var tools = []tool{
 	{name: vaultOperator, images: []string{"hashicorp/vault-secrets-operator"}},
 	{name: externalStore, images: []string{"external-secrets/external-secrets"}},
 	{name: "ExternalDNS", images: []string{"external-dns/external-dns", "bitnami/external-dns"}, outside: "ExternalDNS updates your DNS provider."},
-	{name: "Argo CD", images: []string{"argoproj/argocd"}, outside: "Argo CD reads your Git repositories."},
+	{name: argoCD, images: []string{"argoproj/argocd"}, outside: "Argo CD reads your Git repositories."},
 	{name: "Flux", images: []string{"fluxcd/source-controller", "fluxcd/kustomize-controller", "fluxcd/helm-controller", "fluxcd/notification-controller"}, outside: "Flux reads your Git repositories."},
 	{name: "Trivy Operator", images: []string{"trivy-operator"}, outside: "Trivy downloads its list of known vulnerabilities, and the images it scans."},
 	{name: "Velero", images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},

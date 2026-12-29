@@ -334,7 +334,7 @@ After applying, DiamondKube starts a new pod, which has to pass Kyverno, and loo
 DiamondKube works out who calls whom from each app's own settings and the config maps that it reads. Some connections can't be found that way, because the address is kept in a Secret or built into an image. For those, the preview has two answers:
 
 - **Look at live connections.** It runs `cat /proc/net/tcp` once in each app, and lists the open connections that no setting explains. Nothing changes until you allow one. Only allow what you recognise: a surprise could be an attacker's.
-- **Allow a connection that you know of.** Pick two apps and a port. Use this for jobs that run at night, for example.
+- **[Open a connection](#open-a-connection) that you know of.** Use this for jobs that run at night, for example.
 
 Places outside the cluster are allowed for a single app too.
 
@@ -345,6 +345,24 @@ Places outside the cluster are allowed for a single app too.
 | A namespace where a gateway or waypoint of Istio runs next to apps | What it sends calls to isn't in its own settings. Give it a namespace of its own |
 
 In Istio's ambient mode, every call arrives at port 15008. There, the network rule limits who calls, and [Istio's rules](#who-is-calling-with-istio) limit the port.
+
+#### Open a connection
+
+In step 4, "Open a connection" takes two sides and a port, and DiamondKube writes the rules for both. "Close it" takes them away again. It works from "Separate" on, not only app by app.
+
+| From | To | What is written |
+|---|---|---|
+| An app, or a whole namespace | An app | Out of the first and into the second, only on that port. Only a side that is closed needs a rule |
+| Everyone, also from outside the cluster | An app | Into that app, only on that port |
+| An app | A place outside the cluster | Out of that app only. A website by name needs [Cilium](#with-cilium). Otherwise, give an address |
+
+**In and out of Istio's mesh.** With [Istio's rules](#who-is-calling-with-istio) on, the same click also covers the mesh:
+
+- **Both in the mesh:** the caller is allowed by its identity, and the call stays encrypted.
+- **From outside the mesh to an app inside:** the caller has no identity to show, and can't encrypt. So that one port also accepts calls that aren't encrypted. Istio then can't tell who calls. The network rule still limits it, if you use those. The list says so next to the connection.
+- **From the mesh to an app outside:** Istio's rules protect the side that is called, so only the network rules matter here.
+
+"Everyone" makes an app reachable, but doesn't give it an address on the internet. That still takes a load balancer, an Ingress or a gateway. DiamondKube doesn't make those yet.
 
 Step 6 tests this too: a pod right next to your app tries to connect, and must be refused. To show that the app does answer, a rule that only lasts for the test lets one other test pod in.
 
@@ -407,7 +425,7 @@ These get limits too, because they hold the most valuable secrets. But they fail
 | Argo CD, Flux, ExternalDNS, Trivy Operator, Velero | Everything outside the cluster |
 | Sealed Secrets | Nothing more |
 
-They're recognised by their image, wherever you installed them. CI closes the real cert-manager and the real Vault. Afterwards, a new pod must still get its secret, and a new certificate must still be signed by Vault. The rules for the other tools come from their documentation and settings, and only have tests without the real tool.
+They're recognised by their image, wherever you installed them. CI closes the real cert-manager and the real Vault. Afterwards, a new pod must still get its secret, and a new certificate must still be signed by Vault. CI also closes [the real Argo CD](#with-argo-cd). The rules for the other tools come from their documentation and settings, and only have tests without the real tool.
 
 **Without Calico, there's no watch-only mode for network policies.** They also apply at once to apps that are already running. Try them on a test cluster first, and use Undo if something stops working.
 
@@ -568,6 +586,7 @@ diamondkube export ../infra/kubernetes-protection
 | `fixes/` | The fixes you saved, if any |
 | `watcher/` | The watcher, if you started it |
 | `monitoring/` | Its alert rules for Prometheus, and the dashboard for Grafana |
+| `argocd/` | Tells Argo CD to keep the cluster like this folder, if you have Argo CD |
 | `diamondkube.yaml` | Your saved setup, for `diamondkube check` |
 | `README.md` | How to use the folder |
 
@@ -576,7 +595,24 @@ diamondkube export ../infra/kubernetes-protection
 - **No secrets.** The folder's own README says how to make the watcher's. But also no settings you changed in Kyverno or KubeArmor, because those can hold secrets.
 - **It only writes files.** You look at them and commit them.
 
-This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Argo CD and Flux read the same `kustomization.yaml`, but aren't tested yet.
+This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Flux reads the same `kustomization.yaml`, but isn't tested yet.
+
+### With Argo CD
+
+If Argo CD runs in your cluster, the folder also gets `argocd/application.yaml`. Commit and push the folder, then run this once:
+
+```sh
+kubectl apply -f argocd/application.yaml
+```
+
+- **Argo CD then guards the rules.** If someone changes or deletes one in the cluster, it puts it back. It also deletes a policy that you delete from the folder.
+- **From then on, change things in Git.** If you turn on something else in the wizard, Argo CD undoes it until you export, commit and push.
+- **Nothing is cut off on the way.** Rules that open something are applied first, and rules that close come last.
+- **The address comes from your folder's Git settings,** without any password in it. If there is none, the folder's README says what to fill in. A private repository needs its own access in Argo CD.
+
+Argo CD itself is closed like [other tools](#deny-by-default). It brings strict network rules of its own, such as who may use its Redis. DiamondKube keeps those, and adds what they lack: a limit on where Argo CD connects to.
+
+CI runs the real Argo CD: closed and restarted, it must still deploy a new commit. Then it gets our folder, someone deletes one rule and weakens another, and both must come back.
 
 ## Safety
 

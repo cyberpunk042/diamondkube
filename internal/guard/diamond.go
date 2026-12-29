@@ -846,7 +846,7 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		by[p.Namespace] = append(by[p.Namespace], p)
 	}
 	var in, out []string // still open
-	var opened, free, onPurpose []string
+	var opened, free, onPurpose, everyone []string
 	spaces := 0
 	for _, ns := range v.spaces {
 		if clusterSpace(ns) {
@@ -864,6 +864,12 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		}
 		// What you opened on purpose isn't a hole.
 		i, o := denied(slices.DeleteFunc(slices.Clone(by[ns]), func(p networkingv1.NetworkPolicy) bool {
+			if argoOwn(&p) {
+				return true
+			}
+			if ours(&p) && strings.HasPrefix(p.Name, linkPrefix) && len(p.Spec.Ingress) == 1 && len(p.Spec.Ingress[0].From) == 0 {
+				everyone = append(everyone, strings.TrimPrefix(p.Annotations[linkNote], "everyone to "))
+			}
 			if p.Name != outPolicy || !ours(&p) {
 				return false
 			}
@@ -897,6 +903,10 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 	if len(opened) > 0 {
 		f.say(Info, "These may connect outside the cluster, because you or a tool's settings said so: %s.", few3(opened))
+	}
+
+	if len(everyone) > 0 {
+		f.say(Info, "You opened these to everyone: %s.", strings.Join(everyone, "; "))
 	}
 
 	plugins, own := []string{}, 0

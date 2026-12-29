@@ -86,7 +86,7 @@ func installer(m metav1.ObjectMeta) string {
 	has := func(k string) bool { return m.Labels[k] != "" || m.Annotations[k] != "" }
 	switch {
 	case has("argocd.argoproj.io/tracking-id"), has("argocd.argoproj.io/instance"):
-		return "Argo CD"
+		return argoCD
 	case has("kustomize.toolkit.fluxcd.io/name"), has("helm.toolkit.fluxcd.io/name"):
 		return "Flux"
 	case has("meta.helm.sh/release-name"), m.Labels[managedByLabel] == "Helm":
