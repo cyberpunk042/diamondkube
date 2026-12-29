@@ -43,6 +43,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 	}
 	separate, cloud, public := map[string]bool{}, map[string]bool{}, map[string][]labels.Selector{}
 	deny, opened, apps := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	serves := map[string]bool{}
 	var spaces []string
 	for _, p := range l.Items {
 		if !slices.Contains(spaces, p.Namespace) {
@@ -57,6 +58,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 			deny[p.Namespace] = true
 		case p.Name == outPolicy: // an opening to everything outside covers our test pod's address too
 			opened[p.Namespace] = letsEverythingOut(p)
+			serves[p.Namespace] = reachesEveryApp(p)
 		case p.Name == cloudPolicy:
 			cloud[p.Namespace] = true
 		case len(p.Spec.Ingress) == 1 && len(p.Spec.Ingress[0].From) == 0:
@@ -92,6 +94,15 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 			opened = map[string]bool{}
 		}
 		slices.Sort(spaces)
+	}
+	// Why the attack from a namespace to the outside would say nothing.
+	free := map[string]string{}
+	for _, ns := range spaces {
+		if serves[ns] {
+			free[ns] = "It needs to reach every app in the cluster, and our test address is one of them."
+		} else if opened[ns] {
+			free[ns] = "It may connect outside the cluster, and our test address counts as outside."
+		}
 	}
 	out := []Proof{}
 	if len(spaces) == 0 {
@@ -164,7 +175,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 				results[i] = append(results[i], c.attackApps(ctx, base, outside, guest, public[ns])...)
 			}
 			if deny[ns] {
-				results[i] = append(results[i], c.attackOut(ctx, ns, *answers, opened[ns]))
+				results[i] = append(results[i], c.attackOut(ctx, ns, *answers, free[ns]))
 			}
 		})
 	}
@@ -207,10 +218,10 @@ func (c *Cluster) connectsOut(ctx context.Context, p Proof, from *corev1.Pod, to
 	return p
 }
 
-func (c *Cluster) attackOut(ctx context.Context, ns string, to target, opened bool) Proof {
+func (c *Cluster) attackOut(ctx context.Context, ns string, to target, free string) Proof {
 	p := Proof{Namespace: ns, Rule: "out", Name: "Send data out of the namespace"}
-	if opened {
-		p.Outcome, p.Detail = "not-tested", "It may connect outside the cluster, and our test address counts as outside."
+	if free != "" {
+		p.Outcome, p.Detail = "not-tested", free
 		return p
 	}
 	from, err := c.prober(ctx, ns)
@@ -574,4 +585,14 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// reachesEveryApp recognises the opening for tools that serve every app, such as Traefik and Prometheus.
+func reachesEveryApp(p networkingv1.NetworkPolicy) bool {
+	return slices.ContainsFunc(p.Spec.Egress, func(r networkingv1.NetworkPolicyEgressRule) bool {
+		return len(r.Ports) == 0 && slices.ContainsFunc(r.To, func(t networkingv1.NetworkPolicyPeer) bool {
+			s := t.NamespaceSelector
+			return s != nil && t.PodSelector == nil && len(s.MatchLabels)+len(s.MatchExpressions) == 0
+		})
+	})
 }

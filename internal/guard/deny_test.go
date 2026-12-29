@@ -112,3 +112,26 @@ func TestLetsOut(t *testing.T) {
 		}
 	}
 }
+
+// The attack from Traefik's namespace connects to our test pod, and it should. That's not a hole.
+func TestKnowsWhoServesEveryApp(t *testing.T) {
+	every, one := metav1.LabelSelector{}, metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}}
+	for i, x := range []struct {
+		to   networkingv1.NetworkPolicyPeer
+		want bool
+	}{
+		{networkingv1.NetworkPolicyPeer{NamespaceSelector: &every}, true},
+		{networkingv1.NetworkPolicyPeer{NamespaceSelector: &one}, false},
+		{networkingv1.NetworkPolicyPeer{NamespaceSelector: &every, PodSelector: &one}, false},
+		{networkingv1.NetworkPolicyPeer{PodSelector: &every}, false},
+	} {
+		p := networkingv1.NetworkPolicy{Spec: networkingv1.NetworkPolicySpec{Egress: []networkingv1.NetworkPolicyEgressRule{{To: []networkingv1.NetworkPolicyPeer{x.to}}}}}
+		if got := reachesEveryApp(p); got != x.want {
+			t.Errorf("%d: %v", i, got)
+		}
+		p.Spec.Egress[0].Ports = []networkingv1.NetworkPolicyPort{{}}
+		if reachesEveryApp(p) {
+			t.Errorf("%d: only on one port, so the attack still says something", i)
+		}
+	}
+}
