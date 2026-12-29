@@ -227,8 +227,6 @@ func TestScansGoOn(t *testing.T) {
 		t.Skip("needs Trivy Operator")
 	}
 	c, ctx := testCluster(t)
-	// The test before this one deletes its app. If that's still going on, it looks as if our rules broke it.
-	kubectl(t, "", "wait", "--for=delete", "namespace/holes", "--timeout=120s")
 	p, _, _ := apply(t, c, ctx, Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkApp})
 	t.Cleanup(func() { _ = c.Restore(ctx, nil) })
 	i := slices.IndexFunc(p.Network, func(n NamespaceNetwork) bool { return n.Namespace == "trivy-system" })

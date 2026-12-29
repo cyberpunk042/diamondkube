@@ -422,11 +422,23 @@ func celString(s string) string {
 func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts map[string]int32, err error) {
 	apps, restarts = map[string]bool{}, map[string]int32{}
 	o := metav1.ListOptions{}
+	// An app that someone is deleting stops by itself. That's not because of our rules.
+	nss, err := c.kube.CoreV1().Namespaces().List(ctx, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	leaving := map[string]bool{}
+	for _, n := range nss.Items {
+		leaving[n.Name] = n.DeletionTimestamp != nil
+	}
 	deps, err := c.kube.AppsV1().Deployments("").List(ctx, o)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, d := range deps.Items {
+		if leaving[d.Namespace] || d.DeletionTimestamp != nil {
+			continue
+		}
 		apps[d.Namespace+"/"+d.Name] = d.Status.ReadyReplicas > 0 && d.Status.ReadyReplicas >= d.Status.Replicas
 	}
 	sets, err := c.kube.AppsV1().StatefulSets("").List(ctx, o)
@@ -434,6 +446,9 @@ func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts m
 		return nil, nil, err
 	}
 	for _, s := range sets.Items {
+		if leaving[s.Namespace] || s.DeletionTimestamp != nil {
+			continue
+		}
 		apps[s.Namespace+"/"+s.Name] = s.Status.ReadyReplicas > 0 && s.Status.ReadyReplicas >= s.Status.Replicas
 	}
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, o)
