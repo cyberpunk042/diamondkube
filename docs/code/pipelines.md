@@ -68,7 +68,7 @@ One vulnerability is let through by its number: cosign uses an old package that 
 |---|---|---|
 | `kyverno` | 19 | The broadest job. It runs *every* cluster test that needs nothing but Kyverno, with a registry of signed and unsigned images. Then it goes through all seven steps of the wizard, and runs the exported install script |
 | `kubearmor` | 18 | The guards with KubeArmor, closing K3s' own namespaces, the watcher, and the whole wizard. It stays on Kubernetes 1.37.2, because KubeArmor's AppArmor mode [doesn't work on 1.37.3 yet](https://github.com/kubernetes/kubernetes/issues/143312) |
-| `tetragon` | new | The same with Tetragon, and what happens when it has no room for more policies |
+| `tetragon` | 19 | The same with Tetragon, and what happens when it has no room for more policies |
 
 In the last two, a test opens a shell on purpose. DiamondKube would remember that, and then only watch that app's shell instead of refusing it. So the job makes the tool forget what it saw before the next test starts.
 
