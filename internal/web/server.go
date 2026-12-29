@@ -60,6 +60,7 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/refused", s.api(func(r *http.Request) (any, error) { return s.cluster.Refusals(r.Context()) }))
 	mux.HandleFunc("POST /api/why", s.api(s.why))
 	mux.HandleFunc("GET /api/reach", s.api(func(r *http.Request) (any, error) { return s.cluster.Reaches(r.Context()) }))
+	mux.HandleFunc("GET /api/reach-of", s.api(func(r *http.Request) (any, error) { return s.cluster.ReachOf(r.Context(), r.URL.Query().Get("app")) }))
 	mux.HandleFunc("GET /api/rights", s.api(func(r *http.Request) (any, error) { return s.cluster.Rights(r.Context()) }))
 	mux.HandleFunc("POST /api/rights-audit", s.within(10*time.Minute, func(r *http.Request) (any, error) {
 		v, err := s.cluster.CompareAudit(r.Context(), r.Body)
@@ -435,7 +436,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Minute) // a large cluster gets thousands of rules
 	defer cancel()
 
 	w.Header().Set("Content-Type", "application/x-ndjson")

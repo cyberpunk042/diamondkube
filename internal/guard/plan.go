@@ -56,6 +56,8 @@ type Choices struct {
 	Sites map[string][]string `json:"sites,omitempty"`
 	// System are the cluster's own namespaces that deny connections by default too, such as kube-system.
 	System []string `json:"system,omitempty"`
+	// KubernetesRanges are addresses where Kubernetes itself may answer one day, such as "10.0.4.0/24".
+	KubernetesRanges []string `json:"kubernetesRanges,omitempty"`
 	// Links are connections between apps that a person opened. Their settings don't show them.
 	Links []Link `json:"links,omitempty"`
 	// Ways are ways in for visitors, through a gateway or an Ingress controller.
@@ -106,6 +108,11 @@ func (c Choices) Validate() error {
 	for _, ns := range c.System {
 		if !clusterSpace(ns) {
 			return fmt.Errorf("%q isn't one of the cluster's own namespaces", ns)
+		}
+	}
+	for _, s := range c.KubernetesRanges {
+		if err := validRange(s); err != nil {
+			return err
 		}
 	}
 	for _, l := range c.Links {
@@ -179,6 +186,8 @@ type Plan struct {
 	Links   []LinkState        `json:"links"` // the connections you opened, and how they work out
 	Ways    []WayState         `json:"ways"`  // the ways in for visitors, and how they work out
 	Doors   []Door             `json:"doors"` // what can let visitors in
+	// Kubernetes lists the addresses that our network rules allow for it. It's empty if they follow it by themselves.
+	Kubernetes []string `json:"kubernetes,omitempty"`
 	// Exceptions are those that are valid now. Expired ones no longer count.
 	Exceptions []Exception `json:"exceptions"`
 	Expired    []Exception `json:"expired,omitempty"`
@@ -412,16 +421,21 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		p.policies, p.Doors = append(p.policies, ps...), append(p.Doors, f.Network.doors...)
 	}
 
+	if c.denies() {
+		p.Kubernetes = f.Network.addresses()
+	}
+	var text strings.Builder
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)
 		if err != nil {
 			return nil, err
 		}
 		if i > 0 {
-			p.YAML += "---\n"
+			text.WriteString("---\n")
 		}
-		p.YAML += string(b)
+		text.Write(b)
 	}
+	p.YAML = text.String()
 	sum := sha256.Sum256(append([]byte(p.YAML), effect...))
 	p.Digest = hex.EncodeToString(sum[:])
 	return p, nil

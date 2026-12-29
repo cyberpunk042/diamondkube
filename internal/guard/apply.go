@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -140,17 +144,25 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	emit(Event{"ok", "The cluster still matches your preview.", 10})
 
-	for _, o := range p.policies {
-		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
-		if err == nil && !ours(cur) {
-			return nil, nil, fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
-		}
-		if err != nil && !apierrors.IsNotFound(err) {
-			return nil, nil, err
-		}
-	}
 	before, err := c.managed(ctx)
 	if err != nil {
+		return nil, nil, err
+	}
+	is := map[string]*unstructured.Unstructured{}
+	for _, o := range before {
+		is[key(o)] = o
+	}
+	taken := slices.DeleteFunc(slices.Clone(p.policies), func(o *unstructured.Unstructured) bool { return is[key(o)] != nil })
+	if err := together(ctx, taken, func(ctx context.Context, o *unstructured.Unstructured) error {
+		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
+		if err == nil && !ours(cur) {
+			return fmt.Errorf("a policy named %s already exists and wasn't made by this wizard. Nothing was changed", o.GetName())
+		}
+		if err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+		return nil
+	}); err != nil {
 		return nil, nil, err
 	}
 	fail := func(cause error) (Snapshot, *Record, error) {
@@ -190,35 +202,57 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return nil, nil, fmt.Errorf("something was already wrong before we changed anything: %w", err)
 		}
 	}
+	leaving := map[string]bool{}                          // namespaces that may be going away
 	for i, o := range slices.Concat(before, p.policies) { // also the ones that go away
-		x := pauseFor(o)
-		if x == nil || pauses[key(x)] != nil {
-			continue
+		if x := pauseFor(o); x != nil && (pauses[key(x)] == nil || i >= len(before)) {
+			pauses[key(x)], leaving[key(x)] = x, i < len(before)
 		}
-		if err := c.put(ctx, x); err != nil && i < len(before) && apierrors.IsForbidden(err) {
-			continue // the namespace is going away
-		} else if err != nil {
-			return fail(fmt.Errorf("prepare %s: %w", x.GetNamespace(), err))
+	}
+	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, x *unstructured.Unstructured) error {
+		if err := c.put(ctx, x); err != nil && !(leaving[key(x)] && apierrors.IsForbidden(err)) {
+			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
-		pauses[key(x)] = x
+		return nil
+	}); err != nil {
+		return fail(err)
 	}
 
 	keep := map[string]bool{}
-	for i, o := range p.policies {
+	for _, o := range p.policies {
 		keep[key(o)] = true
-		if err := c.put(ctx, o); err != nil {
-			return fail(fmt.Errorf("apply %s: %w", o.GetName(), err))
+	}
+	tell := progress(emit, len(p.policies))
+	if err := oneByOne(ctx, p.policies, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
+		if cur := is[key(o)]; cur == nil || !asWanted(o, cur) {
+			if err := c.put(ctx, o); err != nil {
+				return fmt.Errorf("apply %s: %w", o.GetName(), err)
+			}
 		}
-		emit(Event{"info", "Applied " + o.GetName(), 10 + 60*(i+1)/len(p.policies)})
+		tell("Applied " + o.GetName())
+		return nil
+	}); err != nil {
+		return fail(err)
 	}
 	// In reverse, a namespace's network limit goes before the exceptions to it.
-	for _, old := range slices.Backward(before) {
-		if !keep[key(old)] {
-			if err := c.remove(ctx, old); err != nil && !apierrors.IsNotFound(err) {
-				return fail(fmt.Errorf("remove old policy %s: %w", old.GetName(), err))
-			}
-			emit(Event{"info", "Removed " + old.GetName() + ", no longer needed", 72})
+	old := Snapshot{}
+	for _, o := range slices.Backward(before) {
+		if !keep[key(o)] {
+			old = append(old, o)
 		}
+	}
+	if err := oneByOne(ctx, old, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
+		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("remove old policy %s: %w", o.GetName(), err)
+		}
+		if len(old) <= fewRules {
+			tell("Removed " + o.GetName() + ", no longer needed")
+		}
+		return nil
+	}); err != nil {
+		return fail(err)
+	}
+	if len(old) > fewRules {
+		emit(Event{"info", fmt.Sprintf("Removed %d policies that are no longer needed", len(old)), 72})
 	}
 	emit(Event{"info", "Waiting for Kyverno to load the policies…", 75})
 	if err := c.waitReady(ctx, p.policies); err != nil {
@@ -244,12 +278,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return fail(err)
 	}
-	if len(pauses) > 0 {
-		for _, o := range pauses {
-			if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
-				return fail(fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err))
-			}
+	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, o *unstructured.Unstructured) error {
+		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("turn on the limits in %s: %w", o.GetNamespace(), err)
 		}
+		return nil
+	}); err != nil {
+		return fail(err)
 	}
 	if watch {
 		spaces := map[string]bool{}
@@ -402,13 +437,21 @@ const settle = 4 * time.Second
 // Kyverno's ready mark can be left over from a policy's previous version. So this also checks
 // that the cluster sends pods to Kyverno for each policy, with the right behaviour on failure.
 func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string, error) {
-	l, err := c.managed(ctx)
-	if err != nil {
-		return "", err
+	if len(want) == 0 {
+		return "", nil
 	}
 	ready := map[string]bool{}
-	for _, o := range l {
-		ready[o.GetName()], _, _ = unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, generatingGVR} {
+		if !c.serves(gvr) {
+			continue
+		}
+		l, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+		if err != nil {
+			return "", err
+		}
+		for _, o := range l.Items {
+			ready[o.GetName()], _, _ = unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
+		}
 	}
 	hooks, err := c.kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
 	if err != nil && !apierrors.IsForbidden(err) {
@@ -419,13 +462,11 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 	if !forbidden {
 		for _, h := range hooks.Items {
 			for _, w := range h.Webhooks {
-				if w.ClientConfig.Service == nil || w.ClientConfig.Service.Path == nil {
+				at := hookPath(w.ClientConfig)
+				if !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
 					continue
 				}
-				if at := *w.ClientConfig.Service.Path; !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
-					continue
-				}
-				for _, name := range strings.Split(*w.ClientConfig.Service.Path, "/") {
+				for _, name := range strings.Split(at, "/") {
 					if inForce[name] == nil {
 						inForce[name] = map[string]bool{}
 					}
@@ -440,6 +481,19 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		}
 	}
 	return "", nil
+}
+
+// hookPath is where Kubernetes asks. Kyverno can also run outside the cluster, and then it has a web address.
+func hookPath(w admissionv1.WebhookClientConfig) string {
+	if w.Service != nil && w.Service.Path != nil {
+		return *w.Service.Path
+	}
+	if w.URL != nil {
+		if u, err := url.Parse(*w.URL); err == nil {
+			return u.Path
+		}
+	}
+	return ""
 }
 
 // pauseFor returns the temporary rule that keeps a namespace open while a rule that closes it comes or goes.
@@ -464,16 +518,26 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	// Rules go one by one, and half of them would cut apps off. So allow everything until it's done.
 	pauses := map[string]*unstructured.Unstructured{}
 	for _, o := range slices.Concat(now, before) {
-		if x := pauseFor(o); x != nil && pauses[key(x)] == nil {
+		if x := pauseFor(o); x != nil {
 			pauses[key(x)] = x
-			if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
-				return fmt.Errorf("prepare %s: %w", o.GetNamespace(), err)
-			}
 		}
 	}
-	keep := map[string]bool{}
+	if err := together(ctx, slices.Collect(maps.Values(pauses)), func(ctx context.Context, x *unstructured.Unstructured) error {
+		if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
+			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	keep, is := map[string]bool{}, map[string]*unstructured.Unstructured{}
 	for _, o := range before {
 		keep[key(o)] = true
+	}
+	for _, o := range now {
+		is[key(o)] = o
+	}
+	if err := oneByOne(ctx, before, pauses, func(ctx context.Context, o *unstructured.Unstructured) error {
 		clean := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(),
 			"metadata": map[string]any{"name": o.GetName()}, "spec": o.Object["spec"],
@@ -481,23 +545,110 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		clean.SetNamespace(o.GetNamespace())
 		clean.SetLabels(o.GetLabels())
 		clean.SetAnnotations(o.GetAnnotations())
+		if cur := is[key(o)]; cur != nil && asWanted(clean, cur) {
+			return nil
+		}
 		if err := c.put(ctx, clean); err != nil {
 			return fmt.Errorf("restore %s: %w", o.GetName(), err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	for _, o := range slices.Backward(now) {
-		if !keep[key(o)] && pauses[key(o)] == nil {
-			if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
-				return fmt.Errorf("remove %s: %w", o.GetName(), err)
-			}
-		}
-	}
-	for _, o := range pauses {
+	remove := func(ctx context.Context, o *unstructured.Unstructured) error {
 		if err := c.remove(ctx, o); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("remove %s: %w", o.GetName(), err)
 		}
+		return nil
+	}
+	old := Snapshot{}
+	for _, o := range slices.Backward(now) {
+		if !keep[key(o)] && pauses[key(o)] == nil {
+			old = append(old, o)
+		}
+	}
+	if err := oneByOne(ctx, old, pauses, remove); err != nil {
+		return err
+	}
+	return together(ctx, slices.Collect(maps.Values(pauses)), remove)
+}
+
+// fewRules is how many we name one by one while they're applied.
+const fewRules = 200
+
+// progress says what was applied. For many rules, it only says so now and then.
+func progress(emit func(Event), of int) func(string) {
+	var mu sync.Mutex
+	n, last := 0, 0
+	return func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		n = min(n+1, of)
+		at := 10 + 60*n/max(of, 1)
+		if of > fewRules {
+			if at == last {
+				return
+			}
+			what = fmt.Sprintf("Applied %d of %d policies", n, of)
+		}
+		last = at
+		emit(Event{"info", what, at})
+	}
+}
+
+// together does something with a few objects at the same time, so that a large cluster doesn't take
+// forever. It stops at the first problem.
+func together(ctx context.Context, l []*unstructured.Unstructured, f func(context.Context, *unstructured.Unstructured) error) error {
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for _, o := range l {
+		g.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return f(ctx, o)
+		})
+	}
+	return g.Wait()
+}
+
+// oneByOne does something with each rule in this order, except where the order can't matter: for rules
+// that only watch the inside of an app, and for the network of a namespace that's paused.
+func oneByOne(ctx context.Context, l []*unstructured.Unstructured, pauses map[string]*unstructured.Unstructured, f func(context.Context, *unstructured.Unstructured) error) error {
+	free := func(o *unstructured.Unstructured) bool {
+		switch o.GetKind() {
+		case "KubeArmorPolicy":
+			return true
+		case "NetworkPolicy", "CiliumNetworkPolicy":
+			return pauses["NetworkPolicy/"+o.GetNamespace()+"/"+pausePolicy] != nil
+		}
+		return false
+	}
+	for len(l) > 0 {
+		n := slices.IndexFunc(l, func(o *unstructured.Unstructured) bool { return free(o) != free(l[0]) })
+		if n < 0 {
+			n = len(l)
+		}
+		if free(l[0]) {
+			if err := together(ctx, l[:n], f); err != nil {
+				return err
+			}
+		} else {
+			for _, o := range l[:n] {
+				if err := f(ctx, o); err != nil {
+					return err
+				}
+			}
+		}
+		l = l[n:]
 	}
 	return nil
+}
+
+// asWanted says whether the cluster already has exactly this rule, so that there's nothing to write.
+func asWanted(want, have *unstructured.Unstructured) bool {
+	return byKyverno(want) == byKyverno(have) && maps.Equal(want.GetLabels(), have.GetLabels()) &&
+		maps.Equal(want.GetAnnotations(), have.GetAnnotations()) && same(want.Object["spec"], have.Object["spec"])
 }
 
 // RemoveAll takes away every policy, and the list that one of them reads.

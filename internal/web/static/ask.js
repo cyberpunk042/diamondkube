@@ -88,6 +88,10 @@ const ASK_ACTIONS = {
   askSend: () => sendQuestion(),
   askAbort: () => ask.stop?.abort(),
   askThis: d => { ask.draft = d.i; render(); document.querySelector('[name=ask-draft]').focus(); },
+  askAll: () => {
+    const r = ask.reach.find(a => appKey(a) === ask.app);
+    run('Reading your cluster…', async () => { r.apps = await call('reach-of?app=' + encodeURIComponent(appKey(r)), null, 'GET'); });
+  },
   askGo: d => {
     if (d.i === 'wizard') { state.asks = false; return go(1); }
     if (ASK_LOAD[d.i]) return openAsk(d.i);
@@ -111,11 +115,11 @@ function reachView() {
     <div class="mt-5">${r.node ? box('rose', esc(r.node)) : ''}</div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
       ${tile('A way in from outside', r.outside ? 'Yes' : 'None we see', r.outside || 'We look at services and web routes', r.outside ? 'text-amber-300' : 'text-emerald-300')}
-      ${tile('Other apps it can connect to', `${r.apps.length} of ${r.of}`, r.apps.length === r.of && r.of ? 'Nothing stands in between' : r.apps.length ? 'Listed below' : 'It’s on its own', !r.of || !r.apps.length ? 'text-emerald-300' : r.apps.length === r.of ? 'text-rose-300' : 'text-amber-300')}
+      ${tile('Other apps it can connect to', `${r.count} of ${r.of}`, r.count === r.of && r.of ? 'Nothing stands in between' : r.apps.length ? 'Listed below' : 'It’s on its own', !r.of || !r.apps.length ? 'text-emerald-300' : r.count === r.of ? 'text-rose-300' : 'text-amber-300')}
       ${tile('Outside the cluster', ...net)}${tile('In Kubernetes itself', ...kube)}</div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">${items('An attacker could also, with its credentials', r.kubernetes, 'gap')}${items('What helps an attacker', helps, 'gap')}${items('What holds an attacker back', r.stops, 'good')}
-      ${r.apps.length ? `<div class="panel p-5 min-w-0"><h3 class="label">Apps it can connect to</h3><ul class="mt-2 divide-y divide-slate-800 max-h-80 overflow-auto" tabindex="0">${r.apps.map(a => `<li class="py-2 flex flex-wrap justify-between gap-2 text-sm"><span class="min-w-0 break-all">${esc(a.name)} <span class="text-slate-400">in ${esc(a.namespace)}</span></span><span class="font-mono text-xs text-slate-300">${esc(a.ports)}</span></li>`).join('')}</ul></div>` : ''}</div>
-    ${r.internet !== 'none' || r.apps.length === r.of && r.of ? '<button data-do="askGo" data-i="wizard" class="btn-main mt-5">Close what it doesn’t need</button>' : ''}
+      ${r.apps.length ? `<div class="panel p-5 min-w-0"><h3 class="label">Apps it can connect to</h3><ul class="mt-2 divide-y divide-slate-800 max-h-80 overflow-auto" tabindex="0">${r.apps.map(a => `<li class="py-2 flex flex-wrap justify-between gap-2 text-sm"><span class="min-w-0 break-all">${esc(a.name)} <span class="text-slate-400">in ${esc(a.namespace)}</span></span><span class="font-mono text-xs text-slate-300">${esc(a.ports)}</span></li>`).join('')}</ul>${r.count > r.apps.length ? `<button data-do="askAll" class="btn-soft mt-3">Show all ${r.count}</button>` : ''}</div>` : ''}</div>
+    ${r.internet !== 'none' || r.count === r.of && r.of ? '<button data-do="askGo" data-i="wizard" class="btn-main mt-5">Close what it doesn’t need</button>' : ''}
     <ul class="mt-5 space-y-1 text-xs text-slate-400">${r.unsure.map(u => `<li>${esc(u)}</li>`).join('')}</ul>`;
 }
 

@@ -541,7 +541,11 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		n.future = c.serves(generatingGVR)
 		slices.Sort(n.dnsPorts)
 		n.dnsPorts, n.system = slices.Compact(n.dnsPorts), systemPods(pods.Items)
-		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
+		var choices Choices
+		if ch != nil {
+			choices = *ch
+		}
+		if err := c.denyFacts(ctx, n, ws, pods.Items, choices); err != nil {
 			return nil, err
 		}
 	}

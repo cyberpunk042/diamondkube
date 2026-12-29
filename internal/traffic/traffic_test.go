@@ -221,9 +221,9 @@ func TestWhisker(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.URL.String())
 		_, _ = w.Write([]byte(`{"total":{"totalPages":1},"items":[
-			{"end_time":"2026-12-01T12:00:00Z","action":"Allow","source_name":"web-5c8b95c47c-*","source_namespace":"shop","source_labels":"app=web | pod-template-hash=5c8b95c47c","dest_name":"pub","dest_namespace":"-","protocol":"tcp","dest_port":443},
+			{"end_time":"2026-12-01T12:00:00Z","action":"Allow","source_name":"web-5c8b95c47c-*","source_namespace":"shop","source_labels":"app=web | pod-template-hash=5c8b95c47c","dest_name":"PUBLIC NETWORK","dest_namespace":"-","protocol":"tcp","dest_port":443},
 			{"end_time":"2026-12-01T12:00:00Z","action":"Deny","source_name":"bare","source_namespace":"shop","source_labels":"","dest_name":"api-*","dest_namespace":"shop","dest_labels":"app=api","protocol":"tcp","dest_port":8080},
-			{"end_time":"2026-12-01T12:00:00Z","action":"Allow","source_name":"web-*","source_namespace":"shop","source_labels":"app=web","dest_name":"pvt","dest_namespace":"-","protocol":"udp","dest_port":53},
+			{"end_time":"2026-12-01T12:00:00Z","action":"Allow","source_name":"web-*","source_namespace":"shop","source_labels":"app=web","dest_name":"PRIVATE NETWORK","dest_namespace":"-","protocol":"udp","dest_port":53},
 			{"end_time":"2026-12-01T12:00:00Z","action":"Allow","source_name":"web-*","source_namespace":"shop","dest_name":"pub","protocol":"icmp","dest_port":0}]}`))
 	}))
 	defer s.Close()

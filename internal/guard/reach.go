@@ -33,7 +33,9 @@ type Reach struct {
 	Helps   []string `json:"helps"`
 	Stops   []string `json:"stops"`
 	Secrets int      `json:"secrets"` // how many it gets
-	Apps    []Target `json:"apps"`    // the apps it can connect to
+	Apps    []Target `json:"apps"`    // the first of the apps that it can connect to
+	Count   int      `json:"count"`   // how many those are in all
+	AnyPort bool     `json:"anyPort"` // on every port of each of them
 	Of      int      `json:"of"`      // out of this many others
 	// Internet is "all", "some" or "none".
 	Internet string `json:"internet"`
@@ -423,8 +425,23 @@ var helping = map[string]string{
 	"read-only-files":   "It can change its own files, so an attacker can add tools",
 }
 
+// In an open cluster every app reaches every other one. Listing all of that is too much for a large one.
+const firstTargets = 15
+
 // Reaches works that out for every app. It only reads.
-func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) {
+func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) { return c.reaches(ctx, "") }
+
+// ReachOf returns every app that one app can connect to.
+func (c *Cluster) ReachOf(ctx context.Context, app string) ([]Target, error) {
+	l, err := c.reaches(ctx, app)
+	if err != nil || len(l) == 0 {
+		return []Target{}, err
+	}
+	return l[0].Apps, nil
+}
+
+// reaches works it out for one app completely, or for all of them in short.
+func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, err
@@ -450,16 +467,19 @@ func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
-	nets := make([]podNet, len(ws))
+	nets, in := make([]podNet, len(ws)), bySpace(pods.Items)
 	for i, w := range ws {
-		if nets[i], err = netOf(w, pods.Items); err != nil {
+		if nets[i], err = netOf(w, in[w.Namespace]); err != nil {
 			return nil, err
 		}
 	}
-	out := make([]Reach, len(ws))
+	out := []Reach{}
 	for i, w := range ws {
+		if only != "" && only != w.id() {
+			continue
+		}
 		x := Reach{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Outside: n.outsideOf(w), Helps: []string{}, Stops: append([]string{}, stops[i]...),
-			Secrets: secretsOf(w), Apps: []Target{}, Of: len(ws) - 1, Kubernetes: []string{}, Token: g.token(w), Unsure: append([]string{}, unsure(w.Namespace)...)}
+			Secrets: secretsOf(w), Apps: []Target{}, Of: len(ws) - 1, AnyPort: true, Kubernetes: []string{}, Token: g.token(w), Unsure: append([]string{}, unsure(w.Namespace)...)}
 		bad, err := breaks(w)
 		if err != nil {
 			return nil, err
@@ -479,15 +499,28 @@ func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) {
 				continue
 			}
 			if p := r.ports(nets[i], nets[j]); p != "" {
-				x.Apps = append(x.Apps, Target{ws[j].Namespace, ws[j].Kind, ws[j].Name, p})
+				x.Count++
+				x.AnyPort = x.AnyPort && p == "any port"
+				if only != "" || x.Count <= firstTargets {
+					x.Apps = append(x.Apps, Target{ws[j].Namespace, ws[j].Kind, ws[j].Name, p})
+				}
 			}
 		}
 		x.Internet = r.internet(nets[i])
 		cloud := podNet{ips: []netip.Addr{netip.MustParseAddr(cloudAddress)}}
 		x.Cloud = r.out(nets[i], cloud, corev1.ProtocolTCP, 80) && (nets[i].host || !r.cloudShut[w.Namespace])
-		out[i] = x
+		out = append(out, x)
 	}
 	return out, nil
+}
+
+// bySpace sorts pods by their namespace, so that nobody has to look through all of them for each app.
+func bySpace(pods []corev1.Pod) map[string][]corev1.Pod {
+	out := map[string][]corev1.Pod{}
+	for _, p := range pods {
+		out[p.Namespace] = append(out[p.Namespace], p)
+	}
+	return out
 }
 
 func netOf(w Workload, pods []corev1.Pod) (podNet, error) {

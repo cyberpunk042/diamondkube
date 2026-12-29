@@ -257,7 +257,27 @@ function connections() {
       ${eachApp(n)}
       ${n.deny ? `${websites(n)}
       ${n.ask ? `<p class="text-sm text-amber-200 mt-4">${esc(n.ask)} In that case, leave this namespace open: choose “Only report” for its apps below.</p>` : ''}
-      ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>` + system();
+      ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div>${mayMove()}</div>` + system();
+}
+
+// Ordinary network rules name Kubernetes by its address, and that can change.
+function mayMove() {
+  const at = state.plan.kubernetes || [], ranges = state.choices.kubernetesRanges || [];
+  if (!at.length) return '';
+  return `<div class="pt-4 mt-1 border-t border-slate-800"><h4 class="label">Where Kubernetes answers</h4>
+    <p class="text-sm text-slate-400 mt-1">Apps that use Kubernetes may connect to ${esc(at.filter(a => !ranges.includes(a)).map(a => a.replace(/\/(32|128)$/, '')).join(', '))}. Some clouds change this in an upgrade. Name the range that your provider uses, and they won’t be cut off then.</p>
+    <div class="flex flex-wrap gap-2 mt-2">${ranges.map(r => `<button data-do="dropRange" data-i="${esc(r)}" class="btn-soft">${esc(r)} <span aria-hidden="true">×</span><span class="sr-only">Remove this range</span></button>`).join('')}</div>
+    <div class="flex flex-wrap items-end gap-2 mt-2"><label class="flex-1 min-w-48 text-xs text-slate-400">A range, such as 10.0.4.0/24
+      <input name="range" maxlength="60" autocomplete="off" spellcheck="false" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label><button data-do="addRange" class="btn-soft">Add it</button></div></div>`;
+}
+
+function setRanges(l) {
+  const before = state.choices.kubernetesRanges, keep = state.picked;
+  state.choices.kubernetesRanges = l;
+  run('Updating the preview…', async () => {
+    try { await loadPlan(); } catch (e) { state.choices.kubernetesRanges = before; throw e; }
+    state.picked = keep;
+  });
 }
 
 // The cluster's own namespaces stay open until you close them, one at a time.
@@ -692,6 +712,12 @@ const ACTIONS = {
     if (!s) return box.focus();
     nameSites(d.ns, [...sitesAt(d.ns), s]);
   },
+  addRange: () => {
+    const box = document.querySelector('input[name=range]'), r = box.value.trim();
+    if (!r) return box.focus();
+    setRanges([...new Set([...(state.choices.kubernetesRanges || []), r])]);
+  },
+  dropRange: d => setRanges(state.choices.kubernetesRanges.filter(r => r !== d.i)),
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
     await call('undo', {});
@@ -750,6 +776,7 @@ function nameSites(ns, sites) {
 }
 
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.name === 'range') ACTIONS.addRange();
   if (e.key === 'Enter' && e.target.name === 'site') ACTIONS.addSite(e.target.dataset);
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.name === 'ask-draft') { e.preventDefault(); ask.draft = e.target.value; sendQuestion(); }
 });
@@ -759,7 +786,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
-  if (!name || name === 'site') return;
+  if (!name || name === 'site' || name === 'range') return;
   if (name === 'rights-log') return readLog(e.target.files);
   if (name.startsWith('link-')) {
     live[name.slice(5)] = value.trim();
@@ -852,7 +879,17 @@ function home() {
         ${f.id === 'vulnerabilities' && f.facts.some(x => x.kind === 'good') ? '<button data-do="holes" class="btn-soft mt-4">See every app</button>' : ''}
         ${f.next ? `<div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label mb-2">Next step</h4>${step(f.next)}</div>` : ''}
         <div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label">The levels</h4><ol class="mt-2 space-y-2">${f.goals.map((g, i) => `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm ${f.level > i ? 'text-slate-200' : 'text-slate-400'}">${chip(f.level > i ? LEVEL_COLOR[i + 1] : 'grey', LEVELS[i + 1])}<span class="min-w-0">${esc(g)}</span>${i >= f.limit ? '<span class="text-xs text-slate-400">(DiamondKube can’t judge this yet)</span>' : ''}</li>`).join('')}</ol></div>
-      </div></div>`;
+      </div></div>${production(d, step)}`;
+}
+
+// What a cluster needs before you rely on it. It doesn’t change the level.
+function production(d, step) {
+  const open = d.ready.filter(r => r.kind === 'gap').length;
+  return `<div class="panel p-5 mt-5" id="ready"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="font-bold text-lg">Ready for production?</h3>${d.unknown ? chip('grey', 'Not known') : open ? chip('amber', `${open} to do`) : chip('green', 'Yes, as far as we can see')}</div>
+    <p class="text-sm text-slate-400 mt-1">Does your protection survive a lost node or an upgrade? On a test cluster you can leave this. It doesn’t change the level.</p>
+    ${d.unknown ? `<p class="text-sm text-slate-200 mt-4 break-words">${esc(d.unknown)}</p>` : ''}
+    <ul class="mt-4 divide-y divide-slate-800">${d.ready.map(r => `<li class="py-3 flex gap-2.5 text-sm"><span class="font-bold w-3 shrink-0 text-center ${MARK[r.kind][0]}" role="img" aria-label="${MARK[r.kind][2]}">${MARK[r.kind][1]}</span><div class="min-w-0 flex-1"><p class="font-semibold text-slate-100">${esc(r.title)}</p><p class="text-slate-300 mt-0.5 break-words">${esc(r.text)}</p>
+      ${r.next ? `<details class="mt-2"><summary class="text-cyan-300 cursor-pointer">What to do</summary><div class="mt-2">${step(r.next)}</div></details>` : ''}</div></li>`).join('')}</ul></div>`;
 }
 
 function steps() {

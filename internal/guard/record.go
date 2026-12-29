@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -29,6 +28,8 @@ type Record struct {
 	Answers Choices `json:"answers"`
 	// Places lists where images came from. "Only known places" refuses every other one.
 	Places []string `json:"places"`
+	// Kubernetes lists the addresses that the network rules allow for it, if they name any.
+	Kubernetes []string `json:"kubernetes,omitempty"`
 	// Exceptions to these policies that already existed.
 	Exceptions []map[string]any `json:"exceptions,omitempty"`
 	Policies   []map[string]any `json:"policies"`
@@ -59,17 +60,21 @@ func (c *Cluster) record(ctx context.Context, p *Plan) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Version: recordVersion, Cluster: id, Answers: p.Choices, Places: p.places, Policies: []map[string]any{}}
+	r := &Record{Version: recordVersion, Cluster: id, Answers: p.Choices, Places: p.places, Kubernetes: p.Kubernetes, Policies: []map[string]any{}}
 	if r.Places == nil {
 		r.Places = []string{}
 	}
+	is := map[string]*unstructured.Unstructured{}
+	for _, o := range live {
+		is[key(o)] = o
+	}
 	for _, o := range p.policies {
-		i := slices.IndexFunc(live, func(x *unstructured.Unstructured) bool { return key(x) == key(o) })
-		if i < 0 {
+		now := is[key(o)]
+		if now == nil {
 			return nil, fmt.Errorf("%s disappeared again", o.GetName())
 		}
 		r.Policies = append(r.Policies, map[string]any{
-			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(), "metadata": o.Object["metadata"], "spec": live[i].Object["spec"]})
+			"apiVersion": o.GetAPIVersion(), "kind": o.GetKind(), "metadata": o.Object["metadata"], "spec": now.Object["spec"]})
 	}
 	ex, err := c.exceptions(ctx)
 	if err != nil {

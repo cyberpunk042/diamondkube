@@ -79,6 +79,9 @@ type Diamond struct {
 	Level   int     `json:"level"`
 	First   string  `json:"first"` // the facet to work on first
 	Facets  []Facet `json:"facets"`
+	// Ready is what a cluster needs before you rely on it.
+	Ready   []Ready `json:"ready"`
+	Unknown string  `json:"unknown,omitempty"` // why we don't know that
 }
 
 // view is everything the facets share. Each one reads the rest itself.
@@ -124,6 +127,9 @@ func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
 		d.Facets = append(d.Facets, f)
 		d.Level = min(d.Level, f.Level)
 	}
+	if d.Ready, err = c.ready(ctx); err != nil {
+		d.Ready, d.Unknown = []Ready{}, "We couldn't look: "+err.Error()
+	}
 	for _, id := range order {
 		i := slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == id })
 		if d.Facets[i].Level == d.Level && d.Facets[i].Next != nil {
@@ -132,6 +138,18 @@ func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
 		}
 	}
 	return d, nil
+}
+
+func (c *Cluster) ready(ctx context.Context) ([]Ready, error) {
+	nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list nodes: %w", err)
+	}
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	return c.judgeReady(ctx, nodes.Items, pods.Items)
 }
 
 // order is what to do first among facets of the same level: what an attacker gains most from.

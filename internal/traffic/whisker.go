@@ -108,7 +108,7 @@ func calicoSide(name, ns, l string) Side {
 		}
 		return s
 	}
-	if name == "pub" {
+	if name == "PUBLIC NETWORK" || name == "pub" { // Calico itself says "pub", and Whisker spells it out
 		return Side{Place: Outside}
 	}
 	return Side{Place: Unknown} // a private address: a node, a service, or something nearby

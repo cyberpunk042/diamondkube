@@ -105,6 +105,9 @@ func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, er
 	if err := c.reviewNetwork(ctx, v, saved); err != nil {
 		return nil, err
 	}
+	if err := c.reviewAddress(ctx, v, r); err != nil {
+		return nil, err
+	}
 	if err := c.reviewExceptions(ctx, v, r, saved); err != nil {
 		return nil, err
 	}

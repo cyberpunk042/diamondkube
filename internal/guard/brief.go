@@ -153,20 +153,19 @@ func (r Reach) brief(risk AppRisk) string {
 		say("- It gets %s, so an attacker in it would have those.", plural(r.Secrets, "secret", "secrets"))
 	}
 	switch {
-	case len(r.Apps) == 0:
+	case r.Count == 0:
 		say("- It can't connect to any of the %d other apps.", r.Of)
-	case len(r.Apps) == r.Of && !slices.ContainsFunc(r.Apps, func(t Target) bool { return t.Ports != "any port" }):
+	case r.Count == r.Of && r.AnyPort:
 		say("- It can connect to every one of the %d other apps, on any port.", r.Of)
 	default:
 		var l []string
-		for i, t := range r.Apps {
-			if i == 15 {
-				l = append(l, fmt.Sprintf("%d more", len(r.Apps)-i))
-				break
-			}
+		for _, t := range r.Apps {
 			l = append(l, t.Name+" in "+t.Namespace+" ("+t.Ports+")")
 		}
-		say("- It can connect to %d of the %d other apps: %s.", len(r.Apps), r.Of, strings.Join(l, ", "))
+		if n := r.Count - len(r.Apps); n > 0 {
+			l = append(l, fmt.Sprintf("%d more", n))
+		}
+		say("- It can connect to %d of the %d other apps: %s.", r.Count, r.Of, strings.Join(l, ", "))
 	}
 	say("- Outside the cluster it can connect to: %s.", map[string]string{"all": "anything", "some": "some addresses", "none": "nothing"}[r.Internet])
 	if r.Cloud {

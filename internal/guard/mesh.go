@@ -839,20 +839,31 @@ func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 		wants[ns.Name] = in && sidecar
 	}
 	var example map[string][]any
+	type sidecar struct {
+		pod   labels.Set
+		added map[string][]any
+	}
+	in := map[string][]sidecar{}
 	for _, p := range pods {
-		if x := addedBy(p); len(x) > 0 && p.Labels["gateway.istio.io/managed"] == "" {
-			example = x
-			break
+		if x := addedBy(p); len(x) > 0 {
+			in[p.Namespace] = append(in[p.Namespace], sidecar{p.Labels, x})
+			if example == nil && p.Labels["gateway.istio.io/managed"] == "" {
+				example = x
+			}
 		}
+	}
+	if len(in) == 0 {
+		return
 	}
 	for i, w := range ws {
 		own, _ := json.Marshal(w.Pod)
 		if strings.Contains(string(own), `"name":"istio-proxy"`) || w.Kind == "Pod" { // a gateway, or a pod that already shows everything
 			continue
 		}
-		for _, p := range pods {
-			if x := addedBy(p); p.Namespace == w.Namespace && len(w.Selector) > 0 && len(x) > 0 && labels.SelectorFromSet(w.Selector).Matches(labels.Set(p.Labels)) {
-				ws[i].Added = x
+		mine := labels.SelectorFromSet(w.Selector)
+		for _, p := range in[w.Namespace] {
+			if len(w.Selector) > 0 && mine.Matches(p.pod) {
+				ws[i].Added = p.added
 				break
 			}
 		}

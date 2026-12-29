@@ -11,7 +11,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -88,7 +87,7 @@ func (n *Network) sites(text, ns string) {
 }
 
 // denyFacts reads what only "deny by default" needs.
-func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods []corev1.Pod) error {
+func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods []corev1.Pod, ch Choices) error {
 	all := metav1.ListOptions{}
 	nss, err := c.kube.CoreV1().Namespaces().List(ctx, all)
 	if err != nil {
@@ -115,32 +114,16 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 	}
 	n.dnsCache = slices.ContainsFunc(pods, func(p corev1.Pod) bool { return p.Labels["k8s-app"] == "node-local-dns" })
 
-	// Where Kubernetes itself answers. The rules see the real address on most clusters, and the
-	// service's address on some.
-	es, err := c.kube.DiscoveryV1().EndpointSlices("default").List(ctx, metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=kubernetes"})
-	if err != nil {
-		return fmt.Errorf("find the Kubernetes API: %w", err)
+	if n.api, err = c.kubernetesAt(ctx); err != nil {
+		return err
 	}
-	add := func(ip string, port int32) {
-		if a := (address{ip, port}); ip != "" && ip != corev1.ClusterIPNone && !slices.Contains(n.api, a) {
-			n.api = append(n.api, a)
-		}
-	}
-	if s, ok := n.services["default/kubernetes"]; ok {
-		for _, p := range s.Spec.Ports {
-			add(s.Spec.ClusterIP, p.Port)
-		}
-	}
-	for _, e := range es.Items {
-		for _, p := range e.Ports {
-			for _, x := range e.Endpoints {
-				for _, ip := range x.Addresses {
-					add(ip, *p.Port)
-				}
+	for _, r := range ch.KubernetesRanges { // it may move there
+		for _, a := range slices.Clone(n.api) {
+			if x := (address{r, a.port}); !slices.Contains(n.api, x) {
+				n.api = append(n.api, x)
 			}
 		}
 	}
-	slices.SortFunc(n.api, func(a, b address) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
 
 	crbs, err := c.kube.RbacV1().ClusterRoleBindings().List(ctx, all)
 	if err != nil {
@@ -208,6 +191,9 @@ type address struct {
 }
 
 func (a address) cidr() string {
+	if strings.Contains(a.ip, "/") { // it can be a range too
+		return a.ip
+	}
 	if strings.Contains(a.ip, ":") {
 		return a.ip + "/128"
 	}

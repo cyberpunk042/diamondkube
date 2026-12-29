@@ -2,8 +2,10 @@ package guard
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +39,7 @@ const (
 	WatcherSecret = "diamondkube-alerts"
 
 	setupKey    = "diamondkube.yaml"
+	packedKey   = "diamondkube.yaml.gz" // instead, if it's large
 	changingKey = "changing-until"
 	testFromKey = "test-from"
 	testToKey   = "test-to"
@@ -318,13 +321,58 @@ func setupMap(r *Record) (*unstructured.Unstructured, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > 1000<<10 {
-		return nil, errors.New("your setup is too large to keep in the cluster, which takes 1 MB at most")
+	text, packed, err := setupParts([]byte(recordHeader + string(b)))
+	if err != nil {
+		return nil, err
 	}
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": map[string]any{"name": WatcherSetup, "namespace": WatcherSpace}, "data": map[string]any{setupKey: recordHeader + string(b)}}}
+		"metadata": map[string]any{"name": WatcherSetup, "namespace": WatcherSpace}}}
+	if packed != nil {
+		o.Object["binaryData"] = map[string]any{packedKey: base64.StdEncoding.EncodeToString(packed)}
+	} else {
+		o.Object["data"] = map[string]any{setupKey: text}
+	}
 	mark(o)
 	return o, nil
+}
+
+// setupParts gets the setup ready for a config map. Those hold 1 MB at most, so a large one is packed.
+func setupParts(b []byte) (text string, packed []byte, err error) {
+	if len(b) <= 900<<10 {
+		return string(b), nil, nil
+	}
+	if packed, err = pack(b); err == nil && len(packed) > 700<<10 { // the cluster stores it as text, which is a third longer
+		err = errors.New("your setup is too large to keep in the cluster, even when it's packed")
+	}
+	return "", packed, err
+}
+
+func pack(b []byte) ([]byte, error) {
+	var out bytes.Buffer
+	z, _ := gzip.NewWriterLevel(&out, gzip.BestCompression)
+	if _, err := z.Write(b); err != nil {
+		return nil, err
+	}
+	err := z.Close()
+	return out.Bytes(), err
+}
+
+// setupOf returns the saved setup, whichever way it's kept.
+func setupOf(m *corev1.ConfigMap) ([]byte, error) {
+	b := m.BinaryData[packedKey]
+	if b == nil {
+		return []byte(m.Data[setupKey]), nil
+	}
+	z, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("unpack the setup: %w", err)
+	}
+	const most = 200 << 20
+	b, err = io.ReadAll(io.LimitReader(z, most))
+	if err == nil && len(b) == most {
+		err = errors.New("it's too large")
+	}
+	return b, err
 }
 
 // RemoveWatcher takes it out again. The namespace stays, in case you keep other things in it.
@@ -384,7 +432,11 @@ func (c *Cluster) Setup(ctx context.Context) (*Record, error) {
 	if t, err := time.Parse(time.RFC3339, m.Data[changingKey]); err == nil && time.Until(t) > 0 && time.Until(t) < time.Hour {
 		return nil, ErrChanging
 	}
-	r, err := ParseRecord([]byte(m.Data[setupKey]))
+	b, err := setupOf(m)
+	if err != nil {
+		return nil, err
+	}
+	r, err := ParseRecord(b)
 	if err != nil {
 		return nil, fmt.Errorf("the setup in the cluster can't be used: %w", err)
 	}
@@ -421,7 +473,11 @@ func (c *Cluster) note(ctx context.Context, v map[string]string) error {
 			data[k] = nil
 		}
 	}
-	b, err := json.Marshal(map[string]any{"data": data})
+	return c.patchSetup(ctx, map[string]any{"data": data})
+}
+
+func (c *Cluster) patchSetup(ctx context.Context, change map[string]any) error {
+	b, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}
@@ -452,17 +508,27 @@ func (c *Cluster) PauseWatcher(ctx context.Context) (before []byte, end func([]b
 	if m == nil {
 		return nil, func([]byte) error { return nil }, nil
 	}
-	if err := c.note(ctx, map[string]string{changingKey: soon(10 * time.Minute)}); err != nil {
+	if before, err = setupOf(m); err != nil {
+		return nil, nil, err
+	}
+	if err := c.note(ctx, map[string]string{changingKey: soon(25 * time.Minute)}); err != nil {
 		return nil, nil, fmt.Errorf("pause the watcher: %w", err)
 	}
-	return []byte(m.Data[setupKey]), func(now []byte) error {
-		v := map[string]string{changingKey: ""}
+	return before, func(now []byte) error {
+		v := map[string]any{"data": map[string]any{changingKey: nil}}
 		if now != nil {
-			v[setupKey] = string(now)
+			text, packed, err := setupParts(now)
+			if err != nil {
+				return err
+			}
+			v = map[string]any{"data": map[string]any{changingKey: nil, setupKey: text}, "binaryData": map[string]any{packedKey: nil}}
+			if packed != nil {
+				v = map[string]any{"data": map[string]any{changingKey: nil, setupKey: nil}, "binaryData": map[string]any{packedKey: packed}}
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
-		if err := c.note(ctx, v); err != nil {
+		if err := c.patchSetup(ctx, v); err != nil {
 			return fmt.Errorf("tell the watcher: %w", err)
 		}
 		return nil

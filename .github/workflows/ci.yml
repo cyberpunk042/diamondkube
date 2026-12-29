@@ -496,6 +496,58 @@ jobs:
           kubectl get configmap -n diamondkube diamondkube-traffic -o yaml || cat shots/learn/diamondkube-traffic.json || true
           kubectl get networkpolicies -A || true
 
+  # Nodes that stop, are replaced or join, while apps keep calling and someone keeps attacking.
+  nodes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, config: demo/nodes-kind.yaml, wait: 180s}
+      - name: Install Kyverno
+        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+      - name: Stop nodes, upgrade, and attack all the while
+        run: DIAMONDKUBE_TEST_NODES=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -run TestNodesComeAndGo -v -timeout 35m ./internal/guard
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get nodes -o wide
+          kubectl get pods -A -o wide
+          docker ps -a
+
+  # 2,000 apps on 200 pretend nodes, with a real Kubernetes and a real Kyverno.
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      K3S: v1.37.2+k3s1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - name: Start k3s, with enough speed for thousands of pods
+        run: |
+          curl -fsSL --retry 5 --retry-delay 3 "https://raw.githubusercontent.com/k3s-io/k3s/${K3S/+/%2B}/install.sh" -o "$RUNNER_TEMP/k3s.sh"
+          fast="--kube-controller-manager-arg=kube-api-qps=300 --kube-controller-manager-arg=kube-api-burst=500 --kube-scheduler-arg=kube-api-qps=300 --kube-scheduler-arg=kube-api-burst=500"
+          sudo INSTALL_K3S_VERSION="$K3S" INSTALL_K3S_EXEC="--disable=traefik,metrics-server --disable-network-policy $fast --kube-controller-manager-arg=node-monitor-grace-period=1h" sh "$RUNNER_TEMP/k3s.sh"
+          mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
+          until kubectl get nodes --no-headers | grep -w Ready; do sleep 2; done
+      - name: Install Kyverno
+        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+      - name: Add 2,000 pretend apps
+        run: demo/size.sh
+      - name: Close and open all of them, and take the time
+        run: DIAMONDKUBE_TEST_SIZE=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -run TestSize -v -timeout 25m ./internal/guard
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A | grep -v "^team-" || true
+          kubectl logs -n kyverno deployment/kyverno-admission-controller --tail=60 || true
+
   # The watcher together with the usual Prometheus, Alertmanager and Grafana. There's always a
   # team that could hear the alerts, but only in one case a route that leads to it.
   prometheus:
@@ -630,7 +682,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, nodes, size, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

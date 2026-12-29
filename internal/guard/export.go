@@ -258,7 +258,15 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 	if len(watcher) > 0 {
 		slices.Sort(policies)
 		// The watcher compares the cluster with the same file.
-		all["configMapGenerator"] = []any{map[string]any{"name": WatcherSetup, "namespace": WatcherSpace, "files": []any{setupKey},
+		file := setupKey
+		if len(out[setupKey]) > 150<<10 { // kubectl apply also keeps a copy, with room for 256 KB
+			b, err := pack([]byte(out[setupKey]))
+			if err != nil {
+				return nil, err
+			}
+			file, out[packedKey] = packedKey, string(b)
+		}
+		all["configMapGenerator"] = []any{map[string]any{"name": WatcherSetup, "namespace": WatcherSpace, "files": []any{file},
 			"options": map[string]any{"disableNameSuffixHash": true, "labels": map[string]any{managedByLabel: managedBy}}}}
 	}
 	all["resources"] = policies
@@ -277,7 +285,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 		}
 		out[argoFile] = exportHeader + string(b)
 	}
-	out["README.md"] = exportReadme(spaces, len(fixes), watcher, argo)
+	out["README.md"] = exportReadme(spaces, len(fixes), watcher, argo, out[packedKey] != "")
 	if r.Answers.refusesExploited() {
 		how := "The watcher fills it within minutes, once the scanner has looked at your apps."
 		if len(watcher) == 0 {
@@ -288,7 +296,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 	return out, nil
 }
 
-func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any) string {
+func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any, packed bool) string {
 	b := &strings.Builder{}
 	b.WriteString(`# Kubernetes protection
 
@@ -312,6 +320,9 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 		} else {
 			b.WriteString("| `monitoring/` | Alert rules and a dashboard, to load into Prometheus and Grafana yourself. `kustomization.yaml` leaves them out |\n")
 		}
+	}
+	if packed {
+		b.WriteString("| `diamondkube.yaml.gz` | The same file, packed so that it fits in the cluster. The watcher reads this one |\n")
 	}
 	if argo != nil {
 		b.WriteString("| `argocd/` | Tells Argo CD to keep the cluster like this folder. `kustomization.yaml` leaves it out |\n")
