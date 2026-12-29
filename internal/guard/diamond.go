@@ -1011,7 +1011,7 @@ func (v *view) eachApp(ctx context.Context, by map[string][]networkingv1.Network
 	n := newNetwork()
 	n.findTools(v.ws)
 	tool := func(ns string) bool {
-		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0
+		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || onlyGateway(ns, v.ws)
 	}
 	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
 	var inside, outside, tools []string
@@ -1166,7 +1166,7 @@ func judgeIstio(ctx context.Context, v *view, f *Facet, m *istio) error {
 	n := newNetwork()
 	n.findTools(v.ws)
 	tool := func(ns string) bool {
-		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || hasGateway(ns, v.ws)
+		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || onlyGateway(ns, v.ws)
 	}
 	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
 	strict, denies := map[string]bool{}, map[string]bool{}
@@ -1364,7 +1364,7 @@ func judgePermissions(ctx context.Context, v *view, f *Facet) error {
 		if !set {
 			mounts = !off[w.Namespace+"/"+name]
 		}
-		if mounts && !needs[w.Namespace+"/"+name] {
+		if mounts && !needs[w.Namespace+"/"+name] && makerOf(w) == "" {
 			spare = append(spare, w)
 		}
 	}
@@ -1374,7 +1374,7 @@ func judgePermissions(ctx context.Context, v *view, f *Facet) error {
 		return nil
 	}
 	f.Level = LevelIntermediary
-	f.say(Good, "Only apps that were given a permission have Kubernetes credentials.")
+	f.say(Good, "Of your own apps, only those that were given a permission have Kubernetes credentials.")
 	return judgeRights(ctx, v, f)
 }
 

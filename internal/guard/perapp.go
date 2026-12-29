@@ -221,6 +221,14 @@ func hasGateway(ns string, ws []Workload) bool {
 	})
 }
 
+// onlyGateway tells whether a namespace has a gateway and nothing else. Then a rule for the namespace is
+// already a rule for one app.
+func onlyGateway(ns string, ws []Workload) bool {
+	return hasGateway(ns, ws) && !slices.ContainsFunc(ws, func(w Workload) bool {
+		return w.Namespace == ns && w.Labels["gateway.networking.k8s.io/gateway-name"] == ""
+	})
+}
+
 // notByApp says why a namespace can't get a rule for each app.
 func (n *Network) notByApp(ns string, ws []Workload) string {
 	if hasGateway(ns, ws) {

@@ -25,3 +25,14 @@ func TestOwnAccountWithoutCredentials(t *testing.T) {
 		t.Error("it has none:", why)
 	}
 }
+
+func TestAGatewayOfItsOwn(t *testing.T) {
+	door := toolApp("door", "door-istio", "docker.io/istio/proxyv2:1.32.2-distroless")
+	door.Labels = map[string]string{"gateway.networking.k8s.io/gateway-name": "door"}
+	if !onlyGateway("door", []Workload{door, toolApp("shop", "web", "a.example/web:1")}) || makerOf(door) != "Istio's gateway" {
+		t.Error("it has the namespace to itself")
+	}
+	if onlyGateway("door", []Workload{door, toolApp("door", "web", "a.example/web:1")}) {
+		t.Error("another app lives there too")
+	}
+}
