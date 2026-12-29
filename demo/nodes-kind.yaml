@@ -1,4 +1,4 @@
-# Three nodes for Kubernetes itself and two for apps, to see what happens when some of them stop
+# Three nodes for Kubernetes itself and three for apps, to see what happens when some of them stop
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes: [{role: control-plane}, {role: control-plane}, {role: control-plane}, {role: worker}, {role: worker}, {role: worker}]

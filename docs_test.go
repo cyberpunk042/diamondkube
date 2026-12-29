@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -101,6 +102,56 @@ func TestPageIsExplained(t *testing.T) {
 			if m := function.FindStringSubmatch(l); m != nil && !strings.HasPrefix(lines[i-1], "// ") {
 				t.Errorf("%s:%d: %s has no comment", name, i+1, m[1])
 			}
+		}
+	}
+}
+
+// The pages in docs/code explain every file of the repository, and only name functions that exist.
+func TestEveryFileIsExplained(t *testing.T) {
+	list, err := exec.Command("git", "ls-files", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		t.Skip("this isn't a Git repository:", err)
+	}
+	pages, err := filepath.Glob("docs/code/*.md")
+	if err != nil || len(pages) == 0 {
+		t.Fatal("no pages found:", err)
+	}
+	link, call := regexp.MustCompile(`\]\(([^)#]+)`), regexp.MustCompile("`(\\w+)\\(\\)`")
+	explained, named := map[string]bool{}, map[string]string{}
+	for _, p := range pages {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range link.FindAllStringSubmatch(string(b), -1) {
+			explained[filepath.ToSlash(filepath.Join(filepath.Dir(p), m[1]))] = true
+		}
+		for _, m := range call.FindAllStringSubmatch(string(b), -1) {
+			named[m[1]] = p
+		}
+	}
+	functions := map[string]bool{}
+	function := regexp.MustCompile(`(?m)^func (?:\([^)]*\) )?(\w+)`)
+	for _, name := range strings.Fields(string(list)) {
+		if _, err := os.Stat(name); err != nil {
+			continue // deleted, but not committed yet
+		}
+		if !explained[name] {
+			t.Errorf("no page in docs/code explains %s", name)
+		}
+		if strings.HasSuffix(name, ".go") {
+			b, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range function.FindAllStringSubmatch(string(b), -1) {
+				functions[m[1]] = true
+			}
+		}
+	}
+	for name, page := range named {
+		if !functions[name] {
+			t.Errorf("%s names %s(), which doesn't exist", page, name)
 		}
 	}
 }

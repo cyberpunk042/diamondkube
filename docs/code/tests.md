@@ -1,0 +1,132 @@
+[DiamondKube](../../README.md#guides) › [Inside the code](../code.md) › The tests
+
+# The tests
+
+A tool that promises protection has to prove it. So there are two kinds of tests. The fast ones check *decisions*, and run on your computer in seconds. The others check *promises*: they use real tools in real clusters, and attack them.
+
+- [Decisions](#decisions)
+- [Examples](#examples)
+- [Real clusters](#real-clusters)
+- [The code itself](#the-code-itself)
+
+[Development](../development.md) has the commands. [The browser tests](repository.md#clicking-through-it) are on the next page.
+
+## Decisions
+
+They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller function some made-up apps, and look at what comes out. Where real output matters, such as the log of a tool, the test holds a copy from a real cluster.
+
+### The plan and the rules
+
+| File | What it makes sure of |
+|---|---|
+| [`guard_test.go`](../../internal/guard/guard_test.go) | Each attack breaks its own rule and no other, so step 6 can't credit the wrong one. The digest changes when the effect does |
+| [`exceptions_test.go`](../../internal/guard/exceptions_test.go) | An exception stays narrow. With the makers' own files, it also checks that no tool on the nodes is refused |
+| [`images_test.go`](../../internal/guard/images_test.go) | Places are recognised in every spelling, and wrong answers about images are refused |
+| [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
+| [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, and which version comes next. It also makes the command that CI installs the scanner with |
+
+### The network
+
+| File | What it makes sure of |
+|---|---|
+| [`network_test.go`](../../internal/guard/network_test.go) | Addresses are found in settings. A namespace with rules of its own is left alone, and a registry stays open to Kyverno |
+| [`deny_test.go`](../../internal/guard/deny_test.go) | What a closed namespace still opens, and that Traefik reaching every app isn't called a hole |
+| [`perapp_test.go`](../../internal/guard/perapp_test.go) | Who calls whom, and how Linux writes its list of connections |
+| [`connect_test.go`](../../internal/guard/connect_test.go) | A connection opens both sides at every level, in and out of the mesh, and nothing where a side isn't closed |
+| [`calico_test.go`](../../internal/guard/calico_test.go) | The rule for the whole cluster fits into Calico's selectors, and no open namespace gets lost |
+| [`cilium_test.go`](../../internal/guard/cilium_test.go) | Websites by name, ports with names, and settings of Cilium that would make our rules useless |
+| [`egress_test.go`](../../internal/guard/egress_test.go) | Only who may connect to a website reaches the gateway, and what can't work is explained |
+| [`ways_test.go`](../../internal/guard/ways_test.go) | Each gateway and Ingress controller is recognised by the labels that it really uses. Only it may reach the app |
+| [`mesh_test.go`](../../internal/guard/mesh_test.go) | Istio's rules fit both of its modes, and callers without an identity only get the port that they need |
+| [`system_test.go`](../../internal/guard/system_test.go) | A system namespace with an unknown part stays open |
+| [`tools_test.go`](../../internal/guard/tools_test.go) | What cert-manager, Vault, the tools for secrets and Prometheus need |
+| [`argo_test.go`](../../internal/guard/argo_test.go) | Argo CD's own strict rules stay the only ones for its parts |
+| [`learn_test.go`](../../internal/guard/learn_test.go) | What was heard is compared correctly with the settings, and the learner may write nothing but its notes |
+
+### Running apps
+
+| File | What it makes sure of |
+|---|---|
+| [`runtime_test.go`](../../internal/guard/runtime_test.go) | A guard holds back when the app's definition shows that it needs the thing |
+| [`tetragon_test.go`](../../internal/guard/tetragon_test.go) | Apps share policies, one that only watches can stop nothing, and a policy that didn't load is noticed |
+| [`running_test.go`](../../internal/guard/running_test.go) | An app that someone is deleting isn't blamed on us, and a watcher that just started isn't called broken |
+
+### Judging and watching
+
+| File | What it makes sure of |
+|---|---|
+| [`diamond_test.go`](../../internal/guard/diamond_test.go) | When a namespace counts as closed, and that every facet is complete |
+| [`diamond_tools_test.go`](../../internal/guard/diamond_tools_test.go) | Tools aren't judged like your own apps, for example for a missing signature |
+| [`ready_test.go`](../../internal/guard/ready_test.go) | Address ranges, Kyverno's memory, and the way from old rules to new ones, where a closed namespace stays closed |
+| [`fleet_test.go`](../../internal/guard/fleet_test.go) | The weakest cluster comes first, and one that's gone doesn't stop the rest |
+| [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
+| [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
+| [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |
+| [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
+| [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
+| [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |
+| [`alertmanager_test.go`](../../internal/guard/alertmanager_test.go) | Whether an alert would really reach someone |
+
+### The smaller packages
+
+| File | What it makes sure of |
+|---|---|
+| [`traffic_test.go`](../../internal/traffic/traffic_test.go) | The notes show every time that nobody listened, and an answer isn't mistaken for a new connection. Stand-ins play Hubble Relay and Whisker |
+| [`assist_test.go`](../../internal/assist/assist_test.go) | Secrets stay here, nothing goes out unseen, and a model that obeys an attacker can't get a command or a link onto the screen |
+| [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
+| [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
+
+## Examples
+
+They show how to call the main functions. Go runs them as tests and compares what they print, so they can't be out of date. `go doc` lists them too.
+
+| File | Examples |
+|---|---|
+| [`guard/example_test.go`](../../internal/guard/example_test.go) | A preview without a cluster, the digest that notices a change, and a refusal in plain words |
+| [`traffic/example_test.go`](../../internal/traffic/example_test.go) | A thousand connections become one line |
+| [`alert/example_test.go`](../../internal/alert/example_test.go) | A message whose text an attacker chose |
+
+## Real clusters
+
+These have the build tag `cluster`, so `go test ./...` leaves them out. They change the cluster that they get, so use one that you can throw away. [CI](repository.md#continuous-integration) gives each group a new cluster with exactly the tools that it needs.
+
+Most follow the same pattern: see that something works, apply a plan, try the attack, see that it's refused, and see that the app *still* works. The last step matters most. Refusing everything is easy.
+
+| File | What it does |
+|---|---|
+| [`cluster_test.go`](../../internal/guard/cluster_test.go) | The main promise: what the preview says is what the cluster does. Also undo, and that other people's policies are never touched |
+| [`change_cluster_test.go`](../../internal/guard/change_cluster_test.go) | Changes the setup of a closed cluster while it keeps trying to get in. It must never be open, and allowed calls must go on |
+| [`deny_cluster_test.go`](../../internal/guard/deny_cluster_test.go) | Closes every app namespace. If that breaks an app whose address nobody can see, everything goes back by itself |
+| [`perapp_cluster_test.go`](../../internal/guard/perapp_cluster_test.go) | A rule for each app, with one connection that can only be seen while it's open |
+| [`network_cluster_test.go`](../../internal/guard/network_cluster_test.go) | Separate namespaces, and a mesh without a control plane, which must be left alone |
+| [`system_cluster_test.go`](../../internal/guard/system_cluster_test.go) | Closes the cluster's own namespaces, restarts everything in them, and sees that the cluster still works |
+| [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
+| [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
+| [`mesh_cluster_test.go`](../../internal/guard/mesh_cluster_test.go) | A real Istio, in both modes: attacks from outside the mesh, and from an app in it |
+| [`egress_cluster_test.go`](../../internal/guard/egress_cluster_test.go) | One website for one app through Istio's gateway, and tries to reach another one |
+| [`ways_cluster_test.go`](../../internal/guard/ways_cluster_test.go) | Visitors through a real gateway or Ingress controller. Nobody gets around it, and closing the way closes it |
+| [`tools_cluster_test.go`](../../internal/guard/tools_cluster_test.go) | cert-manager and Vault, closed. New certificates and new pods must still work |
+| [`argo_cluster_test.go`](../../internal/guard/argo_cluster_test.go) | Argo CD, closed, must go on deploying from a real Git server, and then keep our own rules in the cluster |
+| [`runtime_cluster_test.go`](../../internal/guard/runtime_cluster_test.go) | The guards with a real KubeArmor or Tetragon, and what happens when Tetragon has no room for more policies |
+| [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. A job that already runs must be able to finish |
+| [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
+| [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |
+| [`fix_cluster_test.go`](../../internal/guard/fix_cluster_test.go) | A fixed app starts and works while the rules are on |
+| [`reach_cluster_test.go`](../../internal/guard/reach_cluster_test.go) | What we say an app can reach is what it really reaches |
+| [`rights_cluster_test.go`](../../internal/guard/rights_cluster_test.go) | An app keeps only the permissions that the real audit log shows, and nothing else |
+| [`diamond_cluster_test.go`](../../internal/guard/diamond_cluster_test.go) | The diamond follows what really changes, and never calls something protected too early |
+| [`report_cluster_test.go`](../../internal/guard/report_cluster_test.go) | The report before and after the rules |
+| [`review_cluster_test.go`](../../internal/guard/review_cluster_test.go) | Weakens policies in several ways. The check must find each one, also with an account that may only read |
+| [`export_cluster_test.go`](../../internal/guard/export_cluster_test.go) | Removes everything, and brings it back from the exported files alone |
+| [`watch_cluster_test.go`](../../internal/guard/watch_cluster_test.go) | A deleted rule and a blocked shell each give exactly one message, also after a restart |
+| [`nodes_cluster_test.go`](../../internal/guard/nodes_cluster_test.go) | Stops nodes with Docker while apps call each other and attacks go on. No door opens, and no app stops |
+| [`size_cluster_test.go`](../../internal/guard/size_cluster_test.go) | 2,000 apps on 200 pretend nodes: how long everything takes, and that closing and opening all of it works |
+
+## The code itself
+
+[`docs_test.go`](../../docs_test.go) keeps the explanations alive. It fails if:
+
+- a type, or a function longer than a few lines, has no comment,
+- a function of the page has none, or one of its files doesn't say what it's for,
+- the guide of `internal/guard` forgets a file,
+- **any file of this repository isn't explained in these pages,** or these pages name a function that doesn't exist.

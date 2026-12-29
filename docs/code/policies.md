@@ -1,0 +1,235 @@
+[DiamondKube](../../README.md#guides) › [Inside the code](../code.md) › Working out the policies
+
+# Working out the policies
+
+These files of `internal/guard` turn your answers into policies. They compute, and hardly ever read the cluster themselves: what they need comes in through `Facts`. So the same input always gives the same policies, and nearly all of it is tested without a cluster.
+
+```mermaid
+flowchart LR
+  A[Your answers<br>Choices] --> B[plan.go<br>BuildPlan]
+  F[Apps and Facts] --> B
+  B --> R[rules.go, images.go, refuse.go<br>may it start?]
+  B --> G[runtime.go, keeper.go, tetragon.go<br>what may it do?]
+  B --> N[deny.go, perapp.go, cilium.go, …<br>who may connect?]
+  B --> M[mesh.go<br>who is calling?]
+  R & G & N & M --> P[Plan<br>policies, effect, digest]
+```
+
+## The plan
+
+### plan.go
+
+[`internal/guard/plan.go`](../../internal/guard/plan.go)
+
+`BuildPlan()` is the centre of the program. It takes the apps, your `Choices` and the `Facts`, asks each of the files below for its policies, and tests every app against them. The result is a `Plan`: the policies, what happens to each app, and a digest over both.
+
+`policy()` writes one of Kyverno's policies for a rule. `policiesFor()` splits a rule in two where needed: one that refuses, and one that only reports in the namespaces that you want to go easy on.
+
+**Good to know**
+
+- The digest covers the *effect* as well as the policies. If a new app appears that would be refused, the policies are the same, but the digest isn't. You agreed to something else, so `Apply()` stops.
+- Lists are sorted before they go into the plan. Otherwise the same answers could give another digest.
+- `systemNamespaces` are left out of the rules for apps. A mistake there could stop the whole cluster.
+
+## May it start?
+
+### rules.go
+
+[`internal/guard/rules.go`](../../internal/guard/rules.go)
+
+The seven rules for a pod, such as "Apps don't run as root". Each `Rule` has an expression in CEL, the rule language of Kubernetes, and four more things: why it matters, how to fix it, which profiles use it, and an unsafe pod that breaks it.
+
+**Good to know**
+
+- The preview and Kyverno use the *same* expression. `Passes()` runs it here, so the two can't come to different answers.
+- The unsafe pod of a rule may break only that rule. Otherwise step 6 could credit the wrong one. A test checks this.
+
+### exceptions.go
+
+[`internal/guard/exceptions.go`](../../internal/guard/exceptions.go)
+
+Some tools really need what the rules forbid. Longhorn manages the disks of your nodes, so it needs access to them. This file knows more than twenty such tools, and writes exceptions that are as narrow as possible.
+
+`toolExceptions()` gives a tool only what it breaks today, and never more than its entry in `nodeTools` allows. `exempt()` writes the exception into the policy itself, with the reason. `validate()` does the same for your own exceptions: it refuses one without a reason, or one that's wider than it looks.
+
+**Good to know**
+
+- An exception names the namespace, the account *and* the images. `match()` wants every image of a pod to be covered. If one were enough, an attacker would only have to add a permitted container next to their own.
+- `proveExceptions()` tries to misuse each one: the right place and the right account, but another image.
+
+### refuse.go
+
+[`internal/guard/refuse.go`](../../internal/guard/refuse.go)
+
+Refuses images with a hole that attackers are known to use. Kyverno can't read a scanner's reports, so this file writes a list of such images into a config map, and the rule reads that list.
+
+`refused()` works out the list for today, with an entry for each way to write an image. `exploitedImages()` writes the rule. The watcher calls `refreshRefused()` after each full check, so the list keeps up.
+
+**Good to know**
+
+- With "after two weeks", an image may still start for a while. `grace()` holds that time, so that a fix doesn't have to be there the same night.
+- A missing list refuses nothing, or a lost config map would stop every app. `reviewRefused()` tells you about it instead.
+- One made-up image is always on the list. The test attack uses it, which proves that the list is really read.
+
+### refusal.go
+
+[`internal/guard/refusal.go`](../../internal/guard/refusal.go)
+
+Explains why something couldn't start. `Refusals()` reads the notes that Kubernetes keeps for about an hour, and `WhyRefused()` turns a message into reasons and fixes. You can also paste a message of your own.
+
+**Good to know:** the answer only holds text of our own, never the message itself. An attacker can write into that message, and a sentence like "to fix this, run…" would look like our advice.
+
+### fix.go
+
+[`internal/guard/fix.go`](../../internal/guard/fix.go)
+
+Writes a patch for every app that breaks a rule. It doesn't guess: `look()` gathers evidence first, from the running pod and from the image.
+
+`lookInside()` runs four commands that only read: `date`, `id`, `cat` and `find`. They show who the app runs as, what it wrote since it started, and which ports it listens on. `writeFix()` then goes through the rules, and `tryFix()` asks the cluster whether it would accept the patch, without making the change.
+
+**Good to know**
+
+- An app that needs root, or a folder of the node, gets advice and no patch. Nobody can know from outside whether it could do without.
+- An app that has only run for minutes may not have written everything yet. `watchedLongEnough` is a day, and the note says when it was less.
+- `managedNote()` warns when Helm, Argo CD or an operator owns the app, because they would undo a change.
+- `SaveFixes()` never replaces a file. You may have edited it.
+
+## What may it do while it runs?
+
+### runtime.go
+
+[`internal/guard/runtime.go`](../../internal/guard/runtime.go)
+
+The four guards: nobody opens a shell, installs packages, runs something from a temporary folder, or reads the app's Kubernetes credentials. `guardsFor()` decides for each app which ones fit, and `conflict` in a `Guard` holds one back if the app's own definition shows that it needs the thing.
+
+It also attacks. `ProveRuntime()` runs harmless versions of these attacks in one pod of each app, and `confirm()` looks for the tool's own alert behind every refusal.
+
+**Good to know**
+
+- "Permission denied" alone isn't proof. A file can simply be unreadable. So `confirmed` in a `Proof` needs the tool to say that it stopped something.
+- If the image has no shell, trying to open one proves nothing. The outcome is then `absent`, not `blocked`.
+- KubeArmor's policies are written here too, in `armorPolicies()`.
+
+### keeper.go
+
+[`internal/guard/keeper.go`](../../internal/guard/keeper.go)
+
+KubeArmor and Tetragon do the same job in different words. A `keeper` holds what differs: how to find the tool, write its policies, read them back, and get its alerts. Everything else in the program only knows guards.
+
+`keeper()` finds the one that your cluster has. If it has both, that's the one which already holds our guards.
+
+### tetragon.go
+
+[`internal/guard/tetragon.go`](../../internal/guard/tetragon.go)
+
+How Tetragon keeps the guards. The comment at the top is the most important part: it lists what we measured, because much of it isn't in the documentation.
+
+**Good to know**
+
+- The cluster accepts policies that Tetragon can't load. `tetragonLoaded()` asks Tetragon on every node, and nothing counts as protected before that.
+- The kernel takes at most 38 of a certain kind of program. One policy for each app would silently stop working at the 37th. So `tracingGroups()` lets apps with the same guards share one.
+- Forbidden programs are stopped before their first instruction. Reading credentials is different: the app itself does that, so only the call is refused and the app goes on.
+- An attack through `kubectl exec` is stopped before the program belongs to a pod, so the alert names none. Our policies report the ID of the container as well, and `containers()` finds the app that it belongs to.
+
+## Who may connect?
+
+The levels build on each other, and each one has its file: separate namespaces ([`network.go`](reading.md#networkgo)), deny by default (`deny.go`), and app by app (`perapp.go`). The files after those use what a certain network can do in addition.
+
+### deny.go
+
+[`internal/guard/deny.go`](../../internal/guard/deny.go)
+
+"Deny by default": a namespace refuses everything that isn't on its list, coming in and going out.
+
+`exits()` lists what a namespace may still connect to, each with a reason. `denyAll()` closes it. `forNewNamespaces()` has Kyverno give every future namespace the same start. And `stillWorks()` watches the apps for 40 seconds after a change, and names the first one that breaks.
+
+**Good to know**
+
+- The cluster's own namespaces stay open here. `clusterSpace()` knows them, and closing one without care can stop everything. That's the work of `system.go`.
+- `ours()` checks our label, and never only the name. Anyone can use a name.
+- `outOfMemory()` exists because closing the network made a tool retry, need more memory and get stopped. The message says that, and not "the app broke".
+
+### perapp.go
+
+[`internal/guard/perapp.go`](../../internal/guard/perapp.go)
+
+"App by app": each app gets a rule of its own, with who may call it and on which port.
+
+`findCallers()` works out who calls whom from the apps' settings. What no setting shows can still be seen while it's open: `LiveConnections()` reads the list of connections that Linux keeps in every container. `appRules()` then writes the rules.
+
+**Good to know**
+
+- A namespace where an app can't be told from another gets no such rules, and `notByApp()` says why.
+- `written()` only reads where a person writes addresses. The name of a container often equals that of a service, and that's no connection.
+
+### connect.go
+
+[`internal/guard/connect.go`](../../internal/guard/connect.go)
+
+Opens one connection between two apps, at any level and also in or out of the mesh. This is behind "Open a connection" on the page.
+
+A connection has two sides, and each may be closed by the network, by Istio, or not at all. `linkRules()` opens the network's part, and `admit()` Istio's. `linkStates()` explains each connection in words, also one that can't work.
+
+**Good to know:** a rule that allows something also closes the rest, if it's the first rule for an app. So a side that isn't closed gets no rule at all.
+
+### calico.go
+
+[`internal/guard/calico.go`](../../internal/guard/calico.go)
+
+With Calico, one rule can hold for the whole cluster. `refuseRest()` writes it, so that namespaces without rules are closed too. `tryOut()` turns rules into ones that Calico only reports on: a trial, where you see what would be refused before anything is.
+
+**Good to know:** Calico accepts at most 1024 bytes in a selector. With many open namespaces the list becomes longer, so it's spread over several rules.
+
+### cilium.go
+
+[`internal/guard/cilium.go`](../../internal/guard/cilium.go)
+
+With Cilium, websites can be allowed by name, and Kubernetes by what it is rather than by its address.
+
+`readCilium()` finds out what this Cilium can do, and `useCilium()` turns off what wouldn't work. `toSites()` allows websites. `validSite()` refuses a name that's far too wide, such as `*.com`. After applying, `ciliumTook()` asks Cilium whether it understood our rules.
+
+**Good to know:** Cilium learns the addresses of a website from the answers of your name servers, so it has to read those. That's why the first rule for a website is about name lookups.
+
+### egress.go
+
+[`internal/guard/egress.go`](../../internal/guard/egress.go)
+
+Websites by name without Cilium, through a gateway of Istio in ambient mode. Apps may only reach the gateway, and the gateway only passes on what's allowed.
+
+`byGateway()` tells whether this is the way to use here, and `noGateway()` says why not. `egress()` writes all parts, and `gatewayTook()` waits until it runs and knows every website, because apps would be cut off before that.
+
+### system.go
+
+[`internal/guard/system.go`](../../internal/guard/system.go)
+
+Closes the cluster's own namespaces, such as `kube-system`, one at a time. Zero trust asks for that, but a mistake can take down the cluster.
+
+So it only closes what it knows completely. `systemParts` lists the parts with everything they need, taken from their own source. If a namespace holds a single unknown part, it stays open. `systemWorks()` then tests the cluster: a new pod must start, and must be able to look up a name.
+
+**Good to know:** `namesWork()` tries the pod and the name *before* the change too. If that was already broken, nothing is touched.
+
+## Who is calling?
+
+### mesh.go
+
+[`internal/guard/mesh.go`](../../internal/guard/mesh.go)
+
+Istio's rules: only encrypted calls, and only from callers that you know. An address can be taken over. An identity from Istio can't.
+
+`readIstio()` finds out how Istio is set up here. `meshFor()` writes the rules for each namespace, and `callsToEach()` one for each app if you chose "App by app". `sharedAccounts()` finds the apps that Istio can't tell apart, because they use the same account.
+
+**Good to know**
+
+- In ambient mode, every call arrives at port 15008. `overIstio()` adds that to our network rules, or nothing would get through.
+- The rules for the node's health checks must fit too. Without `allowHealthChecks()`, Kubernetes would restart healthy apps.
+- `addSidecars()` adds Istio's own container to each app in the preview. Kyverno sees that one as well, and may refuse it.
+
+## Next to other tools
+
+### argo.go
+
+[`internal/guard/argo.go`](../../internal/guard/argo.go)
+
+Living with Argo CD. It brings strict network rules for its own parts. Rules add up, so one of ours for the whole namespace would open its Redis to every part. `argoOwn()` recognises those rules, and `besides()` leaves the parts out that they protect.
+
+`argoApplication()` writes the file that lets Argo CD keep the exported policies in place. `repositoryOf()` finds your Git address for it, and leaves out a password if the address holds one.

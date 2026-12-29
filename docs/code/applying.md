@@ -1,0 +1,156 @@
+[DiamondKube](../../README.md#guides) › [Inside the code](../code.md) › Applying, testing and watching
+
+# Applying, testing and watching
+
+These files of `internal/guard` change the cluster, prove that the change works, and notice when it stops working.
+
+```mermaid
+flowchart LR
+  P[Plan] -->|the digest you saw| A[apply.go<br>Apply]
+  A -->|fails| B[Everything goes back]
+  A -->|works| R[record.go<br>the saved setup]
+  A --> T[…_proof.go, runtime.go<br>real attacks]
+  R --> V[review.go<br>compare]
+  V --> W[watch.go<br>every minute]
+  W --> X[Slack, email, Prometheus]
+```
+
+## Turning it on
+
+### apply.go
+
+[`internal/guard/apply.go`](../../internal/guard/apply.go)
+
+The only way in which policies get into a cluster. `Apply()` builds the plan again and compares its digest with the one that you saw. Then it goes step by step. If any step fails, `Restore()` puts back what was there.
+
+The hard part is the time in between. Rules arrive one by one, and each works at once. Replace them carelessly, and apps lose connections for some seconds, or a closed namespace is open for a moment. `passageFor()` plans the way from the old rules to the new ones:
+
+- Where something opens or closes, a temporary rule allows everything while the others are exchanged.
+- Where a namespace stays closed, it's never opened. The old rules leave last, so what's allowed before and after stays connected.
+
+**Good to know**
+
+- `put()` makes a policy *exactly* what we want, and removes what others added to it. One extra condition can switch off a policy, without touching any field of ours.
+- Kyverno's "ready" mark can be left over from an earlier version. `notLoaded()` looks at what the cluster really sends to Kyverno.
+- `tryPod()` asks the real cluster about a pod in a dry run. Every check runs, but nothing is stored or started. `Prove()` uses it for the attacks of step 6.
+- A policy with one of our names but without our label isn't ours. Then `Apply()` stops before it changes anything.
+
+## Proving it
+
+Each test has a *control*: the same thing without the forbidden part, which must work. A connection that fails could also mean that the app is down. Only the difference proves the rule.
+
+### network_proof.go
+
+[`internal/guard/network_proof.go`](../../internal/guard/network_proof.go)
+
+Real connections between short-lived pods and your apps. `attackNetwork()` tries to get in from another namespace, `attackApps()` also from a pod right next to the app, and `attackOut()` tries to get data out. `tryNewNamespace()` makes a namespace the way anyone would, and sees whether it starts closed.
+
+**Good to know**
+
+- `connects()` opens a connection and closes it again. It never sends anything, so no app has to handle nonsense.
+- For the control, a rule lets our own pod in for a moment. `isGuest()` recognises it, and it goes away afterwards.
+- `removeTests()` also cleans up what an interrupted run left behind.
+
+### mesh_proof.go
+
+[`internal/guard/mesh_proof.go`](../../internal/guard/mesh_proof.go)
+
+The same for Istio's rules: from outside the mesh, and from an app in the mesh without permission. `ProveConnections()` runs this after the network's tests, for the button on the page.
+
+**Good to know:** Istio accepts a connection first and judges it afterwards. So "connected" doesn't mean allowed. `answers()` sends a word to a pod of ours, and only counts it if the word comes back.
+
+### images_proof.go
+
+[`internal/guard/images_proof.go`](../../internal/guard/images_proof.go)
+
+Tries to start an unsigned image from *your* registry, because one from elsewhere would be refused for another reason. The trick: a signature is stored next to its image, as an image that nobody signed. `signatureOf()` finds it, so there's always something unsigned to try.
+
+## Keeping it
+
+### record.go
+
+[`internal/guard/record.go`](../../internal/guard/record.go)
+
+The saved setup: one YAML file with your answers, the policies as the cluster holds them, and an ID that belongs to one cluster. `ParseRecord()` accepts only the kinds of policies that DiamondKube writes, because the file comes from a repository that others can change.
+
+**Good to know:** `Save()` never overwrites a file, except an earlier save for the same cluster.
+
+### review.go
+
+[`internal/guard/review.go`](../../internal/guard/review.go)
+
+Compares the cluster with that file, and finds what's missing or weaker. This is behind `diamondkube check`, and the watcher runs it every minute.
+
+`reviewPolicies()` looks for policies that are gone or changed. That isn't enough, so others look for ways *around* an intact policy: `reviewNetwork()` for a loose rule that somebody added next to ours, `reviewExceptions()` for exceptions in Kyverno, and `reviewTools()` for a tool that no longer runs. `reviewApps()` finds apps that nothing covers yet.
+
+**Good to know**
+
+- Each `Notice` has a level: broken, unsure, a warning, or a tip. "Unsure" is for what couldn't be checked. It's never dropped, because silence would look like protection.
+- `PutBack()` restores the saved policies that are missing or changed, and touches nothing else.
+- `same()` compares through JSON, because a file and a cluster write the same number differently.
+
+### export.go
+
+[`internal/guard/export.go`](../../internal/guard/export.go)
+
+Writes your setup as files for an infrastructure repository: the policies in folders, a script that installs the same versions of the tools, and a README for the colleague who finds it. `exportFiles()` always gives the same files for the same setup, so Git only shows real changes.
+
+**Good to know**
+
+- `compareExport()` notices files that someone edited since the last export. If there's one, nothing is written.
+- It never contains a secret. `secretHelp()` explains what you have to add yourself.
+- Which charts are installed is read from labels, and not from Helm's own records, which can hold passwords.
+
+## Watching it
+
+### watch.go
+
+[`internal/guard/watch.go`](../../internal/guard/watch.go)
+
+The watcher itself, and mostly the question *when to say something*. `Run()` checks every minute, and does the slower full check every fifteen. `learn()` compares the result with its notes, and `deliver()` sends what's due.
+
+**Good to know**
+
+- One problem gives one message, however long it lasts, and one more when it's over. If it keeps coming back, you hear it at most three times.
+- Before it wakes anyone, `check()` looks again after a moment. Something may just be in the middle of an update.
+- `summarize()` writes a message every day, also when all is well. If it doesn't come, the watcher itself has stopped.
+- Our own test attacks are kept apart, so that step 6 doesn't alarm your colleagues.
+- Messages are noted before they're sent. `stuck()` only counts those that have waited for more than a minute.
+
+### watcher.go
+
+[`internal/guard/watcher.go`](../../internal/guard/watcher.go)
+
+Puts the watcher into the cluster, updates it, and tells the page how it's doing. `InstallWatcher()` first asks the cluster whether your own rules would accept the pod. `PauseWatcher()` keeps it quiet while the wizard changes something, and gives it the new setup afterwards.
+
+**Good to know**
+
+- `watcherRef()` uses the image that was built from the same commit as your program. So both always judge the same way.
+- A config map holds 1 MB. `pack()` compresses the setup of a very large cluster.
+- `WatcherState()` tells a watcher that's just starting from one that doesn't work.
+
+### watcher.yaml
+
+[`internal/guard/watcher.yaml`](../../internal/guard/watcher.yaml)
+
+The watcher's objects. Its rights are the interesting part: it may read what a check needs, but no secrets. It may only write its own notes and the list of refused images. A test compares this file with what the documentation promises.
+
+### metrics.go
+
+[`internal/guard/metrics.go`](../../internal/guard/metrics.go)
+
+The watcher's numbers for Prometheus, such as how many protections are broken and when the last check worked. `ServeHTTP()` also answers Kubernetes when it asks whether the watcher is alive. `label()` escapes names from the cluster, so that none can fake another number.
+
+### prometheus.go
+
+[`internal/guard/prometheus.go`](../../internal/guard/prometheus.go)
+
+Connects those numbers to the Prometheus and Grafana that you have. A Prometheus silently ignores rules without the right labels, so `pick()` reads which ones yours accepts. `alertRules()` writes the alerts. The most important one says that the watcher is silent.
+
+**Good to know:** afterwards, `prometheus()` asks Prometheus whether it really has loaded the rules.
+
+### alertmanager.go
+
+[`internal/guard/alertmanager.go`](../../internal/guard/alertmanager.go)
+
+Reads whether an alert would reach a person. Alertmanager's configuration is a tree of routes, and an alert can end at a receiver that does nothing. `heardBy()` follows the alert through the tree. What it can't read counts as "nobody".

@@ -1,0 +1,189 @@
+[DiamondKube](../../README.md#guides) › [Inside the code](../code.md) › Reading the cluster
+
+# Reading the cluster
+
+These files of `internal/guard` look at a cluster and change nothing. What they find goes into two things that everything else works with: the list of apps, and the `Facts` around them.
+
+```mermaid
+flowchart LR
+  K[(Your cluster)] --> C[cluster.go<br>apps and tools]
+  K --> N[network.go<br>who needs whom]
+  T[tools.go<br>known tools] --> N
+  W[ways.go<br>visitors] --> N
+  C --> P[plan.go<br>BuildPlan]
+  N -->|Facts| P
+  K --> V[vuln.go, reach.go, rights.go] --> D[The diamond and the page]
+```
+
+**One rule holds for all of them: unknown is never safe.** If something can't be read, the answer says so. It never becomes an empty list, because an empty list of problems looks like protection.
+
+## The basics
+
+### cluster.go
+
+[`internal/guard/cluster.go`](../../internal/guard/cluster.go)
+
+The connection to Kubernetes, and the first two steps of the wizard.
+
+`Connect()` follows the same rules as `kubectl` to find your cluster. `Workloads()` then lists every app: each thing that creates pods, outside the cluster's own namespaces. An app that another one owns is left out, because its owner already covers it. So a Deployment counts once, and not again for each ReplicaSet and pod.
+
+`Scan()` makes the overview of step 1, and `Check()` the list of step 2: which tools are there, whether they're ready, and whether you have the permissions for what comes next. `can()` asks Kubernetes about a permission without trying anything out.
+
+**Good to know**
+
+- A `Workload` keeps the pod's definition as a map, not as a Go type. The rules are written for that form, and Kyverno sees the same one.
+- A tool counts as ready when every Deployment of it has a ready pod, and every DaemonSet one on each node that it's meant for.
+- Kubernetes can't create anything in a namespace that's being deleted, so apps there are skipped.
+
+### network.go
+
+[`internal/guard/network.go`](../../internal/guard/network.go)
+
+Finds out who connects to whom, and writes the first level of network rules: "Separate namespaces".
+
+`Facts()` is the largest read in the program. It goes through services, settings, webhooks, Ingresses, gateways and metrics, and notes for each service which namespaces need it, *and how we know*. That reason ends up on your screen, so you can judge it yourself. `mentions()` does most of the work: it finds every address of the form `service.namespace` in a piece of text.
+
+`networkFor()` turns this into rules, and says for each namespace what stays open and why.
+
+**Good to know**
+
+- Network rules add up in Kubernetes: a second one can only allow more. So we leave a namespace alone when it has rules of its own. Ours could loosen them.
+- A pod on its node's network isn't covered by network rules at all. `onNode()` names those apps, so that the preview doesn't promise something false.
+- `cloudAddress` is where clouds hand out a node's credentials to anything that asks. Nearly every level closes it.
+
+## What it recognises
+
+### tools.go
+
+[`internal/guard/tools.go`](../../internal/guard/tools.go)
+
+Well-known tools need connections that no setting shows. cert-manager must reach your certificate authority, Prometheus must reach every app, and Vault may need a key in the cloud to open itself after a restart. This file holds that knowledge.
+
+`toolOf()` recognises a tool by its main image, also from a mirror and wherever it's installed. `findTools()` then notes what each one needs, with a sentence for people. `configured()` reads the tools' own objects to find out more, such as the address of a certificate authority.
+
+**To support another tool,** add an entry to `tools`. Often a name, its images and one sentence are enough.
+
+### ways.go
+
+[`internal/guard/ways.go`](../../internal/guard/ways.go)
+
+Everything about visitors: which gateways and Ingress controllers exist, which pods visitors really come through, and the ways in that you add yourself.
+
+`doors()` lists what can let visitors in. `findFronts()` finds the pods behind it, because only those may connect to your apps. `way()` works out one way in that you chose: what to write, or why it can't work. After applying, `routesTaken()` waits until the gateway has accepted the route.
+
+**Good to know**
+
+- Tools differ in where their pods are. Some give each gateway pods of its own next to it. Others share the pods of their controller. Envoy Gateway keeps them all in its own namespace. `gatewayOf()` reads the labels that tell them apart, and checks Envoy's own label first, because the general one doesn't say which namespace the gateway is in.
+- When we can't tell which pods visitors come through, the port opens to everyone. The preview says so, in the words of `anyoneToo`.
+
+### images.go
+
+[`internal/guard/images.go`](../../internal/guard/images.go)
+
+Which images run, where they come from, and who signed them. It also writes the two rules for images.
+
+`place()` says who publishes an image. `ghcr.io/acme/` is a place, but `ghcr.io` isn't, because anyone can publish there. `imageFacts()` counts the places in use. If you ask for signatures, it checks every image now, with the same library and settings as Kyverno. So the preview knows which apps would be refused, and why.
+
+`knownImages()` writes the rule for places, and `signedImages()` the one for signatures.
+
+**Good to know**
+
+- Docker Hub has several names for the same image. `placePattern()` matches all of them. Otherwise a rule could be avoided by another spelling.
+- Kyverno only uses registry passwords from its own namespace. Your own `docker login` isn't used in the preview either, because then the preview would say yes where Kyverno says no.
+
+### newer.go
+
+[`internal/guard/newer.go`](../../internal/guard/newer.go)
+
+Suggests a newer version for an image with a known hole. `parseVersion()` takes a tag such as `1.25.1-alpine3.17` apart. Only tags of the same family can be compared, so `alpine` never becomes `debian`. `steps()` puts the smallest change first: the newest fix of the same version, then the newest version before the next major one.
+
+An image only counts as newer if it was *built* after the hole became known. The tag alone proves nothing.
+
+## What could go wrong
+
+### vuln.go
+
+[`internal/guard/vuln.go`](../../internal/guard/vuln.go)
+
+Reads what a scanner found. DiamondKube doesn't scan by itself. It understands the reports of Trivy Operator and of Kubescape.
+
+`scans()` collects the reports, and `risks()` puts them next to your apps. `sortRisks()` decides the order: what's being exploited now comes first, then what has a fix, then what people outside can reach. `stops()` says what would already hold back an attacker who uses the hole.
+
+**Good to know**
+
+- An app only counts as scanned if *all* its images are.
+- Reports are large and the watcher has little memory, so they're read a few at a time.
+
+### kev.go
+
+[`internal/guard/kev.go`](../../internal/guard/kev.go)
+
+The list of vulnerabilities that attackers are known to use, which the US agency CISA publishes. The program holds a copy, and `now()` fetches a newer one. Without internet, you get the built-in one, and its age is shown.
+
+`parseKEV()` refuses the whole list if a single entry looks wrong, because the numbers end up in policies. A list that suddenly became much shorter is refused too. That's a mistake, or someone hiding something.
+
+Set `DIAMONDKUBE_KEV_URL` to use a copy of your own, or to `off` for only the built-in one.
+
+### kev.json.gz
+
+[`internal/guard/kev.json.gz`](../../internal/guard/kev.json.gz)
+
+The built-in copy: number, date, name, and whether ransomware uses it. Everything else is left out to keep it small.
+
+### kev.sh
+
+[`internal/guard/kev.sh`](../../internal/guard/kev.sh)
+
+Makes `kev.json.gz` new from the public list. Run it before a release.
+
+### reach.go
+
+[`internal/guard/reach.go`](../../internal/guard/reach.go)
+
+Answers "what could an attacker do from here?" for each app. It follows from the cluster's own rules, and nothing is tried out.
+
+`out()` and `in()` work out for one connection whether the sending side may open it, and whether the receiving side takes it. `ports()` combines them for two apps. `grants()` collects who may do what in Kubernetes, and `powers` lists the permissions that help an attacker most, such as reading secrets.
+
+`Reaches()` gives the short answer for every app, and `ReachOf()` the complete one for a single app.
+
+**Good to know**
+
+- `netRules()` also says what it could *not* take into account, such as rules of Calico or Cilium that it doesn't understand.
+- [A test](tests.md#real-clusters) compares this file with real connections: what it says must be what a cluster does.
+
+### rights.go
+
+[`internal/guard/rights.go`](../../internal/guard/rights.go)
+
+What each app may do in Kubernetes, and what it really does.
+
+The first half needs only the cluster: `Rights()` lists the accounts with their roles, and what's wrong with them. The second half needs an audit log of Kubernetes. `ReadAudit()` reads it line by line, `compare()` marks what was used, and `rolesFor()` writes a smaller role with only that.
+
+**Good to know**
+
+- An audit log can hold whole objects, also secrets. Only the parts that say who did what are read, and nothing is kept.
+- A role that was measured gets a `fingerprint()`. If someone changes it later, it no longer counts as measured.
+- `secretsAtRest()` finds out whether Kubernetes encrypts what it stores, from numbers that the API server reports about itself. No secret is read.
+
+## What really happens
+
+### learn.go
+
+[`internal/guard/learn.go`](../../internal/guard/learn.go)
+
+Connects [package `traffic`](packages.md#internaltraffic), which knows nothing about Kubernetes, to your cluster.
+
+`Listen()` finds what reports connections here: Hubble Relay for Cilium, or Whisker for Calico. It reaches them like `kubectl port-forward`, with your own permissions. With Cilium, `StartLearning()` can also put a learner into the cluster, so that it goes on without your computer.
+
+`compare()` is where it becomes useful. It puts what was heard next to the settings and the rules, and sorts it: connections that no setting shows, settings that nobody used, and jobs that didn't run in that time.
+
+**Good to know**
+
+- "Nobody used it" only means something for the time that we listened. So jobs that never ran are listed on their own.
+- The learner in the cluster can only read and write its own notes.
+
+### learner.yaml
+
+[`internal/guard/learner.yaml`](../../internal/guard/learner.yaml)
+
+The objects of that learner: an account, a config map for the notes, and a small Deployment. `learnerParts()` fills in the image and the address. The namespace enforces Kubernetes' strictest standard, for our own pod as well.

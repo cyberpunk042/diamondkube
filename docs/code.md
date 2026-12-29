@@ -4,11 +4,28 @@
 
 For anyone who wants to change DiamondKube, or check what it really does. It's one Go program with a plain web page inside. The page needs no build step, except for its styles.
 
+- [Every file, explained](#every-file-explained)
 - [The packages](#the-packages)
 - [From a click to a policy](#from-a-click-to-a-policy)
 - [What happens when](#what-happens-when)
 - [Add something](#add-something)
 - [How it's tested](#how-its-tested)
+
+## Every file, explained
+
+These pages go through the whole repository, file by file: what each one is for, where to start reading, and what isn't obvious.
+
+| Page | What it covers |
+|---|---|
+| [Reading the cluster](code/reading.md) | Apps, connections, known tools, images, holes, permissions, and what an attacker could reach |
+| [Working out the policies](code/policies.md) | The plan, the rules, the guards for running apps, and every level of the network |
+| [Applying, testing and watching](code/applying.md) | Changing a cluster without cutting anyone off, attacking it, and the watcher |
+| [Judging the cluster](code/overview.md) | The diamond, several clusters, and the report |
+| [The program, the page and the smaller packages](code/packages.md) | The commands, the server, the page, learning, the language model and alerts |
+| [The tests](code/tests.md) | What each test makes sure of |
+| [The rest of the repository](code/repository.md) | Demo clusters, browser tests, CI, and the documentation |
+
+A test fails if a file is missing there.
 
 ## The packages
 
