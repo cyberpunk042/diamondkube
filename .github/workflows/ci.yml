@@ -147,6 +147,8 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Give each app its own rule, and try to connect from everywhere
         run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestAppByAppOnTheCluster ./internal/guard/
+      - name: Close the cluster's own namespaces too, and restart everything in them
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno local-path-storage" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-apps
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,6 +225,8 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
         run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+      - name: Close the namespaces of K3s, Kyverno and KubeArmor, and restart everything in them
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno kubearmor" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
       - name: Forget what KubeArmor saw
         run: |
@@ -280,6 +284,8 @@ jobs:
           demo/istio.sh ${{ matrix.mode }}
       - name: Turn the rules on, restart apps behind them, and attack them
         run: DIAMONDKUBE_TEST_ISTIO=${{ matrix.mode }} DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestIstioOnTheCluster ./internal/guard/
+      - name: Close Istio's own namespace, and restart it
+        run: DIAMONDKUBE_TEST_SYSTEM=istio-system DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         if: matrix.mode == 'ambient'
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
@@ -432,7 +438,7 @@ jobs:
           kubectl apply -f demo/shop.yaml -f demo/old-image.yaml
           kubectl rollout status -n catalog deployment/catalog --timeout=3m
       - name: Refuse what attackers know
-        run: DIAMONDKUBE_TEST_SCANNER='Trivy Operator' DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v -run 'TestExploited$' ./internal/guard/
+        run: DIAMONDKUBE_TEST_SCANNER='Trivy Operator' DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v -run 'TestExploited$|TestScansGoOn' ./internal/guard/
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .

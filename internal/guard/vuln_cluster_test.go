@@ -220,3 +220,32 @@ func must[T any](v T, err error) func(t *testing.T) T {
 		return v
 	}
 }
+
+// The scanner's own namespace denies by default too, and it still scans what starts after that.
+func TestScansGoOn(t *testing.T) {
+	if os.Getenv("DIAMONDKUBE_TEST_SCANNER") != trivyOperator {
+		t.Skip("needs Trivy Operator")
+	}
+	c, ctx := testCluster(t)
+	p, _, _ := apply(t, c, ctx, Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkApp})
+	t.Cleanup(func() { _ = c.Restore(ctx, nil) })
+	i := slices.IndexFunc(p.Network, func(n NamespaceNetwork) bool { return n.Namespace == "trivy-system" })
+	if i < 0 || !p.Network[i].Deny || !p.Network[i].Separate {
+		t.Fatalf("the scanner's namespace stays open: %+v", p.Network)
+	}
+	kubectl(t, "", "create", "namespace", "scan-me")
+	t.Cleanup(func() { kubectl(t, "", "delete", "namespace", "scan-me", "--wait=false") })
+	kubectl(t, "", "create", "deployment", "late", "-n", "scan-me", "--image=docker.io/library/busybox:1.38.0", "--", "sleep", "100000")
+	for end := time.Now().Add(6 * time.Minute); ; time.Sleep(3 * time.Second) {
+		v, err := c.Vulnerabilities(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(v.Apps, func(a AppRisk) bool { return a.Namespace == "scan-me" && a.Scanned }) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the scanner no longer scans")
+		}
+	}
+}

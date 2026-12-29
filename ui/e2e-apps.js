@@ -107,9 +107,15 @@ async function main() {
   ok('one app gets an address outside', (await app('writer')).sites.join() === '203.0.113.0/24:5432' && !(await app('stranger')).sites, await text());
   await p.fill(box, '0.0.0.0/0'); await p.press(box, 'Enter'); await idle();
   ok('the whole internet isn’t an address', /large part of the whole internet/.test(await text()) && (await app('writer')).sites.length === 1, await text());
+  ok('the cluster’s own namespaces stay open until you choose', await p.evaluate(() => state.plan.system.length > 0 && state.plan.system.every(s => !s.on)));
+  await p.locator('summary', { hasText: /^kyverno/ }).click();
+  await p.click('[data-do=system][data-ns=kyverno]'); await idle();
+  ok('one of them can be closed too', await p.evaluate(() => state.plan.system.filter(s => s.on).map(s => s.namespace).join()) === 'kyverno', await text());
   await shot('03-preview');
   await next(); await click('apply');
   ok('it watched the apps, and they still work', /Every app that was running still is/.test(await text()), await text());
+  ok('and a new pod still works', /A new pod still starts and looks up names/.test(await text()), await text());
+  ok('Kyverno’s namespace is closed', kc('get networkpolicy -n kyverno').includes('diamondkube-deny-all'));
   ok('the writer still connects', await connects('writer', true));
   ok('a stranger in the same namespace doesn’t', !await connects('stranger', false));
   ok('only the writer’s rule has the address', kc('get networkpolicy -n books -o yaml').split('203.0.113.0/24').length === 2, kc('get networkpolicy -n books -o yaml'));

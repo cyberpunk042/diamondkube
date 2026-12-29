@@ -149,7 +149,7 @@ var facets = []struct {
 		Goals: [3]string{"Every running app is scanned", "You're told about those being exploited now", "Images with one of those can't start"}}, judgeVulnerabilities},
 	{Facet{ID: "running", Title: "Running apps", Limit: LevelZeroTrust, Why: "Someone who gets inside an app can't do much there.",
 		Goals: [3]string{"KubeArmor watches", "It blocks stolen credentials and dropped tools", "It also blocks shells and package managers"}}, judgeRunning},
-	{Facet{ID: "network", Title: "Network", Limit: LevelIntermediary, Why: "A hacked app can't reach the others, or send your data away.",
+	{Facet{ID: "network", Title: "Network", Limit: LevelZeroTrust, Why: "A hacked app can't reach the others, or send your data away.",
 		Goals: [3]string{"Every app namespace denies everything by default, in and out", "Opened for each app, port and internet address", "System namespaces too"}}, judgeNetwork},
 	{Facet{ID: "identity", Title: "Service identity", Limit: LevelZeroTrust, Why: "Services prove who they are, instead of trusting an address.",
 		Goals: [3]string{"Your apps are in a service mesh", "Calls must be encrypted", "Calls are denied unless allowed"}}, judgeIdentity},
@@ -755,11 +755,10 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 		by[p.Namespace] = append(by[p.Namespace], p)
 	}
 	var in, out []string // still open
-	var opened, tools, free, onPurpose []string
+	var opened, free, onPurpose []string
 	spaces := 0
 	for _, ns := range v.spaces {
 		if clusterSpace(ns) {
-			tools = append(tools, ns)
 			continue
 		}
 		spaces++
@@ -807,9 +806,6 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	}
 	if len(opened) > 0 {
 		f.say(Info, "These may connect outside the cluster, because you or a tool's settings said so: %s.", few3(opened))
-	}
-	if len(tools) > 0 {
-		f.say(Info, "The cluster's own parts have no network limits: %s.", few3(tools))
 	}
 
 	plugins, own := []string{}, 0
@@ -885,7 +881,7 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 	f.say(Info, "Not every cluster follows network rules. The wizard's last test tries real connections.")
 	if len(in)+len(out)+len(free) == 0 && spaces > 0 && future {
 		f.Level = LevelBaseline
-		return v.eachApp(by, whole, f)
+		return v.eachApp(ctx, by, whole, f)
 	}
 	if len(in)+len(out) == 0 && future {
 		f.Next = &Step{Text: "Take these apps off their node's network: " + few3(free) + ". The wizard can write the fix.", Wizard: true}
@@ -942,7 +938,7 @@ func broad(p networkingv1.NetworkPolicy, isApps func(ns string) bool) string {
 }
 
 // eachApp judges whether the namespaces that deny by default open only what each app needs.
-func (v *view) eachApp(by map[string][]networkingv1.NetworkPolicy, whole map[string]bool, f *Facet) error {
+func (v *view) eachApp(ctx context.Context, by map[string][]networkingv1.NetworkPolicy, whole map[string]bool, f *Facet) error {
 	n := newNetwork()
 	n.findTools(v.ws)
 	tool := func(ns string) bool {
@@ -985,6 +981,48 @@ func (v *view) eachApp(by map[string][]networkingv1.NetworkPolicy, whole map[str
 	}
 	f.Level = LevelIntermediary
 	f.say(Good, "Each app has a rule of its own, with only the connections it needs.")
+	return v.closedSystem(ctx, by, f)
+}
+
+// closedSystem looks at the namespaces of the cluster itself. Zero trust closes those too.
+func (v *view) closedSystem(ctx context.Context, by map[string][]networkingv1.NetworkPolicy, f *Facet) error {
+	pods, err := v.c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list pods: %w", err)
+	}
+	var open, onNode, closed []string
+	system := systemPods(pods.Items)
+	for _, ns := range slices.Sorted(maps.Keys(system)) {
+		inside := false
+		for _, p := range system[ns] {
+			if p.host {
+				onNode = append(onNode, p.name)
+			} else {
+				inside = true
+			}
+		}
+		if !inside {
+			continue
+		}
+		if in, out := denied(by[ns]); in && out {
+			closed = append(closed, ns)
+		} else {
+			open = append(open, ns)
+		}
+	}
+	if len(onNode) > 0 {
+		f.say(Info, "These parts of the cluster use their node's network, where no network rule applies: %s.", few3(onNode))
+	}
+	if len(open) > 0 {
+		f.say(Gap, "The cluster's own namespaces accept and make any connection: %s.", few3(open))
+		f.Next = &Step{Text: "Close these too, one at a time. The wizard's preview has a button for each that it knows every part of.", Wizard: true,
+			Risk: "A mistake here can stop every app. The wizard tries a new pod and a name lookup, and puts everything back if one fails."}
+		return nil
+	}
+	f.Level = LevelZeroTrust
+	if len(closed) > 0 {
+		f.say(Good, "The cluster's own namespaces deny by default too: %s.", few3(closed))
+	}
 	return nil
 }
 

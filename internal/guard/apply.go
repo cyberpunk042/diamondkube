@@ -157,10 +157,19 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	pauses := map[string]*unstructured.Unstructured{}
 	var apps map[string]bool
 	var restarts map[string]int32
+	var parts map[string]bool
 	watch := (p.Choices.denies() && !p.Choices.Trial) || p.Choices.Mesh != MeshOff
 	if watch {
 		if apps, restarts, err = c.running(ctx); err != nil {
 			return nil, nil, err
+		}
+	}
+	if len(p.Choices.System) > 0 {
+		if parts, err = c.extensions(ctx); err != nil {
+			return nil, nil, err
+		}
+		if err := c.namesWork(ctx); err != nil {
+			return nil, nil, fmt.Errorf("something was already wrong before we changed anything: %w", err)
 		}
 	}
 	for i, o := range slices.Concat(before, p.policies) { // also the ones that go away
@@ -225,7 +234,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		if err := c.stillWorks(ctx, apps, restarts); err != nil {
 			return fail(err)
 		}
-		emit(Event{"ok", "Every app that was running still is.", 99})
+		emit(Event{"ok", "Every app that was running still is.", 98})
+		if len(p.Choices.System) > 0 {
+			if err := c.systemWorks(ctx, parts); err != nil {
+				return fail(err)
+			}
+			emit(Event{"ok", "A new pod still starts and looks up names, and every part that adds to Kubernetes still answers.", 99})
+		}
 	}
 	n := map[string]int{}
 	for _, o := range p.policies {

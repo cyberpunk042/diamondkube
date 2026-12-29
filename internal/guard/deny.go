@@ -180,6 +180,9 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 		}
 	}
 	for _, w := range ws {
+		if isScan(w) { // it works for the scanner, which is judged by itself
+			continue
+		}
 		name := str(w.Pod, "spec", "serviceAccountName")
 		if name == "" {
 			name = "default"

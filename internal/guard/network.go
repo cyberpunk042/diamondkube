@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -115,14 +116,17 @@ type Network struct {
 	wide      map[string]string            // namespaces that work with the whole cluster
 	mesh      string                       // why a mesh stops us
 	istio     *istio
-	future    bool                // Kyverno can add rules to new namespaces
-	outside   map[string][]string // web addresses that a namespace's settings mention
+	future    bool                   // Kyverno can add rules to new namespaces
+	outside   map[string][]string    // web addresses that a namespace's settings mention
+	system    map[string][]systemPod // what runs in the cluster's own namespaces
+	dnsPorts  []int32                // where the cluster's own name server asks further
+	fetches   map[string][]int32     // ports of registries outside the cluster, by who reads from them
 }
 
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
-		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}}
+		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -154,12 +158,17 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 			return f, err
 		}
 		f.Network.registries(ch.SignedPlaces, ns, "Kyverno reads image signatures from it.")
+		for _, p := range ch.SignedPlaces {
+			f.Network.fetch(ns, p)
+		}
 	}
 	if f.Network != nil {
 		var images []string
 		for _, w := range ws {
 			images = append(images, podImages(w.Pod)...)
 		}
+		// The nodes download from it before an app starts. A node isn't in any namespace.
+		f.Network.registries(images, "", "Your nodes download images from it.")
 		for _, w := range ws {
 			if isScan(w) {
 				f.Network.registries(images, w.Namespace, w.Operator+" scans the images in it.")
@@ -208,6 +217,21 @@ func (n *Network) connects(text, from, why string) (found bool) {
 		}
 	}
 	return found
+}
+
+// fetch notes the port of a registry that isn't in this cluster.
+func (n *Network) fetch(from, place string) {
+	host, _, _ := strings.Cut(place, "/")
+	host, number, _ := strings.Cut(host, ":")
+	for _, s := range n.services {
+		if s.Spec.ClusterIP == host || host == s.Name+"."+s.Namespace || strings.HasPrefix(host, s.Name+"."+s.Namespace+".svc") {
+			return
+		}
+	}
+	n.fetches[from] = append(n.fetches[from], 443) // also for logs of signatures, and where a registry keeps its files
+	if v, err := strconv.ParseInt(number, 10, 32); err == nil {
+		n.fetches[from] = append(n.fetches[from], int32(v))
+	}
 }
 
 // registries keeps a registry that runs in this cluster open to Kyverno. Without it, Kyverno
@@ -445,7 +469,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	}
 
 	for _, w := range ws {
-		if w.Operator != "" {
+		if w.Operator != "" && !isScan(w) { // nobody connects to a scan
 			n.shared[w.Namespace] = w.Name + " is run by an operator (" + w.Operator + "), which may connect from another namespace."
 		}
 		b, err := json.Marshal(w.Pod)
@@ -467,6 +491,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		for _, k := range slices.Sorted(maps.Keys(m.Data)) {
 			n.mentions(m.Data[k], m.Namespace, "The settings "+m.Name)
 			n.sites(m.Data[k], m.Namespace)
+			if m.Namespace == "kube-system" && strings.HasPrefix(m.Name, "coredns") {
+				n.dnsPorts = append(n.dnsPorts, nameServerPorts(m.Data[k])...)
+			}
 			if slices.Contains(n.tools[m.Namespace].names, vault) {
 				n.unseals(m.Namespace, m.Data[k])
 			}
@@ -478,6 +505,8 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	n.collected()
 	if deny {
 		n.future = c.serves(generatingGVR)
+		slices.Sort(n.dnsPorts)
+		n.dnsPorts, n.system = slices.Compact(n.dnsPorts), systemPods(pods.Items)
 		if err := c.denyFacts(ctx, n, ws, pods.Items); err != nil {
 			return nil, err
 		}

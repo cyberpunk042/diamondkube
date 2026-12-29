@@ -310,6 +310,9 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 // describer says what a policy does, and whether the app or namespace it is for still exists.
 func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) {
 	guards, spaces := map[string]string{}, map[string]bool{}
+	for _, ns := range systemNamespaces { // apps never are here
+		spaces[ns] = true
+	}
 	for _, w := range ws {
 		spaces[w.Namespace] = true
 		for _, g := range Guards {
@@ -365,6 +368,9 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 				return ns + ": your certificates can be renewed", spaces[ns]
 			case cloudPolicy:
 				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
+			}
+			if x, ok := strings.CutPrefix(name, systemPrefix); ok {
+				return ns + ": " + x + " can reach what it needs", true
 			}
 			if x, ok := strings.CutPrefix(name, appPrefix); ok {
 				_, x, _ = strings.Cut(x, "-") // without its kind
@@ -769,6 +775,12 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 			if a, _, _ := unstructured.NestedString(o.Object, "spec", "action"); a == "Block" {
 				v.add(Warning, res.Name+" in "+res.Namespace+" may need something you block", g.Why+" The limit \""+Guards[at].Title+"\" would stop that.")
 			}
+		}
+	}
+
+	for _, s := range p.System {
+		if !s.On && slices.Contains(p.Choices.System, s.Namespace) {
+			v.add(Warning, "Something new in "+s.Namespace+" may be cut off", s.Why+" Its rules are from before that. Run the wizard again.")
 		}
 	}
 

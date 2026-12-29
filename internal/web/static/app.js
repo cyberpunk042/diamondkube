@@ -248,7 +248,7 @@ function connections() {
   if (!denies()) return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
   return links() + `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
-    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no network rules. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
+    <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no rules unless you choose that below. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
         <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', n.apps?.length ? 'A rule for each app' : 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
       ${n.onNode ? `<p class="text-sm text-amber-200 mt-3">These use their node’s network, so no rule can limit them: ${esc(n.onNode.join(', '))}.</p>` : ''}
@@ -257,7 +257,22 @@ function connections() {
       ${eachApp(n)}
       ${n.deny ? `${websites(n)}
       ${n.ask ? `<p class="text-sm text-amber-200 mt-4">${esc(n.ask)} In that case, leave this namespace open: choose “Only report” for its apps below.</p>` : ''}
-      ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>`;
+      ${n.outside || !n.exits.some(x => x.to === 'Everything outside the cluster') ? `<button data-do="outside" data-ns="${esc(n.namespace)}" class="btn-soft mt-3">${n.outside ? 'Don’t allow connections outside the cluster' : 'Allow connections outside the cluster'}</button>` : ''}` : ''}</details>`).join('')}</div></div>` + system();
+}
+
+// The cluster's own namespaces stay open until you close them, one at a time.
+function system() {
+  const l = state.plan.system;
+  if (!l.length) return '';
+  const on = l.filter(s => s.on).length;
+  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">The cluster’s own namespaces: ${on} of ${l.length} would refuse everything by default</h3>
+    <p class="text-sm text-slate-400 mt-1">Only zero trust asks for this. A mistake here can stop every app, so nothing is chosen for you, and you can only close a namespace if we know every part in it. Add one, apply it, and see that all is well before you add the next. After applying, we try a new pod and a name lookup, and put everything back if one fails.</p>
+    <div class="mt-3 divide-y divide-slate-800">${l.map(s => `<details class="py-3" ${s.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(s.namespace)}</span>${s.on ? chip('green', 'Denies by default') : s.why ? chip('grey', 'Can’t be closed') : chip('amber', 'Open')}</summary>
+      ${s.why ? `<p class="text-sm text-slate-300 mt-3">${esc(s.why)}</p>` : ''}
+      ${s.onNode ? `<p class="text-sm text-slate-300 mt-3">These use their node’s network, so no rule can limit them: ${esc(s.onNode.join(', '))}.</p>` : ''}
+      ${s.parts.length ? `<h4 class="label mt-4">May connect to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${s.parts.map(p => `<li><span class="text-slate-100">${esc(p.name)}:</span> <span class="text-slate-400">${esc(['name lookups', 'its own namespace', ...p.needs].join('; '))}</span></li>`).join('')}</ul>` : ''}
+      ${s.why ? '' : `<h4 class="label mt-4">Accepts connections to</h4><ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${s.open.map(o => `<li><span class="text-slate-100">${esc(o.service)}, from ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('') || '<li>Nothing from other namespaces</li>'}</ul>
+      <button data-do="system" data-ns="${esc(s.namespace)}" class="btn-soft mt-3">${s.on ? 'Leave it open' : 'Close this namespace too'}</button>`}</details>`).join('')}</div></div>`;
 }
 
 // Istio's rules: what must be encrypted, and who may call what.
@@ -651,6 +666,13 @@ const ACTIONS = {
     const a = state.choices.outside || [];
     state.space = d.ns; // stays open while the preview changes
     state.choices.outside = a.includes(d.ns) ? a.filter(n => n !== d.ns) : [...a, d.ns];
+    const keep = state.picked;
+    run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
+  },
+  system: d => {
+    const a = state.choices.system || [];
+    state.space = d.ns;
+    state.choices.system = a.includes(d.ns) ? a.filter(n => n !== d.ns) : [...a, d.ns];
     const keep = state.picked;
     run('Updating the preview…', async () => { await loadPlan(); state.picked = keep; });
   },

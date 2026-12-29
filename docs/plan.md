@@ -140,15 +140,16 @@ Still to come: tests with the real version of the other tools, and their other f
 
 ### System namespaces
 
-**No network rules go there.** `kube-system` answers the name lookups of every app. One missing exception could stop the whole cluster.
+**No network rules go there by themselves.** `kube-system` answers the name lookups of every app. One missing exception could stop the whole cluster.
 
-Full zero trust does include them, so it becomes a separate step that you choose, never part of the normal setup:
+Full zero trust does include them, so it's a separate step that you choose, never part of the normal setup:
 
-- Only at the zero trust level, one namespace at a time, each with its own preview and undo.
+- You add one namespace at a time in the preview, and only if DiamondKube knows every part in it.
 - With the exceptions each part needs, such as DNS, the Kubernetes API, metrics and Kyverno's own webhooks.
-- **It can't cover everything.** Many system parts use their node's own network, and network rules don't apply there. The diamond will say which ones.
+- Afterwards it starts a new pod and looks up a name. If that fails, it puts everything back.
+- **It can't cover everything.** Many system parts use their node's own network, and network rules don't apply there. The diamond says which ones.
 
-Until then the diamond shows them as open, and doesn't hide them.
+**Status: built** for CoreDNS, metrics-server, local-path-provisioner, K3s, Kyverno, KubeArmor and Istio. Until you choose it, the diamond shows them as open.
 
 The new cluster-wide standard is in beta (`v1beta1`). DiamondKube will use it only when you choose it, and use Calico's or Cilium's own policies by default.
 

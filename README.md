@@ -300,10 +300,32 @@ All app namespaces close in one step. Before anything changes, the preview lists
 
 These stay open, and the preview or the home screen says so:
 
-- **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. Rules there could break the whole cluster.
+- **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. A mistake there could stop the whole cluster. [You can close them on purpose](#the-clusters-own-namespaces).
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
 - **Everything, on clusters with Linkerd.** It needs its own kind of rule, which is still to come.
+
+#### The cluster's own namespaces
+
+`kube-system` answers the name lookups of every app. If it's closed too tightly, nothing works. So DiamondKube never closes it by itself. Full zero trust does ask for it, so the preview has a button for each of these namespaces when you choose "Deny by default" or "App by app". Add one, apply it, see that all is well, and then add the next.
+
+**You can only close a namespace if DiamondKube knows every part in it:**
+
+| Part | May connect to, besides name lookups and its own namespace |
+|---|---|
+| CoreDNS | Kubernetes, and the name servers that it asks further |
+| metrics-server | Kubernetes, and port 10250 of your nodes |
+| local-path-provisioner | Kubernetes |
+| K3s' own Helm jobs | Kubernetes, and port 443 outside the cluster |
+| Kyverno | Kubernetes, and registries outside the cluster if you check signatures |
+| KubeArmor | Kubernetes, and its relay also port 32767 of your nodes |
+| Istio's control plane, node agent and ztunnel | Kubernetes |
+
+Name lookups, webhooks and whatever else Kubernetes calls stay open to everyone, only on their own port. With any other part in there, the preview names it, and the button is gone.
+
+After applying, DiamondKube starts a new pod, which has to pass Kyverno, and looks up a name in it. It also asks each part that adds to Kubernetes, such as metrics-server. If one of these fails, it puts everything back. The saved setup includes your choice, so [the check](#is-it-still-protected) notices when a rule is gone, or when a new part appears.
+
+**Parts that use their node's network can't be closed,** such as etcd, the API server, and most network plugins. The home screen lists them.
 
 #### App by app
 
@@ -418,8 +440,6 @@ The wizard uses the same evidence as for [the network](#the-limits-for-the-netwo
 **With sidecars, Istio adds containers to your pods, and Kyverno judges those too.** The preview includes them. Without Istio's CNI plugin, one of them runs as root, so apps that are fine by themselves can be refused. The preview says when that's the reason.
 
 CI runs all of this on the real Istio, once with ambient mode and once with sidecars. Apps are restarted behind the rules, and must still get their certificate, pass their health checks, and reach what they need.
-
-**This isn't zero trust yet.** Callers are allowed by their namespace, not one app at a time, and apps of one namespace can always call each other. The home screen says so.
 
 ## Is it still protected?
 
@@ -621,8 +641,7 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - A language model can be wrong, or be misled by a name in your cluster. Cleaning its answers catches commands, files and links in the forms we know, and someone may find another one. Never type something because a model said so.
 - Hiding names covers the names DiamondKube sends itself. If you type something else in your question, it's sent.
 - Claude was tested with a stand-in that answers like it, not with a real account. A model on the same computer was tested for real.
-- System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`.
-
+- System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`. The one exception is the network, if you close them on purpose. That was tested with kind and K3s, with the parts listed there, on one node each.
 - The roles from an audit log are only as good as the log. If your audit policy leaves something out, the page can't know.
 - Whether secrets are encrypted comes from the API server that happens to answer. With several, the others could be set up differently. Before Kubernetes 1.32 it doesn't say what it encrypts, and some accounts may not read `/metrics`. Then there's no answer, and that never counts as safe.
 - The permissions of known tools are listed, but not judged.

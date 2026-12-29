@@ -52,6 +52,8 @@ type Choices struct {
 	// Sites are the websites and addresses that a namespace, or one app as namespace/kind/name, may
 	// connect to. Only Cilium knows names.
 	Sites map[string][]string `json:"sites,omitempty"`
+	// System are the cluster's own namespaces that deny connections by default too, such as kube-system.
+	System []string `json:"system,omitempty"`
 	// Links are connections between apps that their settings don't show. Only for "App by app".
 	Links           []Link   `json:"links,omitempty"`
 	Trial           bool     `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
@@ -95,6 +97,11 @@ func (c Choices) Validate() error {
 			if err := validSite(s); err != nil {
 				return err
 			}
+		}
+	}
+	for _, ns := range c.System {
+		if !clusterSpace(ns) {
+			return fmt.Errorf("%q isn't one of the cluster's own namespaces", ns)
 		}
 	}
 	for _, l := range c.Links {
@@ -157,6 +164,7 @@ type Plan struct {
 	Results []WorkloadResult   `json:"results"`
 	Network []NamespaceNetwork `json:"network"`
 	Mesh    []NamespaceMesh    `json:"mesh"`
+	System  []SystemSpace      `json:"system"`
 	// Exceptions are those that are valid now. Expired ones no longer count.
 	Exceptions []Exception `json:"exceptions"`
 	Expired    []Exception `json:"expired,omitempty"`
@@ -209,7 +217,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	}
 	sort.Strings(c.AuditNamespaces)
 	if slices.Sort(c.Outside); !c.denies() {
-		c.Outside, c.Sites = nil, nil
+		c.Outside, c.Sites, c.System = nil, nil, nil
 	}
 	if c.Links = tidyLinks(c.Links); (c.Network != NetworkApp && c.Mesh != MeshApp) || len(c.Links) == 0 {
 		c.Links = nil
@@ -329,6 +337,12 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	p.Choices.Sites = c.Sites
 	network, ps := networkFor(ws, c, f.Network)
 	p.Network, p.policies = network, append(p.policies, ps...)
+	if f.Network != nil {
+		c.System = slices.Compact(slices.Sorted(slices.Values(c.System)))
+		p.Choices.System = c.System
+	}
+	p.System, ps = f.Network.systemFor(c)
+	p.policies = append(p.policies, ps...)
 	if c.denies() && f.Network != nil && slices.ContainsFunc(network, func(n NamespaceNetwork) bool { return n.Deny }) {
 		p.FutureWhy = "This version of Kyverno can't add rules to new namespaces."
 		if f.Network.future {
