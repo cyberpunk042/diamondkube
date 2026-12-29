@@ -101,7 +101,7 @@ func TestLinksAcrossTheMesh(t *testing.T) {
 					rules[r["to"].([]any)[0].(map[string]any)["operation"].(map[string]any)["ports"].([]any)[0].(string)] = r["from"]
 				}
 			}
-			if len(rules) != 4 || !same(rules["7000"], fromAccounts(identity(ws[1]))) || rules["7001"] != nil || rules["7002"] != nil || !same(rules["7003"], fromMesh("web")) {
+			if len(rules) != 4 || !same(rules["7000"], fromAccounts(identity(ws[1]))) || !same(rules["7001"], fromStrangers()) || rules["7002"] != nil || !same(rules["7003"], fromMesh("web")) {
 				t.Errorf("%s: %v", mode, rules)
 			}
 			ports := specOf(ps, "PeerAuthentication", "payments", plainPrefix+"api")["portLevelMtls"].(map[string]any)

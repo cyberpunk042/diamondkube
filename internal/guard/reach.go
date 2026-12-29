@@ -430,7 +430,7 @@ func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) {
 		return nil, err
 	}
 	ws = scannable(ws)
-	n, err := c.network(ctx, ws, false)
+	n, err := c.network(ctx, ws, false, nil)
 	if err != nil {
 		return nil, err
 	}

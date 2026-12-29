@@ -185,6 +185,44 @@ jobs:
           kubectl logs -n wallet -l app=wallet --all-containers --tail=50 || true
           kubectl logs -n cert-manager deployment/cert-manager --tail=50 || true
 
+  # Real visitors, through a real gateway or Ingress controller. Nobody gets around it
+  visitors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {through: traefik, doors: ingress/traefik=traefik.traefik.svc.cluster.local gateway/traefik/traefik-gateway=traefik.traefik.svc.cluster.local}
+          - {through: ambient, label: 'istio.io/dataplane-mode: ambient', doors: gateway/ways-door/door=door-istio.ways-door.svc.cluster.local}
+          - {through: sidecar, label: 'istio-injection: enabled', doors: gateway/ways-door/door=door-istio.ways-door.svc.cluster.local}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, and what lets visitors in
+        env: {THROUGH: "${{ matrix.through }}"}
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          if [ "$THROUGH" = traefik ]; then demo/doors.sh traefik; else
+            kubectl apply -f demo/shop.yaml
+            demo/istio.sh "$THROUGH"
+            demo/doors.sh istio
+          fi
+      - name: Let visitors in, and try to get around it
+        env: {DIAMONDKUBE_TEST_DOORS: "${{ matrix.doors }}", DIAMONDKUBE_TEST_WAYS_LABEL: "${{ matrix.label }}"}
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestWaysOnTheCluster ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,gateways,httproutes,ingresses,networkpolicies -A
+          kubectl get authorizationpolicies,peerauthentications,httproutes -n ways-shop -o yaml || true
+          kubectl logs -n traefik deployment/traefik --tail=40 || true
+          kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
+
   # The real Argo CD: closed, still deploying, and keeping our own rules in the cluster from Git
   argo:
     runs-on: ubuntu-24.04
@@ -525,7 +563,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

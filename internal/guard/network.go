@@ -85,13 +85,18 @@ type use struct {
 
 // Network is what the cluster shows about who connects to whom.
 type Network struct {
-	services map[string]corev1.Service // by namespace/name
-	uses     map[string][]use          // by namespace/name of the service
-	foreign  map[string]string         // namespaces with network rules of their own. "" is the whole cluster
-	standard map[string]bool           // the ones in foreign that are ordinary Kubernetes rules
-	guarded  map[string][]string       // parts of Argo CD that brought rules of their own about who may connect
-	shared   map[string]string         // namespaces that something we can't pin down connects to
-	cloud    map[string]string         // namespaces that need the cloud's credentials. "" is the whole cluster
+	services map[string]corev1.Service    // by namespace/name
+	uses     map[string][]use             // by namespace/name of the service
+	foreign  map[string]string            // namespaces with network rules of their own. "" is the whole cluster
+	standard map[string]bool              // the ones in foreign that are ordinary Kubernetes rules
+	guarded  map[string][]string          // parts of Argo CD that brought rules of their own about who may connect
+	doors    []Door                       // what can let visitors in
+	classes  map[string]string            // the controller behind each kind of Ingress. "" is the usual one
+	gates    map[string]string            // the controller behind each gateway, by namespace/name
+	fronts   map[string][]string          // where a known controller's pods run. None if a rule can't name them
+	labels   map[string]map[string]string // of each namespace, if a gateway may ask for them
+	shared   map[string]string            // namespaces that something we can't pin down connects to
+	cloud    map[string]string            // namespaces that need the cloud's credentials. "" is the whole cluster
 
 	tools       map[string]toolFacts
 	collectors  []string           // namespaces that collect metrics. "" is a node
@@ -125,7 +130,7 @@ type Network struct {
 }
 
 func newNetwork() *Network {
-	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, standard: map[string]bool{},
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
@@ -149,7 +154,7 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 	}
 	f := Facts{Seen: seen}
 	if (ch.Network != NetworkOff && ch.Network != "") || (ch.Mesh != MeshOff && ch.Mesh != "") {
-		if f.Network, err = c.network(ctx, ws, ch.denies()); err != nil {
+		if f.Network, err = c.network(ctx, ws, ch.denies(), &ch); err != nil {
 			return f, err
 		}
 	}
@@ -258,7 +263,9 @@ func str(o map[string]any, path ...string) string {
 
 const byKubernetes = "Kubernetes itself connects to it."
 
-func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Network, error) {
+// network reads who connects to whom. For a plan, ch holds the ways in that you want. Those count
+// instead of the ones that we wrote before.
+func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Choices) (*Network, error) {
 	n := newNetwork()
 	all := metav1.ListOptions{}
 	// each lists an optional kind of object. A cluster without that kind has none.
@@ -309,7 +316,6 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
 		}
 	}
-	const visited = "A web route sends visitors to it."
 	service := func(ref map[string]any, ok bool, _ error) {
 		if ok {
 			n.use(str(ref, "namespace"), str(ref, "name"), "", byKubernetes)
@@ -323,6 +329,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	}
 	var webRoutes, istioRoutes []route
 	gateway := func(o unstructured.Unstructured) {
+		if ch != nil && ours(&o) {
+			return
+		}
 		x := route{namespace: o.GetNamespace(), name: o.GetName()}
 		parents, _, _ := unstructured.NestedSlice(o.Object, "spec", "parentRefs")
 		for _, y := range parents {
@@ -402,13 +411,28 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 	}
 	n.useCilium(x)
 
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	n.findFronts(pods.Items)
+	if err := c.doors(ctx, n); err != nil {
+		return nil, err
+	}
 	ings, err := c.kube.NetworkingV1().Ingresses("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list ingresses: %w", err)
 	}
 	for _, i := range ings.Items {
+		if ch != nil && i.Labels[managedByLabel] == managedBy {
+			continue
+		}
+		class := i.Annotations["kubernetes.io/ingress.class"]
+		if i.Spec.IngressClassName != nil {
+			class = *i.Spec.IngressClassName
+		}
 		if b := i.Spec.DefaultBackend; b != nil && b.Service != nil {
-			n.use(i.Namespace, b.Service.Name, "", visited)
+			n.throughIngress(i.Namespace, b.Service.Name, class)
 		}
 		for _, r := range i.Spec.Rules {
 			if r.HTTP == nil {
@@ -416,7 +440,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 			}
 			for _, p := range r.HTTP.Paths {
 				if p.Backend.Service != nil {
-					n.use(i.Namespace, p.Backend.Service.Name, "", visited)
+					n.throughIngress(i.Namespace, p.Backend.Service.Name, class)
 				}
 			}
 		}
@@ -441,10 +465,6 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 		}
 	}
 	n.injected(ws)
-	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
-	if err != nil {
-		return nil, fmt.Errorf("list pods: %w", err)
-	}
 	// A mesh can carry connections over a port of its own, which our openings wouldn't include.
 	if n.istio, err = c.readIstio(ctx, n, pods.Items); err != nil {
 		return nil, err
@@ -501,6 +521,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool) (*Netwo
 				n.unseals(m.Namespace, m.Data[k])
 			}
 		}
+	}
+	if ch != nil {
+		webRoutes = append(webRoutes, n.addWays(ch.Ways, ws)...)
 	}
 	if err := c.followRoutes(ctx, n, webRoutes, istioRoutes, pods.Items); err != nil {
 		return nil, err

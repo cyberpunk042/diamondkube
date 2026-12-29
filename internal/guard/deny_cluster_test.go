@@ -198,6 +198,10 @@ func TestDenyByDefaultOnTheCluster(t *testing.T) {
 	if s := review(); !strings.Contains(s, "Still protected") || strings.Contains(s, "aren't in the file") || strings.Contains(s, "cut off") {
 		t.Error(s)
 	}
+	// Applying again must work with it too: the rules there then become ours, instead of Kyverno's.
+	if r = saved(t, c, ctx, r.Answers); strings.Contains(review(), "aren't in the file") {
+		t.Error(review())
+	}
 	kubectl(t, `{apiVersion: networking.k8s.io/v1, kind: NetworkPolicy, metadata: {name: hole, namespace: payments}, spec: {podSelector: {}, policyTypes: [Egress], egress: [{}]}}`, "apply", "-f", "-")
 	s := review()
 	kubectl(t, "", "delete", "networkpolicy", "-n", "payments", "hole")

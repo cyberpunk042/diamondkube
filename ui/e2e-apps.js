@@ -30,6 +30,13 @@ spec:
           command: [sh, -c, "${command}"]
           env: [{name: HOST, valueFrom: {secretKeyRef: {name: where, key: host}}}]
 `;
+// Nothing answers for it. It's here so that there's something to choose.
+const FRONT = `---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata: {name: e2e-front}
+spec: {controller: example.com/front}
+`;
 const BOOKS = `apiVersion: v1
 kind: Namespace
 metadata: {name: books}
@@ -43,7 +50,7 @@ apiVersion: v1
 kind: Service
 metadata: {name: ledger, namespace: books}
 spec: {selector: {app: ledger}, ports: [{port: 7070}]}
-` + deployment('ledger', 'nc -lk -p 7070 -e cat') + deployment('writer', 'while true; do sleep 1000 | nc $HOST 7070; sleep 1; done') + deployment('stranger', 'sleep 100000');
+` + deployment('ledger', 'nc -lk -p 7070 -e cat') + deployment('writer', 'while true; do sleep 1000 | nc $HOST 7070; sleep 1; done') + deployment('stranger', 'sleep 100000') + FRONT;
 const connects = async (from, want) => { // a new rule can take a moment, so wait for what should be
   for (let i = 0; i < 8; i++) {
     const got = !kc(`exec -n books deployment/${from} -- nc -z -w 2 ledger 7070`).startsWith('FAILED');
@@ -57,7 +64,7 @@ async function main() {
   fs.rmSync(shots, { recursive: true, force: true }); fs.mkdirSync(shots, { recursive: true });
   const put = kc('apply -f -', BOOKS);
   if (put.includes('FAILED')) throw new Error(put);
-  process.on('exit', () => kc('delete ns books --wait=false'));
+  process.on('exit', () => { kc('delete ns books --wait=false'); kc('delete ingressclass e2e-front'); });
   for (const d of ['ledger', 'writer', 'stranger']) kc(`rollout status -n books deployment/${d} --timeout=90s`);
   ok('before, a stranger can connect', await connects('stranger', true));
   const server = spawn(path.join(root, 'diamondkube'), ['-file', path.join(shots, 'diamondkube.yaml')], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -108,6 +115,13 @@ async function main() {
   await p.selectOption('[name=link-from]', '*'); await p.selectOption('[name=link-to]', 'books/Deployment/ledger'); await idle();
   await p.fill('[name=link-port]', '7070'); await click('addLink');
   ok('an app can be opened to everyone', await p.evaluate(() => state.plan.links.some(l => l.from === '*' && l.notes.length)), await text());
+  await p.selectOption('[name=link-from]', 'ingress/e2e-front'); await p.selectOption('[name=link-to]', 'books/Deployment/ledger'); await idle();
+  await p.fill('[name=link-port]', '7070'); await click('addLink');
+  ok('visitors need the name of the site', /Fill in the name that visitors use/.test(await text()), await text());
+  await p.fill('[name=link-host]', 'https://Books.example.com/shelf'); await p.fill('[name=link-cert]', 'books-cert'); await click('addLink'); await shot('02-visitors');
+  ok('visitors get a way in, and it says what that means', await p.evaluate(() => { const w = state.plan.ways; return w.length === 1 && w[0].host === 'books.example.com' && !w[0].problem && state.plan.yaml.includes('secretName: books-cert') && document.body.textContent.includes('opens to everyone'); }), await text());
+  await p.click('[data-do=way]'); await idle();
+  ok('and it closes', await p.evaluate(() => !state.plan.ways.length && !state.plan.yaml.includes('kind: Ingress\n')), await text());
   await p.click('[data-do=link][data-from="*"]'); await idle(); // books is still unfolded, because we opened a place for it
   const box = 'input[name=site][data-ns="books/Deployment/writer"]';
   await p.fill(box, '203.0.113.0/24:5432'); await p.press(box, 'Enter'); await idle();

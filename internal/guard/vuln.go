@@ -481,7 +481,7 @@ func (c *Cluster) Vulnerabilities(ctx context.Context) (*Vulnerabilities, error)
 	if err != nil {
 		return nil, err
 	}
-	n, err := c.network(ctx, ws, false)
+	n, err := c.network(ctx, ws, false, nil)
 	if err != nil {
 		return nil, err
 	}

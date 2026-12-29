@@ -756,7 +756,7 @@ document.addEventListener('change', e => {
   if (name === 'rights-log') return readLog(e.target.files);
   if (name.startsWith('link-')) {
     live[name.slice(5)] = value.trim();
-    if (name === 'link-to') { live.problem = ''; render(); document.querySelector('[name=link-to]').focus({ preventScroll: true }); } // its ports, or a place outside
+    if (name === 'link-to' || name === 'link-from') { live.problem = ''; render(); document.querySelector(`[name=${name}]`).focus({ preventScroll: true }); } // its ports, or a place outside
     return;
   }
   if (name.startsWith('ask-')) return askChanged(name, value, checked);

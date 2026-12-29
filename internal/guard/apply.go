@@ -34,7 +34,7 @@ type Snapshot []*unstructured.Unstructured
 
 func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	out := Snapshot{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, routeGVR, ingressGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -209,6 +209,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err := c.ciliumTook(ctx, p.policies); err != nil {
 		return fail(err)
 	}
+	silent, err := c.routesTaken(ctx, p.policies)
+	if err != nil {
+		return fail(err)
+	}
+	for _, s := range silent {
+		emit(Event{"info", "The gateway hasn't said yet whether it took the route for " + s + ".", 80})
+	}
 	saved, err := c.record(ctx, p)
 	if err != nil {
 		return fail(err)
@@ -262,10 +269,27 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Istio received %d rules. Step 6 tests them.", g), 100})
 	}
+	if g := n["HTTPRoute"] + n["Ingress"]; g > 0 {
+		emit(Event{"ok", plural(g, "way in for visitors is open.", "ways in for visitors are open."), 100})
+	}
 	if g := n["NetworkPolicy"] + n["CiliumNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
 	}
 	return before, saved, nil
+}
+
+// byKyverno tells whether Kyverno made a rule for a new namespace, on our behalf. It lets nobody else
+// add, change or remove the labels that say so.
+func byKyverno(o *unstructured.Unstructured) bool { return o.GetLabels()[generatedBy] == newSpaces }
+
+// asOurs is the same rule, without Kyverno's labels.
+func asOurs(o *unstructured.Unstructured) *unstructured.Unstructured {
+	o = o.DeepCopy()
+	l := o.GetLabels()
+	maps.DeleteFunc(l, func(k, _ string) bool { return strings.HasPrefix(k, "generate.kyverno.io/") || k == managedByLabel })
+	l[managedByLabel] = managedBy
+	o.SetLabels(l)
+	return o
 }
 
 // put makes a policy exactly this. Anything others added to it goes, because an added
@@ -273,6 +297,17 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cur, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{})
+		if byKyverno(o) && (apierrors.IsNotFound(err) || (err == nil && !byKyverno(cur))) {
+			o = asOurs(o)
+		}
+		if err == nil && byKyverno(cur) && !byKyverno(o) { // take it over
+			id := cur.GetUID()
+			if err := c.client(o).Delete(ctx, o.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &id}}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+			_, err := c.client(o).Create(ctx, o, metav1.CreateOptions{FieldManager: managedBy})
+			return err
+		}
 		if apierrors.IsNotFound(err) {
 			_, err = c.client(o).Create(ctx, o, metav1.CreateOptions{FieldManager: managedBy})
 			return err

@@ -159,8 +159,8 @@ func (m *istio) proves(l Link, byID map[string]Workload) bool {
 	return l.From != Anyone && m.out[l.callerSpace()] == "" && !onItsNode(byID[l.From])
 }
 
-// admit is Istio's rule for one connection. A caller that can't prove who it is only gets the port.
-// The network rule still says which pods may use it.
+// admit is Istio's rule for one connection. A caller that can't prove who it is gets the port together
+// with all others who can't. The network rule still says which pods may use it.
 func (m *istio) admit(l Link, byID map[string]Workload) map[string]any {
 	rule := map[string]any{"to": []any{map[string]any{"operation": map[string]any{"ports": []any{fmt.Sprint(l.Port)}}}}}
 	if m.proves(l, byID) {
@@ -169,6 +169,8 @@ func (m *istio) admit(l Link, byID map[string]Workload) map[string]any {
 		} else {
 			rule["from"] = fromMesh(l.From)
 		}
+	} else if l.From != Anyone {
+		rule["from"] = fromStrangers()
 	}
 	return rule
 }
@@ -259,13 +261,17 @@ func (p *Plan) linkStates(ws []Workload, n *Network) []LinkState {
 			in, needs := m.proves(l, byID), identity[to.Namespace].Encrypt
 			switch {
 			case !in && needs:
-				note("%s can't prove who it is to Istio. So it accepts calls to this port without encryption, from anyone.", l.atStart())
+				note("%s can't prove who it is to Istio. So it accepts calls to this port without encryption, from anyone outside the mesh.", l.atStart())
 				if l.From != Anyone && !onItsNode(from) {
 					if network[to.Namespace].Separate {
 						note("Your network rules still only let %s in.", l.caller())
 					} else {
 						note("Nothing limits this port to %s. Choose \"Deny by default\" for the network to do that.", l.caller())
 					}
+				}
+			case in && !m.ambient && m.out[to.Namespace] == "":
+				if service, _ := n.behind(to, l.Port); service == "" {
+					note("No service sends calls to port %d of %s. With sidecars, Istio only encrypts calls that go through a service, so it refuses direct ones here.", l.Port, to.Name)
 				}
 			case in && m.out[to.Namespace] != "":
 				note("%s isn't in the mesh, so these calls aren't encrypted.", to.Name)

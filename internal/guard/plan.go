@@ -37,6 +37,7 @@ var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR,
 	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
+	"HTTPRoute": routeGVR, "Ingress": ingressGVR,
 	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR}
 
 // systemNamespaces are never checked or covered by a policy.
@@ -55,7 +56,9 @@ type Choices struct {
 	// System are the cluster's own namespaces that deny connections by default too, such as kube-system.
 	System []string `json:"system,omitempty"`
 	// Links are connections between apps that a person opened. Their settings don't show them.
-	Links           []Link   `json:"links,omitempty"`
+	Links []Link `json:"links,omitempty"`
+	// Ways are ways in for visitors, through a gateway or an Ingress controller.
+	Ways            []Way    `json:"ways,omitempty"`
 	Trial           bool     `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
 	Mesh            string   `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
@@ -106,6 +109,11 @@ func (c Choices) Validate() error {
 	}
 	for _, l := range c.Links {
 		if err := l.validate(); err != nil {
+			return err
+		}
+	}
+	for _, w := range c.Ways {
+		if err := w.validate(); err != nil {
 			return err
 		}
 	}
@@ -168,6 +176,8 @@ type Plan struct {
 	Mesh    []NamespaceMesh    `json:"mesh"`
 	System  []SystemSpace      `json:"system"`
 	Links   []LinkState        `json:"links"` // the connections you opened, and how they work out
+	Ways    []WayState         `json:"ways"`  // the ways in for visitors, and how they work out
+	Doors   []Door             `json:"doors"` // what can let visitors in
 	// Exceptions are those that are valid now. Expired ones no longer count.
 	Exceptions []Exception `json:"exceptions"`
 	Expired    []Exception `json:"expired,omitempty"`
@@ -224,6 +234,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	}
 	if c.Links = tidyLinks(c.Links); ((c.Network == NetworkOff || c.Network == NetworkCloud) && c.Mesh == MeshOff) || len(c.Links) == 0 {
 		c.Links = nil
+	}
+	if c.Ways = tidyWays(c.Ways); (c.Network == NetworkOff || c.Network == NetworkCloud) && c.Mesh == MeshOff {
+		c.Ways = nil
 	}
 	c.Trial = c.Trial && c.Network != NetworkOff
 	if c.Exploited == ExploitedOff {
@@ -389,6 +402,11 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		p.Mesh = []NamespaceMesh{}
 	}
 	p.Links = p.linkStates(ws, f.Network)
+	p.Ways, p.Doors = []WayState{}, []Door{}
+	if f.Network != nil { // last, so that nobody can come in before the rules are there
+		ps, p.Ways = f.Network.waysFor(c.Ways, ws)
+		p.policies, p.Doors = append(p.policies, ps...), append(p.Doors, f.Network.doors...)
+	}
 
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)

@@ -182,7 +182,7 @@ install() {
 func facetOf(o *unstructured.Unstructured) string {
 	rule := strings.TrimPrefix(o.GetName(), policyPrefix)
 	switch {
-	case strings.HasSuffix(o.GetKind(), "NetworkPolicy"), o.GetKind() == "GeneratingPolicy":
+	case strings.HasSuffix(o.GetKind(), "NetworkPolicy"), o.GetKind() == "GeneratingPolicy", o.GetKind() == "HTTPRoute", o.GetKind() == "Ingress":
 		return "network"
 	case o.GetKind() == "KubeArmorPolicy":
 		return "running"

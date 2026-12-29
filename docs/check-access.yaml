@@ -32,7 +32,7 @@ rules:
     resources: [jobs, cronjobs]
     verbs: [get, list]
   - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies, ingresses]
+    resources: [networkpolicies, ingresses, ingressclasses]
     verbs: [get, list]
   - apiGroups: [policies.kyverno.io]
     resources: [validatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
@@ -64,7 +64,7 @@ rules:
     resources: [customresourcedefinitions]
     verbs: [get, list]
   - apiGroups: [gateway.networking.k8s.io]
-    resources: [httproutes, grpcroutes]
+    resources: [gateways, gatewayclasses, httproutes, grpcroutes]
     verbs: [get, list]
   # Istio: its rules, and the routes that say who calls what
   - apiGroups: [security.istio.io]

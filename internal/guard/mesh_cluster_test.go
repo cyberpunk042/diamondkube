@@ -58,6 +58,11 @@ metadata: {name: mesh-ledger, namespace: payments}
 spec: {selector: {app: mesh-ledger}, ports: [{name: http, port: 80, targetPort: http}]}
 ---
 apiVersion: v1
+kind: Service
+metadata: {name: mesh-admin, namespace: payments}
+spec: {selector: {app: mesh-ledger}, ports: [{name: http-admin, port: 9001}, {name: http-main, port: 9000}]}
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata: {name: mesh-nosy, namespace: payments}
 ---
@@ -240,7 +245,7 @@ func TestIstioOnTheCluster(t *testing.T) {
 	}{
 		{Link{From: "mesh-plain/Deployment/old", To: "payments/Deployment/mesh-ledger", Port: 9001}, "mesh-plain", "old", ledger, "9001", ""},
 		{Link{From: "mesh-other/Deployment/other", To: "mesh-plain/Deployment/site", Port: 9100}, "mesh-other", "other", plain, "9100", "9101"},
-		{Link{From: "mesh-other", To: "payments/Deployment/mesh-ledger", Port: 9001}, "mesh-other", "other", ledger, "9001", "9000"},
+		{Link{From: "mesh-other", To: "payments/Deployment/mesh-ledger", Port: 9001}, "mesh-other", "other", func() string { return "mesh-admin.payments" }, "9001", "9000"}, // with sidecars, only through a service
 	}
 	for _, x := range ways {
 		if asks(x.ns, x.app, x.ip(), x.port) {

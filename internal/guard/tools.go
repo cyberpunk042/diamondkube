@@ -52,7 +52,7 @@ var tools = []tool{
 		everyApp: "Prometheus collects metrics from your apps.", outside: "Prometheus also collects them from your nodes, and Alertmanager sends you messages.", nodes: true},
 	{name: "Grafana", images: []string{"grafana/grafana"}},
 	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "Traefik", images: []string{"traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Traefik", images: []string{"traefik", "mirrored-library-traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 }
 
 // Programs that collect metrics from other apps.

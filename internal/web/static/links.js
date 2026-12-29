@@ -3,6 +3,7 @@
 // "App by app": every app's own connections, what's open right now, and what you allow yourself.
 const denies = () => ['Deny', 'App'].includes(state.choices.network);
 const live = { found: null, from: '', to: '', port: '', problem: '' };
+const isDoor = v => /^(gateway|ingress)\//.test(v), sameWay = (a, b) => ['door', 'host', 'to', 'port'].every(k => a[k] === b[k]);
 const ANYONE = '*', OUTSIDE = '>'; // everyone who calls, and a place outside the cluster
 
 const appOf = id => { if (id === ANYONE) return 'everyone'; const [ns, , name] = id.split('/'); return name ? `${name} in ${ns}` : `every app in ${ns}`; };
@@ -45,18 +46,23 @@ function links() {
   const option = (v, t, side) => `<option value="${esc(v)}" ${live[side] === v ? 'selected' : ''}>${esc(t)}</option>`, apps = side => `<optgroup label="One app">${ids.map(a => option(a.id, appOf(a.id), side)).join('')}</optgroup>`;
   const pick = (name, title, options) => `<label class="block text-xs text-slate-400 min-w-0 flex-1 basis-48">${title}<select name="link-${name}" class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm text-slate-100"><option value="">Pick one</option>${options}</select></label>`;
   const box = (name, title, size, more) => `<label class="block text-xs text-slate-400 ${size}">${title}<input name="link-${name}" autocomplete="off" spellcheck="false" value="${esc(live[name] || '')}" ${more} class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label>`;
-  const away = live.to === OUTSIDE, ports = ids.find(a => a.id === live.to)?.ports || [], sites = Object.entries(state.choices.sites || {}).flatMap(([k, l]) => l.map(s => [k, s]));
+  const door = isDoor(live.from), doorName = id => p.doors.find(d => d.id === id)?.title || id;
+  const away = live.to === OUTSIDE && !door, ports = ids.find(a => a.id === live.to)?.ports || [], sites = Object.entries(state.choices.sites || {}).flatMap(([k, l]) => l.map(s => [k, s]));
   const note = l => (l.problem ? `<p class="text-sm text-amber-200 mt-1">This doesn’t work now. ${esc(l.problem)}</p>` : '') + (l.notes || []).map(n => `<p class="text-sm text-slate-400 mt-1">${esc(n)}</p>`).join('') + (l.seen ? '<p class="text-sm text-slate-400 mt-1">We saw it.</p>' : '');
   return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Open a connection</h3>
     <p class="text-sm text-slate-400 mt-1">Pick two sides, and we write the rules for both${state.choices.mesh === 'Off' ? '' : ', also when only one of them is in the mesh'}. The port is the one that the app itself listens on.</p>
-    <div class="flex flex-wrap items-end gap-2 mt-4">${pick('from', 'From', option(ANYONE, 'Everyone, also outside the cluster', 'from') + apps('from') + `<optgroup label="Every app of a namespace">${spaces.map(s => option(s, s, 'from')).join('')}</optgroup>`)}
-      ${pick('to', 'To', (denies() ? option(OUTSIDE, 'A place outside the cluster', 'to') : '') + apps('to'))}
+    <div class="flex flex-wrap items-end gap-2 mt-4">${pick('from', 'From', (p.doors.length ? `<optgroup label="Visitors, by the name of your site">${p.doors.map(d => option(d.id, d.title, 'from')).join('')}</optgroup>` : '') + option(ANYONE, 'Everyone, also outside the cluster', 'from') + apps('from') + `<optgroup label="Every app of a namespace">${spaces.map(s => option(s, s, 'from')).join('')}</optgroup>`)}
+      ${pick('to', 'To', (denies() && !door ? option(OUTSIDE, 'A place outside the cluster', 'to') : '') + apps('to'))}
       ${away ? box('site', p.byName ? 'Website or address, such as api.example.com' : 'Address, such as 203.0.113.7:5432', 'min-w-0 flex-1 basis-48', 'maxlength="260"') : box('port', 'Port', 'w-28', 'inputmode="numeric" maxlength="5"')}
+      ${door ? box('host', 'Name of the site, such as shop.example.com', 'min-w-0 flex-1 basis-48', 'maxlength="253"') : ''}${live.from.startsWith('ingress/') ? box('cert', 'Secret with its certificate, if you have one', 'min-w-0 flex-1 basis-48', 'maxlength="253"') : ''}
       <button data-do="addLink" class="btn-main !py-2">Open it</button></div>
     ${ports.length && !away ? `<p class="flex flex-wrap items-center gap-2 mt-2 text-xs text-slate-400">It listens on ${ports.map(n => `<button data-do="linkPort" data-port="${n}" class="btn-soft !py-1 font-mono">${n}</button>`).join('')}</p>` : ''}
     ${away && !p.byName ? `<p class="text-sm text-slate-400 mt-2">${esc(p.byNameWhy || '')} So give an address or a range.</p>` : ''}
+    ${door ? '<p class="text-sm text-slate-400 mt-2">We write the route, and only what lets visitors in may reach the app. The name itself must point to it, at whoever manages your names.</p>' : ''}
     ${live.problem ? `<p class="text-sm text-amber-200 mt-2" role="alert">${esc(live.problem)}</p>` : ''}
-    ${p.links.length || sites.length ? `<h4 class="label mt-5">You opened these</h4><ul class="divide-y divide-slate-800">${p.links.map(l => linkRow(l, true, note(l))).join('')}
+    ${p.ways.length || p.links.length || sites.length ? `<h4 class="label mt-5">You opened these</h4><ul class="divide-y divide-slate-800">${p.ways.map((w, i) => `<li class="py-2.5"><div class="flex flex-wrap items-center justify-between gap-2"><span class="text-sm min-w-0 break-words text-slate-100">Visitors of ${esc(w.host)} → ${esc(appOf(w.to))}, port ${w.port}</span>
+        <button data-do="way" data-at="${i}" class="btn-soft !py-1.5">Close it</button></div><p class="text-sm text-slate-400 mt-1">${esc(doorName(w.door))}${p.doors.find(d => d.id === w.door)?.at?.length ? ', at ' + esc(p.doors.find(d => d.id === w.door).at.join(', ')) : ''}.</p>${note(w)}</li>`).join('')}
+      ${p.links.map(l => linkRow(l, true, note(l))).join('')}
       ${sites.map(([k, s]) => `<li class="py-2.5 flex flex-wrap items-center justify-between gap-2"><span class="text-sm text-slate-100 min-w-0 break-all">${esc(appOf(k))} → ${esc(s)}${/^[[\d]/.test(s) || p.byName ? '' : ` <span class="text-amber-200">Names don’t work here now, so it’s refused.</span>`}</span><button data-do="site" data-ns="${esc(k)}" data-site="${esc(s)}" class="btn-soft !py-1.5">Close it</button></li>`).join('')}</ul>` : ''}</div>` + seen();
 }
 
@@ -75,11 +81,11 @@ function seen() {
       ${f.blind.length ? `<p class="text-sm text-amber-200 mt-3">We couldn’t look inside ${esc(f.blind.map(appOf).join(', '))}, because there’s no <span class="font-mono">cat</span> in the image.</p>` : ''}` : ''}</div>`;
 }
 
-function setLinks(l) {
-  const before = state.choices.links, keep = state.picked;
-  state.choices.links = l;
+function setLinks(l, what = 'links') {
+  const before = state.choices[what], keep = state.picked;
+  state.choices[what] = l;
   run('Updating the preview…', async () => {
-    try { await loadPlan(); } catch (e) { state.choices.links = before; throw e; }
+    try { await loadPlan(); } catch (e) { state.choices[what] = before; throw e; }
     state.picked = keep;
   });
 }
@@ -90,13 +96,20 @@ const LINK_ACTIONS = {
     const l = { from: d.from, to: d.to, port: +d.port, ...d.seen && { seen: true } }, mine = state.choices.links || [];
     setLinks(isAllowed(l) ? mine.filter(x => !sameLink(x, l)) : [...mine, l]);
   },
+  way: d => setLinks((state.plan.choices.ways || []).filter((_, i) => i !== +d.at), 'ways'),
   linkPort: d => { live.port = d.port; render(); },
   addLink: () => {
     const port = +live.port, away = live.to === OUTSIDE, site = away ? cleanSite(live.site || '') : '';
+    const host = (live.host || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
     live.problem = !live.from || !live.to ? 'Pick both sides.' : live.from === live.to ? 'An app can always connect to itself.'
       : away ? (live.from === ANYONE ? 'Pick an app or a namespace that connects out.' : site ? '' : 'Fill in where it connects to.')
-      : !(Number.isInteger(port) && port > 0 && port < 65536) ? 'Fill in the port, a number up to 65535.' : '';
+      : !(Number.isInteger(port) && port > 0 && port < 65536) ? 'Fill in the port, a number up to 65535.' : isDoor(live.from) && !/^(\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$/.test(host) ? 'Fill in the name that visitors use, such as shop.example.com.' : '';
     if (live.problem) return render();
+    if (isDoor(live.from)) {
+      const cert = live.from.startsWith('ingress/') && (live.cert || '').trim(), w = { door: live.from, host, to: live.to, port, ...cert && { cert } };
+      live.from = live.to = live.port = live.host = live.cert = '';
+      return setLinks([...(state.choices.ways || []).filter(x => !sameWay(x, w)), w], 'ways');
+    }
     const l = { from: live.from, to: live.to, port };
     live.from = live.to = live.port = live.site = '';
     if (away) return nameSites(l.from, [...new Set([...(state.choices.sites?.[l.from] || []), site])]);

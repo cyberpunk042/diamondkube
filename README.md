@@ -354,15 +354,33 @@ In step 4, "Open a connection" takes two sides and a port, and DiamondKube write
 |---|---|---|
 | An app, or a whole namespace | An app | Out of the first and into the second, only on that port. Only a side that is closed needs a rule |
 | Everyone, also from outside the cluster | An app | Into that app, only on that port |
+| Visitors of your site, by its name | An app | [A way in](#a-way-in-for-visitors), through a gateway or an Ingress controller |
 | An app | A place outside the cluster | Out of that app only. A website by name needs [Cilium](#with-cilium). Otherwise, give an address |
 
 **In and out of Istio's mesh.** With [Istio's rules](#who-is-calling-with-istio) on, the same click also covers the mesh:
 
 - **Both in the mesh:** the caller is allowed by its identity, and the call stays encrypted.
-- **From outside the mesh to an app inside:** the caller has no identity to show, and can't encrypt. So that one port also accepts calls that aren't encrypted. Istio then can't tell who calls. The network rule still limits it, if you use those. The list says so next to the connection.
+- **From outside the mesh to an app inside:** the caller has no identity to show, and can't encrypt. So that one port also accepts calls that aren't encrypted, from callers outside the mesh. Istio can't tell those apart. The network rule still limits it, if you use those. Apps in the mesh don't get in this way. The list says so next to the connection.
 - **From the mesh to an app outside:** Istio's rules protect the side that is called, so only the network rules matter here.
 
-"Everyone" makes an app reachable, but doesn't give it an address on the internet. That still takes a load balancer, an Ingress or a gateway. DiamondKube doesn't make those yet.
+With sidecars, Istio only encrypts calls that go through a service. If the port you open has none, the list says so.
+
+"Everyone" makes an app reachable, but doesn't give it an address on the internet. For a website, use a way in instead.
+
+#### A way in for visitors
+
+If your cluster has a gateway (the [Gateway API](https://gateway-api.sigs.k8s.io)) or an Ingress controller, it shows up under "From". Pick it, the app, its port, and the name of your site.
+
+- **DiamondKube writes the route:** an `HTTPRoute` for a gateway, an `Ingress` for an Ingress controller.
+- **Only what lets visitors in may reach the app.** The network rules and Istio's rules allow the pods of that gateway or controller, on that port. Nobody gets around it.
+- **It says no beforehand.** For example, if the gateway doesn't accept routes from that namespace, only takes other names, or if the app has no service on that port. If the gateway refuses the route after all, everything is put back.
+- **Encryption first.** If the gateway has a part with a certificate for that name, only that part gets the route. If there's none, the list says that visitors connect without encryption. For an Ingress, you can fill in the secret with the certificate.
+
+Your site's name must point to the gateway, at whoever manages your names. DiamondKube doesn't install a gateway.
+
+**Sometimes the port opens to everyone,** and the list says so: when we can't tell which pods make the connection, or when they use their node's network. We know the pods of Istio, Traefik, ingress-nginx, and gateways that label their pods with their name.
+
+CI sends real visitors through Traefik, as a gateway and as an Ingress controller, and through Istio's gateway in both modes. Before, they get nothing. After, only the right name works, and going straight to the app doesn't.
 
 Step 6 tests this too: a pod right next to your app tries to connect, and must be refused. To show that the app does answer, a rule that only lasts for the test lets one other test pod in.
 

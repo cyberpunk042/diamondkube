@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -372,8 +373,9 @@ func (n *Network) named(host, ns string) (corev1.Service, bool) {
 	return s, ok
 }
 
-// routes notes who calls each service through Istio's routes. at finds the namespaces of a gateway's pods.
-func (n *Network) routes(rs []route, at func(gateway string) []string) {
+// routes notes who calls each service through a route. at finds the namespaces of a gateway's pods, and
+// tells whether they are Istio's, which can prove who they are.
+func (n *Network) routes(rs []route, at func(gateway string) (homes []string, istio bool)) {
 	for _, r := range rs {
 		for _, h := range r.targets {
 			s, ok := n.named(h, r.namespace)
@@ -392,20 +394,24 @@ func (n *Network) routes(rs []route, at func(gateway string) []string) {
 					}
 					continue
 				}
-				homes := at(g)
+				homes, istio := at(g)
 				if len(homes) == 0 {
 					n.use(s.Namespace, s.Name, "", "A web route sends visitors to it.")
 				}
 				for _, ns := range homes {
-					n.useProxy(s.Namespace, s.Name, ns, "The gateway "+g+" sends visitors to it.")
+					if why := "The gateway " + g + " sends visitors to it."; istio {
+						n.useProxy(s.Namespace, s.Name, ns, why)
+					} else {
+						n.use(s.Namespace, s.Name, ns, why)
+					}
 				}
 			}
 		}
 	}
 }
 
-// followRoutes reads who calls each service through a gateway. If the gateway's pods are Istio's, only
-// those need to connect. Otherwise we can't tell where visitors come from.
+// followRoutes reads who calls each service through a gateway. If we find the gateway's pods, only those
+// need to connect. Otherwise we can't tell where visitors come from.
 func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route, pods []corev1.Pod) error {
 	gateways := map[string]map[string]string{}
 	if _, err := c.each(ctx, gatewayGVR, func(o unstructured.Unstructured) {
@@ -421,15 +427,18 @@ func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route
 		}
 		return out
 	}
-	n.routes(web, func(g string) []string {
+	n.routes(web, func(g string) ([]string, bool) {
 		ns, name, _ := strings.Cut(g, "/")
-		return find(func(p corev1.Pod) bool {
-			return p.Namespace == ns && p.Labels["gateway.networking.k8s.io/gateway-name"] == name
-		})
+		if l := find(func(p corev1.Pod) bool {
+			return p.Namespace == ns && p.Labels[gatewayName] == name
+		}); len(l) > 0 {
+			return l, true
+		}
+		return n.fronts[cmp.Or(n.gates[g], "none")], false
 	})
-	n.routes(own, func(g string) []string {
+	n.routes(own, func(g string) ([]string, bool) {
 		l := gateways[g]
-		return find(func(p corev1.Pod) bool { return len(l) > 0 && labels.SelectorFromSet(l).Matches(labels.Set(p.Labels)) })
+		return find(func(p corev1.Pod) bool { return len(l) > 0 && labels.SelectorFromSet(l).Matches(labels.Set(p.Labels)) }), true
 	})
 	if n.istio != nil {
 		n.throughIstio()
@@ -627,7 +636,7 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 			if len(ports) == 0 && sure {
 				continue // Istio only looks after TCP
 			}
-			o, open := Opening{Service: s.Name, From: []string{}}, false
+			o, open, anyone := Opening{Service: s.Name, From: []string{}}, false, false
 			if len(n.uses[k]) > 0 {
 				o.Why = n.uses[k][0].why
 			}
@@ -639,15 +648,14 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 							o.Why += " But " + u.from + " isn't in the mesh, so it can't prove who it is."
 						}
 					}
-					open = true
-				}
-				if u.from != "" {
+					open, anyone = true, anyone || u.from == ""
+				} else {
 					o.From = append(o.From, u.from)
 				}
 			}
 			// Callers that are apps, by their own identity. The rest, such as Istio's own gateways, by their namespace.
 			var who []any
-			if r.Apps && !open {
+			if r.Apps && !anyone {
 				spaces, ids := slices.Clone(o.From), []string{}
 				o.From = []string{}
 				for _, w := range ws {
@@ -665,7 +673,7 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 				if len(spaces) > 0 {
 					who = append(who, fromMesh(slices.Compact(slices.Sorted(slices.Values(spaces)))...)...)
 				}
-				if len(who) == 0 {
+				if len(who) == 0 && !open {
 					continue
 				}
 			}
@@ -679,19 +687,25 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 				rule["to"] = []any{map[string]any{"operation": map[string]any{"ports": l}}}
 			}
 			if open {
-				o.From = []string{}
 				if !r.Already { // someone else's rule is stricter, and ours would loosen it
-					r.Plain = append(r.Plain, o)
+					r.Plain = append(r.Plain, Opening{Service: o.Service, From: []string{}, Why: o.Why})
 					for i, w := range ws {
 						if w.Namespace == ns && len(w.Selector) > 0 && labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(w.Labels)) {
 							plain[fmt.Sprint(i)] = append(plain[fmt.Sprint(i)], ports...)
 						}
 					}
 				}
-			} else if r.Apps {
+			}
+			if !r.Apps && len(o.From) > 0 {
+				who = fromMesh(o.From...)
+			}
+			if anyone {
+				o.From = []string{}
+			} else if open { // still nobody else who is in the mesh
+				who, o.From = append(who, fromStrangers()...), append(o.From, "callers outside the mesh")
+			}
+			if !anyone {
 				rule["from"] = who
-			} else {
-				rule["from"] = fromMesh(o.From...)
 			}
 			r.Open = append(r.Open, o)
 			if r.Apps {
@@ -769,6 +783,11 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		out = append(out, r)
 	}
 	return out, ps, nil
+}
+
+// fromStrangers matches the callers that can't prove who they are. Every caller in the mesh can.
+func fromStrangers() []any {
+	return []any{map[string]any{"source": map[string]any{"notPrincipals": []any{"*"}}}}
 }
 
 // proxied tells whether one of Istio's own proxies in a namespace calls a service.

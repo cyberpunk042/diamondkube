@@ -531,7 +531,7 @@ func (c *Cluster) LiveConnections(ctx context.Context) (*Live, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	n, err := c.network(ctx, ws, true)
+	n, err := c.network(ctx, ws, true, nil)
 	if err != nil {
 		return nil, err
 	}

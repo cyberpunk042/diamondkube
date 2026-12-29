@@ -90,14 +90,20 @@ func TestMeshDoors(t *testing.T) {
 		n.services["payments/api"] = service("payments", "api", corev1.ServicePort{Port: 80, Protocol: "TCP", TargetPort: intstr.FromString("http")})
 		n.use("payments", "api", from, "Something needs it.")
 		by, ps := mesh(t, meshApps(), n, Choices{Mesh: MeshLimit})
-		if r := by["payments"]; len(r.Plain) != 1 || len(r.Open[0].From) != 0 {
+		if r := by["payments"]; len(r.Plain) != 1 || len(r.Plain[0].From) != 0 || (from == "") != (len(r.Open[0].From) == 0) {
 			t.Errorf("%q: %+v", from, r)
 		}
 		want := `map[portLevelMtls:map[9000:map[mode:PERMISSIVE]] selector:map[matchLabels:map[app:api]]]`
 		if got := fmt.Sprint(specOf(ps, "PeerAuthentication", "payments", plainPrefix+"api")); got != want {
 			t.Errorf("%q: got  %s\nwant %s", from, got, want)
 		}
-		if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"api")); strings.Contains(s, "from") || !strings.Contains(s, "9000") {
+		// Only if anyone may call can those in the mesh use it too, whoever they are.
+		who := ""
+		if from != "" {
+			who = "from:[map[source:map[notPrincipals:[*]]]] "
+		}
+		want = "map[action:ALLOW rules:[map[" + who + "to:[map[operation:map[ports:[9000]]]]]] selector:map[matchLabels:map[app:api]]]"
+		if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"api")); s != want {
 			t.Errorf("%q: %s", from, s)
 		}
 		// If someone else requires encryption, ours must not make a hole in it.
@@ -109,7 +115,7 @@ func TestMeshDoors(t *testing.T) {
 
 	// A gateway of Istio proves who it is, although its namespace isn't in the mesh.
 	n := meshNetwork()
-	n.routes([]route{{namespace: "payments", targets: []string{"api"}, gateways: []string{"old/door"}}}, func(string) []string { return []string{"old"} })
+	n.routes([]route{{namespace: "payments", targets: []string{"api"}, gateways: []string{"old/door"}}}, func(string) ([]string, bool) { return []string{"old"}, true })
 	if by, _ := mesh(t, meshApps(), n, Choices{Mesh: MeshLimit}); len(by["payments"].Plain) != 0 || !slices.Equal(by["payments"].Open[0].From, []string{"old"}) {
 		t.Errorf("%+v", by["payments"])
 	}
@@ -207,7 +213,7 @@ func TestMeshRoutes(t *testing.T) {
 	n := meshNetwork()
 	n.services["web/web"] = service("web", "web", corev1.ServicePort{Port: 80, Protocol: "TCP"})
 	n.use("web", "web", "old", "old mentions it.")
-	n.routes([]route{r}, func(g string) []string { return map[string][]string{"edge/main": {"edge"}}[g] })
+	n.routes([]route{r}, func(g string) ([]string, bool) { return map[string][]string{"edge/main": {"edge"}}[g], true })
 	var from []string
 	for _, u := range n.uses["payments/api"] {
 		from = append(from, u.from)
