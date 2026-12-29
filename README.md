@@ -373,6 +373,7 @@ If your cluster has a gateway (the [Gateway API](https://gateway-api.sigs.k8s.io
 
 - **DiamondKube writes the route:** an `HTTPRoute` for a gateway, an `Ingress` for an Ingress controller.
 - **Only what lets visitors in may reach the app.** The network rules and Istio's rules allow the pods of that gateway or controller, on that port. Nobody gets around it.
+- **The gateway itself opens too, once it has a route.** Even if its service is only for inside, because a tunnel or your own load balancer can sit in front of it. Its metrics stay closed if they have their own service.
 - **It says no beforehand.** For example, if the gateway doesn't accept routes from that namespace, only takes other names, or if the app has no service on that port. If the gateway refuses the route after all, everything is put back.
 - **Encryption first.** If the gateway has a part with a certificate for that name, only that part gets the route. If there's none, the list says that visitors connect without encryption. For an Ingress, you can fill in the secret with the certificate.
 

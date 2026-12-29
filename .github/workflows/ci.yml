@@ -272,6 +272,7 @@ jobs:
         if: failure()
         run: |
           kubectl get pods,networkpolicies -A
+          kubectl get events -n argocd --field-selector type=Warning
           kubectl get applications -n argocd -o yaml
           kubectl logs -n argocd deployment/argocd-repo-server --tail=60
           kubectl logs -n argocd statefulset/argocd-application-controller --tail=100

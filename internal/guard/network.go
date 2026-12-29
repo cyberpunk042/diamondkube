@@ -86,21 +86,22 @@ type use struct {
 
 // Network is what the cluster shows about who connects to whom.
 type Network struct {
-	services map[string]corev1.Service    // by namespace/name
-	uses     map[string][]use             // by namespace/name of the service
-	foreign  map[string]string            // namespaces with network rules of their own. "" is the whole cluster
-	standard map[string]bool              // the ones in foreign that are ordinary Kubernetes rules
-	guarded  map[string][]string          // parts of Argo CD that brought rules of their own about who may connect
-	doors    []Door                       // what can let visitors in
-	classes  map[string]string            // the controller behind each kind of Ingress. "" is the usual one
-	gates    map[string]string            // the controller behind each gateway, by namespace/name
-	asked    []asker                      // who connects through the egress gateway
-	waypoint bool                         // Istio can make an egress gateway
-	trial    bool                         // the rules are only tried out
-	fronts   map[string][]string          // where a known controller's pods run. None if a rule can't name them
-	labels   map[string]map[string]string // of each namespace, if a gateway may ask for them
-	shared   map[string]string            // namespaces that something we can't pin down connects to
-	cloud    map[string]string            // namespaces that need the cloud's credentials. "" is the whole cluster
+	services  map[string]corev1.Service    // by namespace/name
+	uses      map[string][]use             // by namespace/name of the service
+	foreign   map[string]string            // namespaces with network rules of their own. "" is the whole cluster
+	standard  map[string]bool              // the ones in foreign that are ordinary Kubernetes rules
+	guarded   map[string][]string          // parts of Argo CD that brought rules of their own about who may connect
+	doors     []Door                       // what can let visitors in
+	classes   map[string]string            // the controller behind each kind of Ingress. "" is the usual one
+	gates     map[string]string            // the controller behind each gateway, by namespace/name
+	asked     []asker                      // who connects through the egress gateway
+	waypoint  bool                         // Istio can make an egress gateway
+	trial     bool                         // the rules are only tried out
+	fronts    map[string][]string          // where a known controller's pods run. None if a rule can't name them
+	frontPods map[string][]corev1.Pod      // and one pod of each kind there
+	labels    map[string]map[string]string // of each namespace, if a gateway may ask for them
+	shared    map[string]string            // namespaces that something we can't pin down connects to
+	cloud     map[string]string            // namespaces that need the cloud's credentials. "" is the whole cluster
 
 	tools       map[string]toolFacts
 	collectors  []string           // namespaces that collect metrics. "" is a node
@@ -134,7 +135,7 @@ type Network struct {
 }
 
 func newNetwork() *Network {
-	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }

@@ -158,3 +158,29 @@ func TestFindsWhatLetsVisitorsIn(t *testing.T) {
 		t.Errorf("one of its pods uses its node's network: %v", got)
 	}
 }
+
+// Traefik's service can be one for inside only, behind a tunnel or your own load balancer. Visitors still
+// have to reach it once it has a route. Its metrics are nobody's business.
+func TestOpensWhatLetsVisitorsIn(t *testing.T) {
+	for _, routed := range []bool{false, true} {
+		n, ws := waysNetwork()
+		p := corev1.Pod{}
+		p.Namespace, p.Labels = "traefik", map[string]string{"app": "traefik"}
+		n.frontPods = map[string][]corev1.Pod{"traefik.io/ingress-controller": {p}}
+		for _, name := range []string{"web", "metrics"} {
+			s := service("traefik", "traefik-"+name, corev1.ServicePort{Name: name, Port: 80, Protocol: "TCP", TargetPort: intstr.FromInt32(8000)})
+			s.Spec.Selector = map[string]string{"app": "traefik"}
+			n.services["traefik/traefik-"+name] = s
+		}
+		if routed {
+			n.addWays([]Way{{Door: "ingress/traefik", Host: "shop.example.com", To: "shop/Deployment/web", Port: 8080}}, ws)
+		}
+		_, ps := networkFor(ws, Choices{Network: NetworkDeny}, n)
+		if open := specOf(ps, "NetworkPolicy", "traefik", openPrefix+"traefik-web") != nil; open != routed {
+			t.Errorf("a route: %v, open: %v", routed, open)
+		}
+		if specOf(ps, "NetworkPolicy", "traefik", openPrefix+"traefik-metrics") != nil {
+			t.Error("the metrics are open")
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -202,6 +203,7 @@ func (n *Network) findFronts(pods []corev1.Pod) {
 			delete(n.fronts, who)
 		} else if !slices.Contains(n.fronts[who], p.Namespace) {
 			n.fronts[who] = append(n.fronts[who], p.Namespace)
+			n.frontPods[who] = append(n.frontPods[who], p)
 		}
 	}
 	for _, p := range pods {
@@ -226,10 +228,31 @@ func (n *Network) findFronts(pods []corev1.Pod) {
 	}
 }
 
+// letIn opens what lets visitors in, because that's what it's for. Its service doesn't always show it:
+// a tunnel, or a load balancer of your own, can send visitors to one that's only for inside.
+func (n *Network) letIn(pods ...corev1.Pod) {
+	for _, p := range pods {
+		for _, k := range slices.Sorted(maps.Keys(n.services)) {
+			s := n.services[k]
+			if s.Namespace != p.Namespace || len(s.Spec.Selector) == 0 || !labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(p.Labels)) ||
+				!slices.ContainsFunc(s.Spec.Ports, func(x corev1.ServicePort) bool {
+					return !strings.Contains(x.Name, "webhook") && !strings.Contains(x.Name, "metrics")
+				}) {
+				continue
+			}
+			n.use(s.Namespace, s.Name, "", "It lets visitors in.")
+		}
+	}
+}
+
 // throughIngress notes who connects to a service because of an Ingress. If we know the controller, it's
 // only that one. Otherwise we can't tell where visitors come from.
 func (n *Network) throughIngress(ns, service, class string) {
-	homes := n.fronts[cmp.Or(n.classes[class], "none")]
+	who := cmp.Or(n.classes[class], "none")
+	homes := n.fronts[who]
+	if len(homes) > 0 {
+		n.letIn(n.frontPods[who]...)
+	}
 	if len(homes) == 0 {
 		n.use(ns, service, "", "A web route sends visitors to it.")
 	}

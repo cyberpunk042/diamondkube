@@ -77,6 +77,7 @@ func TestWaysOnTheCluster(t *testing.T) {
 		t.Fatal("before, everyone should reach the shop: " + visit(direct, host))
 	}
 
+	reader := readOnly(t, c)
 	for _, d := range doors {
 		door, address, _ := strings.Cut(d, "=")
 		way := Way{Door: door, Host: host, To: "ways-shop/Deployment/shop", Port: 8080}
@@ -101,7 +102,7 @@ func TestWaysOnTheCluster(t *testing.T) {
 		if open(direct+":81", host) {
 			t.Errorf("%s: another port is open", door)
 		}
-		v, err := readOnly(t, c).Review(ctx, saved(t, c, ctx, ch))
+		v, err := reader.Review(ctx, saved(t, c, ctx, ch))
 		if err != nil {
 			t.Fatal(err)
 		}

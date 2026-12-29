@@ -424,6 +424,7 @@ func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route
 		for i, p := range pods {
 			if inMesh(&pods[i]) && !p.Spec.HostNetwork && match(p) && !slices.Contains(out, p.Namespace) {
 				out = append(out, p.Namespace)
+				n.letIn(p)
 			}
 		}
 		return out
@@ -435,7 +436,11 @@ func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route
 		}); len(l) > 0 {
 			return l, true
 		}
-		return n.fronts[cmp.Or(n.gates[g], "none")], false
+		who := cmp.Or(n.gates[g], "none")
+		if n.fronts[who] != nil {
+			n.letIn(n.frontPods[who]...)
+		}
+		return n.fronts[who], false
 	})
 	n.routes(own, func(g string) ([]string, bool) {
 		l := gateways[g]
