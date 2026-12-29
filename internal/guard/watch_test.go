@@ -173,6 +173,14 @@ func TestAttacks(t *testing.T) {
 	}
 }
 
+func TestOldAttacksAreNoNews(t *testing.T) {
+	start := time.Date(2026, 12, 29, 0, 54, 49, 0, time.UTC)
+	got := after([]alert{{ProcessName: "old", UpdatedTime: "2026-12-29T00:54:40.5Z"}, {ProcessName: "new", UpdatedTime: "2026-12-29T00:54:49.7Z"}, {ProcessName: "no time"}}, start)
+	if len(got) != 2 || got[0].ProcessName != "new" || got[1].ProcessName != "no time" {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestDue(t *testing.T) {
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {

@@ -491,6 +491,7 @@ This is tested by deleting every policy from a cluster, applying the folder, and
 - The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
 - Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
 - The watcher only sees attacks that KubeArmor reports. What a network rule or Kyverno refused doesn't give a message.
+- A watcher that you run outside the cluster can't tell DiamondKube's own test attacks from real ones, so testing gives a message.
 - Someone who is cluster admin can stop the watcher, or change what it compares with. Prometheus notices the first, but not the second. The file in your Git repository is the copy to trust.
 - Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.
 - The check recognises Kubernetes network policies that undo yours. For Cilium's and Calico's own kinds, it only tells you that some were added.

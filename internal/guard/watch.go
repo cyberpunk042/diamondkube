@@ -457,7 +457,7 @@ func (w *Watcher) alerts(ctx context.Context) {
 		return
 	}
 	var fresh []alert
-	for _, a := range as {
+	for _, a := range after(as, w.notes.Started) {
 		if _, ok := w.lines[a.id]; !ok {
 			fresh = append(fresh, a)
 		}
@@ -473,6 +473,14 @@ func (w *Watcher) alerts(ctx context.Context) {
 		return err == nil && !at.Before(from) && !at.After(to)
 	})
 	w.notes.Alerts = now
+}
+
+// after leaves out what happened before the watcher first started. That isn't news.
+func after(as []alert, start time.Time) []alert {
+	return slices.DeleteFunc(as, func(a alert) bool {
+		at, err := time.Parse(time.RFC3339Nano, a.UpdatedTime)
+		return err == nil && at.Before(start)
+	})
 }
 
 // save writes the notes when something in them matters, and otherwise only now and then.
