@@ -252,7 +252,7 @@ func (c *Cluster) reviewTetragon(ctx context.Context, v *Review, saved, live map
 		v.add(Unsure, "Tetragon couldn't be asked whether it loaded its policies", err.Error())
 	}
 	for _, w := range wrong {
-		v.add(Broken, "Tetragon isn't using a policy", "The policy is there, but Tetragon couldn't load it, so it protects nothing. "+w+tetragonHelp(w)+" It doesn't try again by itself. Restart Tetragon once that's solved.")
+		v.add(Broken, "Tetragon isn't using a policy", "The policy is there, but Tetragon couldn't load it, so it protects nothing. "+w+"."+tetragonHelp(w)+" It doesn't try again by itself. Restart Tetragon once that's solved.")
 	}
 }
 

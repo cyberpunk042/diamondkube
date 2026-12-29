@@ -405,7 +405,7 @@ jobs:
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
       - name: Forget what Tetragon saw
         run: |
-          sudo find /var/run/cilium/tetragon -name '*.log' -delete # where it keeps them on the node
+          sudo find /var/log/tetragon -name '*.log' -delete # where it keeps them on the node
           kubectl delete pod -n kube-system -l app.kubernetes.io/name=tetragon
           kubectl rollout status daemonset/tetragon -n kube-system --timeout=3m
       - name: Test the watcher
@@ -419,7 +419,7 @@ jobs:
           docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
       - name: Watch the cluster, delete a rule, and open shells
         run: |
-          sudo find /var/run/cilium/tetragon -name '*.log' -delete # where it keeps them on the node
+          sudo find /var/log/tetragon -name '*.log' -delete # where it keeps them on the node
           kubectl delete pod -n kube-system -l app.kubernetes.io/name=tetragon
           kubectl rollout status daemonset/tetragon -n kube-system --timeout=3m
           DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch

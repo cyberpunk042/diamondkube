@@ -156,7 +156,7 @@ func (c *Cluster) waitKept(ctx context.Context, ps []*unstructured.Unstructured)
 	for {
 		wrong, waiting, err := c.tetragonLoaded(ctx, l)
 		if err == nil && len(wrong) > 0 {
-			return errors.New("Tetragon took the policies, but couldn't load them all, so it wouldn't protect those apps. " + wrong[0] + tetragonHelp(wrong[0]))
+			return errors.New("Tetragon took the policies, but couldn't load them all, so it wouldn't protect those apps. " + wrong[0] + "." + tetragonHelp(wrong[0]))
 		}
 		if err == nil && len(waiting) == 0 {
 			return nil
