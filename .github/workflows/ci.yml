@@ -171,7 +171,7 @@ jobs:
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
       - name: Forget what KubeArmor saw
         run: |
-          kubectl rollout restart deployment/kubearmor-relay -n kubearmor
+          kubectl delete pod -n kubearmor -l kubearmor-app=kubearmor-relay # and waits until it is gone
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Test the watcher
         run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
@@ -184,7 +184,7 @@ jobs:
           docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
       - name: Watch the cluster, delete a rule, and open shells
         run: |
-          kubectl rollout restart deployment/kubearmor-relay -n kubearmor
+          kubectl delete pod -n kubearmor -l kubearmor-app=kubearmor-relay # and waits until it is gone
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
           DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
       - name: Run the exported install script
@@ -302,8 +302,8 @@ jobs:
           kubectl get globalnetworkpolicies.projectcalico.org,stagedglobalnetworkpolicies.projectcalico.org,networkpolicies.projectcalico.org -A -o yaml || true
           kubectl logs -n calico-system deployment/whisker --all-containers --tail=30 || true
 
-  # The watcher together with the usual Prometheus, Alertmanager and Grafana. Once without
-  # a receiver, as Alertmanager starts, and once with one.
+  # The watcher together with the usual Prometheus, Alertmanager and Grafana. There's always a
+  # team that could hear the alerts, but only in one case a route that leads to it.
   prometheus:
     name: prometheus (${{ matrix.receiver }})
     runs-on: ubuntu-24.04
@@ -312,10 +312,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - receiver: "nobody"
-            receivers: '[{"name":"null"}]'
-          - receiver: "a team"
-            receivers: '[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]'
+          - {receiver: "nobody", route: "null", routed: "false"}
+          - {receiver: "a team", route: "team", routed: "true"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -327,7 +325,8 @@ jobs:
         run: |
           $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
           helm install mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --create-namespace --wait --timeout 8m \
-            --set-json 'alertmanager.config.receivers=${{ matrix.receivers }}'
+            --set-json 'alertmanager.config.receivers=[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]' \
+            --set-string 'alertmanager.config.route.receiver=${{ matrix.route }}'
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n payments deployment/checkout-api --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
@@ -337,7 +336,7 @@ jobs:
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
       - name: Watch the cluster, and stop the watcher
-        run: go build -o diamondkube . && npm --prefix ui ci && DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+        run: go build -o diamondkube . && npm --prefix ui ci && DIAMONDKUBE_TEST_ROUTED=${{ matrix.routed }} DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: "screens-prometheus-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore}

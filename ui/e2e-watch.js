@@ -68,6 +68,7 @@ async function main() {
   ok('a saved setup alone is only the baseline', f.level === 1 && /Nothing checks by itself/.test(JSON.stringify(f)), JSON.stringify(f));
 
   await p.click('[data-do=watch]'); await idle();
+  if (process.env.DIAMONDKUBE_TEST_ROUTED) ok('it knows whether Alertmanager sends alerts to anyone', String(prom.routed) === process.env.DIAMONDKUBE_TEST_ROUTED, JSON.stringify(prom));
   ok('it won’t start a watcher that nobody hears', /Fill in Slack or email/.test(await text()) || prom.found, await text());
   if (prom.found) { await p.click('[data-do=watchStop]'); await idle(); }
   await p.fill('[name=alert-slack]', address.replace(SECRET, 'wrong')); await p.click('[data-do=watchTest]'); await idle();
@@ -109,7 +110,7 @@ async function main() {
     for (let i = 0; i < 60; i++) { s = await p.evaluate(() => call('watcher', null, 'GET')); if (s.prometheus.loaded) break; await sleep(3); }
     ok('Prometheus has the rules', s.prometheus.loaded, JSON.stringify(s) + kc('get prometheusrules,servicemonitors -A'));
     f = await facet();
-    ok(prom.routed ? 'with a receiver, watching is at zero trust' : 'it says that Alertmanager sends nothing', prom.routed ? f.level === 3 : f.level === 2 && /nowhere to send/.test(JSON.stringify(f)), JSON.stringify(f));
+    ok(prom.routed ? 'with a receiver, watching is at zero trust' : 'it says that Alertmanager sends nothing', prom.routed ? f.level === 3 : f.level === 2 && /sends it to nobody/.test(JSON.stringify(f)), JSON.stringify(f));
     // Prometheus reads through a port that the rules must leave open.
     const ask = q => { try { return JSON.parse(kc(`get --raw /api/v1/namespaces/${prom.name.split('/')[0]}/services/prometheus-operated:9090/proxy/api/v1/query?query=${encodeURIComponent(q)}`)).data.result; } catch { return []; } };
     let read = []; for (let i = 0; i < 40 && !read.length; i++) { read = ask('diamondkube_rules'); await sleep(3); }

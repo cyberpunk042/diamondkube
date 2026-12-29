@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,7 +30,7 @@ type PromState struct {
 	Name   string `json:"name"`          // namespace/name
 	Why    string `json:"why,omitempty"` // why it can't take them
 	Loaded bool   `json:"loaded"`        // it really has our rules now
-	Routed bool   `json:"routed"`        // and an Alertmanager that has somewhere to send them
+	Routed bool   `json:"routed"`        // and Alertmanager sends the watcher's alert to someone
 	Route  string `json:"route,omitempty"`
 }
 
@@ -256,12 +255,10 @@ func (c *Cluster) prometheus(ctx context.Context) (PromState, error) {
 				}
 			}
 		case "alertmanager":
-			var a []struct{ Name string }
-			if ready(p) && c.ask(ctx, p, "9093", "api/v2/receivers", &a) == nil {
-				i := slices.IndexFunc(a, func(x struct{ Name string }) bool { return x.Name != "null" && x.Name != "" })
-				if i >= 0 && !s.Routed {
-					s.Routed, s.Route = true, a[i].Name
-				}
+			var a struct{ Config struct{ Original string } }
+			if !s.Routed && ready(p) && c.ask(ctx, p, "9093", "api/v2/status", &a) == nil {
+				s.Route = heardBy(a.Config.Original, map[string]string{"alertname": stoppedAlert, "severity": "critical", "prometheus": s.Name})
+				s.Routed = s.Route != ""
 			}
 		}
 	}

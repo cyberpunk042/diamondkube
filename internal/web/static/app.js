@@ -453,7 +453,7 @@ function watchIt() {
     const say = !w.problem && (!w.checked || !w.told) ? ['text-slate-300', 'The watcher is starting. Its first message is on its way.']
       : !w.running ? ['text-rose-300', `The watcher isn’t working. ${w.problem || ''}`] : w.failing ? ['text-rose-300', 'The watcher runs, but its checks don’t work.']
       : w.waiting ? ['text-rose-300', `The watcher can’t send its messages. ${w.waiting === 1 ? '1 is' : w.waiting + ' are'} waiting.`]
-      : !through.length ? ['text-amber-200', p.loaded ? 'The watcher runs, and Prometheus has its alerts. But your Alertmanager has nowhere to send them.' : 'The watcher runs. Prometheus hasn’t loaded its alerts yet.']
+      : !through.length ? ['text-amber-200', p.loaded ? 'The watcher runs, and Prometheus has its alerts. But your Alertmanager sends them to nobody.' : 'The watcher runs. Prometheus hasn’t loaded its alerts yet.']
       : ['text-emerald-300', `The watcher checks every minute, and tells you through ${through.join(' and ')}.`];
     return box(`<p role="status" class="text-sm ${say[0]} mt-2 break-words">${esc(say[1])}</p>
       ${w.running ? `<p class="text-xs text-slate-400 mt-1">Last check: ${esc(new Date(w.checked).toLocaleTimeString())}. ${w.broken ? count(w.broken, 'protection isn’t', 'protections aren’t') + ' working.' : 'All your rules are in place.'} ${p.loaded && p.routed ? 'If it stops, Prometheus tells you.' : 'If it stops, its daily summary doesn’t come.'}</p>` : ''}
@@ -468,7 +468,7 @@ function watchIt() {
       ${a.via === 'slack' ? `<div class="md:col-span-2">${field('slack', 'Webhook address. In Slack, make an app with an incoming webhook for one channel.', 'type="password" placeholder="https://hooks.slack.com/services/…"')}</div>` : ''}
       ${a.via === 'email' ? `<div class="md:col-span-2">${field('key', 'API key from Resend. One that can only send is enough.', 'type="password" placeholder="re_…"')}</div>${field('from', 'From an address on a domain that you verified with Resend', 'placeholder="diamondkube@example.com"')}${field('to', 'To, with commas between addresses', 'placeholder="you@example.com"')}` : ''}
       ${field('daily', 'Daily summary at', 'type="time" required')}</div>
-    ${a.via === 'prometheus' ? `<p class="text-sm mt-3 ${p.routed ? 'text-slate-300' : 'text-amber-200'}">${p.routed ? `Your Alertmanager sends alerts to “${esc(p.route)}”.` : 'We found no receiver in your Alertmanager. Until you add one, nobody hears these alerts.'}</p>`
+    ${a.via === 'prometheus' ? `<p class="text-sm mt-3 ${p.routed ? 'text-slate-300' : 'text-amber-200'}">${p.routed ? `Your Alertmanager sends alerts to “${esc(p.route)}”.` : 'Your Alertmanager sends these alerts to nobody. Until you add a receiver, and a route that leads to it, you won’t hear anything.'}</p>`
       : p.found ? `<p class="text-sm text-slate-300 mt-3">We found Prometheus (${esc(p.name)}). It also gets an alert for when the watcher itself stops, and Grafana gets a dashboard.</p>`
       : p.why ? `<p class="text-sm text-slate-400 mt-3">We found Prometheus (${esc(p.name)}), but ${esc(p.why)}.</p>` : ''}
     <div class="flex flex-wrap items-center gap-3 mt-4">${a.via === 'prometheus' ? '' : '<button data-do="watchTest" class="btn-soft">Send a test message</button>'}<button data-do="watch" class="btn-main">${w.installed ? 'Update the watcher' : 'Start the watcher'}</button>${a.change ? '<button data-do="watchKeep" class="btn-soft">Cancel</button>' : ''}</div>

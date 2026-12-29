@@ -1115,8 +1115,8 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 	}
 	switch {
 	case len(told) == 0:
-		f.say(Gap, "The watcher runs, but nobody hears from it. Your Alertmanager has nowhere to send its alerts.")
-		f.Next = &Step{Text: "Add Slack or email in the last step of the wizard, or give your Alertmanager a receiver.", Wizard: true}
+		f.say(Gap, "The watcher runs, but nobody hears from it. Your Alertmanager sends its alert to nobody.")
+		f.Next = &Step{Text: "Add Slack or email in the last step of the wizard, or add a receiver to your Alertmanager and a route that leads to it.", Wizard: true}
 		return nil
 	case s.Waiting > 0:
 		f.say(Gap, "The watcher can't send its messages: %s waiting.", plural(s.Waiting, "is", "are"))
@@ -1136,7 +1136,7 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 	f.say(Gap, "If the watcher stops, only a missing daily summary shows it.")
 	switch {
 	case s.Prom.Loaded:
-		f.Next = &Step{Text: "Prometheus has the alert for this, but your Alertmanager has nowhere to send it. Give it a receiver."}
+		f.Next = &Step{Text: "Prometheus has the alert for this, but your Alertmanager sends it to nobody. Add a receiver, and a route that leads to it."}
 	case s.Prom.Found:
 		f.Next = &Step{Text: "You have Prometheus, but it doesn't use the watcher's rules. Start the watcher again in the last step of the wizard.", Wizard: true}
 	default:

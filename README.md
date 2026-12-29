@@ -384,9 +384,9 @@ Make a Slack app with an [incoming webhook](https://docs.slack.dev/messaging/sen
 If your cluster runs the Prometheus Operator, for example through `kube-prometheus-stack`, the watcher also gets alert rules, and Grafana a dashboard. Prometheus silently ignores rules without the right labels, so DiamondKube reads which ones yours accepts, and later asks it whether it really loaded them.
 
 - **If you chose Slack or email,** Prometheus only guards the watcher: it warns when the watcher stops, or can't send. So nobody gets the same message twice.
-- **If you chose only Prometheus,** all alerts go through your Alertmanager. Many have no receiver at first, and then nobody hears anything. The home screen says so.
+- **If you chose only Prometheus,** all alerts go through your Alertmanager. Many send everything to nobody at first. DiamondKube follows your Alertmanager's routes to see where the watcher's alert would end up, and tells you if that's nowhere.
 
-**What if the watcher itself stops?** Prometheus notices after about 20 minutes. Without Prometheus, the only sign is that the daily summary doesn't come. That's why Watching only reaches zero trust with Prometheus and a receiver.
+**What if the watcher itself stops?** Prometheus notices after about 20 minutes. Without Prometheus, the only sign is that the daily summary doesn't come. That's why Watching only reaches zero trust with Prometheus, and an Alertmanager that sends its alert to someone.
 
 ### Without putting it in the cluster
 
