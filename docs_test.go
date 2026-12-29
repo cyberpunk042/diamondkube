@@ -190,7 +190,7 @@ func TestPipelineIsExplained(t *testing.T) {
 		if !slices.Contains(pipeline.Jobs["publish"].Needs, name) {
 			t.Errorf("an image could be published although %s failed", name)
 		}
-		row := regexp.MustCompile("(?m)^\\| `" + name + "` \\|.*$").FindAllString(page, -1)
+		row := regexp.MustCompile("(?m)^\\| `"+name+"` \\|.*$").FindAllString(page, -1)
 		if len(row) != 2 {
 			t.Errorf("docs/code/pipelines.md must have %s in two tables: what it does, and which tests it runs", name)
 			continue
