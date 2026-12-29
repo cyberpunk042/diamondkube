@@ -4,65 +4,70 @@ on: {workflow_dispatch: {}}
 permissions: {contents: read}
 jobs:
   try:
+    strategy: {fail-fast: false, matrix: {hooks: [true, false]}}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - run: printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane, extraMounts: [{hostPath: /proc, containerPath: /procHost}]}]\n' > kind.yaml
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, config: kind.yaml}
       - name: Install Tetragon
         run: |
-          uname -r; cat /sys/kernel/security/lsm; echo; grep -E "KPROBE_OVERRIDE|BPF_LSM" "/boot/config-$(uname -r)"
-          helm repo add cilium https://helm.cilium.io; helm search repo cilium/tetragon
-          helm install tetragon cilium/tetragon --version 1.8.0 -n kube-system --set tetragon.hostProcPath=/proc --wait --timeout 5m
-          kubectl get pods,ds,deploy,cm -n kube-system -o wide --show-labels | grep -i tetragon
-          kubectl get crd | grep -i trac
+          helm install tetragon tetragon --repo https://helm.cilium.io --version 1.8.0 -n kube-system --set tetragon.hostProcPath=/procHost --set rthooks.enabled=${{ matrix.hooks }} --set rthooks.interface=nri-hook --wait --timeout 5m
+          kubectl get pods -n kube-system | grep -i tetragon
       - name: Block
         run: |
+          set +e
           kubectl create ns shop
-          kubectl create deployment api -n shop --image=docker.io/library/python:3.14-slim -- python -m http.server
+          for a in api other; do kubectl create deployment $a -n shop --image=docker.io/library/python:3.14-slim -- python -m http.server; done
           kubectl create deployment alpine -n shop --image=docker.io/library/alpine:3.24 -- sleep 9999
-          kubectl create deployment other -n shop --image=docker.io/library/python:3.14-slim -- python -m http.server
-          kubectl rollout status -n shop deployment/api --timeout=2m; kubectl rollout status -n shop deployment/alpine --timeout=2m; kubectl rollout status -n shop deployment/other --timeout=2m
-          policy() { # name, app, mode, action
-            cat <<Y
-          apiVersion: cilium.io/v1alpha1
-          kind: TracingPolicyNamespaced
-          metadata: {name: $1, namespace: shop}
-          spec:
-            podSelector: {matchExpressions: [{key: app, operator: In, values: [$2]}]}
-            options: [{name: policy-mode, value: $3}]
-            kprobes:
-              - call: security_bprm_check
-                syscall: false
-                message: Start a program
-                args: [{index: 0, type: linux_binprm}]
-                selectors:
-                  - matchArgs: [{index: 0, operator: Postfix, values: [/sh, /bash, /dash, /ash, /zsh, /ksh]}]
-                    matchActions: [{action: Override, argError: -13}]
-                  - matchArgs: [{index: 0, operator: Prefix, values: [/tmp/, /var/tmp/, /dev/shm/]}]
-                    matchActions: [{action: Override, argError: -13}]
-              - call: security_file_open
-                syscall: false
-                message: Open a file
-                args: [{index: 0, type: file}]
-                selectors:
-                  - matchArgs: [{index: 0, operator: Prefix, values: [/run/secrets/kubernetes.io/serviceaccount/, /var/run/secrets/kubernetes.io/serviceaccount/]}]
-                    matchActions: [{action: Override, argError: -13}]
-          Y
-          }
-          tetra() { kubectl exec -n kube-system ds/tetragon -c tetragon -- tetra "$@"; }
-          events() { kubectl logs -n kube-system -l app.kubernetes.io/name=tetragon -c export-stdout --tail=-1 | grep -E "\"policy_name\":\"$1\"" | tail -"$2"; }
-          tryall() { for a in api alpine other; do echo "== $a"; x() { echo "+ $*"; timeout 20 kubectl exec -n shop "deploy/$a" -- "$@" 2>&1 | cut -c1-200; }
-            x sh -c 'echo hi'; x /bin/bash -c 'echo hi'; x head -c 1 /var/run/secrets/kubernetes.io/serviceaccount/token; echo
-            x cp /bin/echo /tmp/e; x /tmp/e hi; x cp /usr/bin/id /tmp/id; x /tmp/id; x rm -f /tmp/e /tmp/id; x id; done; }
-          policy watch api,alpine monitor | kubectl apply -f -; sleep 5; tetra tracingpolicy list; tryall; events watch 6
-          kubectl delete tracingpoliciesnamespaced -n shop watch; policy block api,alpine enforce | kubectl apply -f -; sleep 5; tetra tracingpolicy list; tryall; events block 6
-          kubectl get tracingpoliciesnamespaced -n shop -o yaml | tail -40
-          echo "=== no mode"; kubectl patch tracingpoliciesnamespaced -n shop block --type=json -p '[{"op":"remove","path":"/spec/options"}]'; sleep 4; tetra tracingpolicy list; kubectl exec -n shop deploy/api -- sh -c 'echo hi' || true
-          echo "=== new pods"; for i in 1 2 3; do kubectl run "early$i" -n shop --labels=app=api --image=docker.io/library/python:3.14-slim --restart=Never -- python -c "import subprocess,time;[(print(i, subprocess.run(['sh','-c','echo in'],capture_output=True).stdout if True else 0),time.sleep(.1)) for i in range(20)]"; done; sleep 15; for i in 1 2 3; do kubectl logs -n shop "early$i" 2>&1 | head -12; done
-          echo "=== many"; for i in $(seq 60); do policy "many$i" "nobody$i" enforce; echo ---; done | kubectl apply -f - | tail -1; sleep 45; tetra tracingpolicy list | awk '{print $2,$4,$8,$9}' | sort | uniq -c -f1 | head; tetra tracingpolicy list | tail -25; kubectl logs -n kube-system -l app.kubernetes.io/name=tetragon -c tetragon --tail=400 | grep -iE "error|warn" | cut -c1-400 | tail -12
-          kubectl get tracingpoliciesnamespaced -n shop many50 -o yaml | tail -20
+          for a in api other alpine; do kubectl rollout status -n shop deployment/$a --timeout=2m; done
+          hook() { # way, name, type
+            case $1 in lsm*) echo "    - hook: $2";; *) echo "    - call: security_${2%_security}"; echo "      syscall: false";; esac
+            echo "      message: '$4'"; echo "      args: [{index: 0, type: $3}]"; }
+          act() { case $1 in *kill) echo "matchActions: [{action: Sigkill}]";; *) echo "matchActions: [{action: Override, argError: -13}]";; esac; }
+          policy() { # name, apps, mode, way
+            echo "apiVersion: cilium.io/v1alpha1"; echo "kind: TracingPolicyNamespaced"; echo "metadata: {name: $1, namespace: shop}"; echo "spec:"
+            echo "  podSelector: {matchExpressions: [{key: app, operator: In, values: [$2]}]}"
+            echo "  options: [{name: policy-mode, value: $3}, {name: disable-kprobe-multi, value: 'true'}]"
+            case $4 in lsm*) echo "  lsmhooks:"; b=bprm_check_security;; *) echo "  kprobes:"; b=bprm_check_security; esac
+            case $4 in lsm*) hook $4 $b linux_binprm Start;; *) hook $4 bprm_check_security linux_binprm Start;; esac
+            echo "      selectors:"
+            echo "        - matchArgs: [{index: 0, operator: Postfix, values: [/sh, /bash, /dash, /ash, /zsh, /ksh]}]"; echo "          $(act $4)"
+            echo "        - matchArgs: [{index: 0, operator: Prefix, values: [/tmp/, /var/tmp/, /dev/shm/]}]"; echo "          $(act $4)"
+            hook $4 file_open file Open
+            echo "      selectors:"
+            echo "        - matchArgs: [{index: 0, operator: Prefix, values: [/run/secrets/kubernetes.io/serviceaccount/, /var/run/secrets/kubernetes.io/serviceaccount/]}]"; echo "          $(act $4)"
+            echo "---"; }
+          tetra() { kubectl exec -n kube-system ds/tetragon -c tetragon -- tetra "$@" 2>&1; }
+          errors() { tetra tracingpolicy list -o json | jq -r '(.policies // .)[]? | select(.error != null and .error != "") | .error' | sed 's/many[0-9]*/manyN/g' | sort | uniq -c | cut -c1-900; }
+          events() { kubectl logs -n kube-system -l app.kubernetes.io/name=tetragon -c export-stdout --tail=-1 | grep "\"policy_name\":\"$1\"" | tail -"$2" | cut -c1-2600; }
+          tryall() { for a in $1; do echo "== $a"; x() { echo "+ $*"; timeout 20 kubectl exec -n shop "deploy/$a" -- "$@" 2>&1 | tail -c 260; }
+            x sh -c 'echo hi'; x head -c 1 /var/run/secrets/kubernetes.io/serviceaccount/token; x cp /bin/echo /tmp/e; x /tmp/e hi; x rm -f /tmp/e; x id; done; }
+          early() { for i in 1 2 3; do kubectl run "early$i" -n shop --labels=app=api --image=docker.io/library/python:3.14-slim --restart=Never -- python -c "
+          import subprocess,time
+          t=time.time()
+          for i in range(40):
+              try: r=subprocess.run(['sh','-c','echo in'],capture_output=True); r='OPEN' if r.stdout else 'killed %s' % r.returncode
+              except Exception as e: r=type(e).__name__
+              print(round(time.time()-t,2), r, flush=True); time.sleep(.05)
+          "; done; sleep 12; for i in 1 2 3; do echo "-- early$i"; kubectl logs -n shop "early$i" 2>&1 | awk '{n[$2" "$3]++; l[$2" "$3]=$1} END {for (k in n) print k, n[k], "times, last at", l[k]}'; done; kubectl delete pod -n shop early1 early2 early3 --wait=true >/dev/null; }
+          for way in lsm kprobe kprobekill; do
+            echo "################ $way"
+            policy watch api,alpine monitor $way | kubectl apply -f -; sleep 5; tetra tracingpolicy list; errors; tryall "api"; events watch 2
+            policy watch api,alpine enforce $way | kubectl apply -f -; sleep 5; tetra tracingpolicy list; errors; tryall "api alpine other"; events watch 1
+            echo "== new pods"; early
+            kubectl delete tracingpoliciesnamespaced -n shop --all >/dev/null
+            echo "== many"; for i in $(seq 60); do policy "many$i" "nobody$i" enforce $way; done | kubectl apply -f - | tail -1; sleep 40
+            tetra tracingpolicy list -o json | jq -r '(.policies // .)[]? | .state' | sort | uniq -c; errors
+            echo "== many that only watch"; kubectl delete tracingpoliciesnamespaced -n shop --all >/dev/null; for i in $(seq 60); do policy "many$i" "nobody$i" monitor $way; done | kubectl apply -f - | tail -1; sleep 40
+            tetra tracingpolicy list -o json | jq -r '(.policies // .)[]? | "\(.state) \(.kernel_memory_bytes)"' | sort | uniq -c; errors
+            kubectl delete tracingpoliciesnamespaced -n shop --all >/dev/null; sleep 5
+          done
+          tetra tracingpolicy list -o json | head -c 1500
       - name: Details
         if: always()
         run: |
-          kubectl get ds,deploy,cm -n kube-system -l app.kubernetes.io/part-of=tetragon -o yaml | grep -vE "^ *f:" | head -260
+          kubectl top pod -A 2>/dev/null; kubectl get pods -A -o wide; kubectl get ds -n kube-system tetragon -o jsonpath='{.spec.template.spec}' | jq 'del(.volumes)' | head -c 7000
+          kubectl exec -n kube-system ds/tetragon -c tetragon -- tetra tracingpolicy list -h
+          kubectl get --raw "/api/v1/namespaces/kube-system/pods/$(kubectl get pod -n kube-system -l app.kubernetes.io/name=tetragon -o jsonpath='{.items[0].metadata.name}'):2112/proxy/metrics" | grep -E "policy" | head -30
