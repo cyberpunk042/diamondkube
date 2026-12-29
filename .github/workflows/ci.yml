@@ -189,6 +189,7 @@ jobs:
 
   # Real visitors, through a real gateway or Ingress controller. Nobody gets around it
   visitors:
+    name: visitors (${{ matrix.through }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:

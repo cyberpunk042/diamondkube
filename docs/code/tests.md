@@ -130,4 +130,4 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 - a function of the page has none, or one of its files doesn't say what it's for,
 - the guide of `internal/guard` forgets a file,
 - **any file of this repository isn't explained in these pages,** or these pages name a function that doesn't exist,
-- a job of the pipeline isn't explained, or the image could be published without it.
+- a job of the pipeline isn't explained with its variants and tests, or the image could be published without it.

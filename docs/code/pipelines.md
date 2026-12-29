@@ -7,6 +7,8 @@ There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci
 - [The way of a change](#the-way-of-a-change)
 - [What every cluster job does](#what-every-cluster-job-does)
 - [The jobs](#the-jobs)
+- [Jobs with several variants](#jobs-with-several-variants)
+- [Which tests each job runs](#which-tests-each-job-runs)
 - [Publishing](#publishing)
 - [Why you can trust it](#why-you-can-trust-it)
 - [When a job fails](#when-a-job-fails)
@@ -49,7 +51,7 @@ Each job has a time limit. A cluster that hangs is a failure, and not something 
 
 ## The jobs
 
-The minutes come from the run of 29 December 2026.
+The minutes come from the run of 29 December 2026. Five jobs run several times, each time with something different, such as `prometheus (nobody)` and `prometheus (a team)`. [Their variants](#jobs-with-several-variants) are below.
 
 ### Without a cluster
 
@@ -100,6 +102,100 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `nodes` | 11 and 14 | Stops nodes, upgrades and adds some, while apps call each other and attacks go on. Once with kind's own network and once with Calico |
 | `size` | 7 | 2,000 apps on 200 pretend nodes. It fails if something takes much longer than it should |
 | `clusters` | 3 | Three clusters: a weak one, a better one, and one that's switched off. The weakest must come first, and the dead one may not hold up the rest |
+
+## Jobs with several variants
+
+GitHub shows each variant as a job of its own, with its name in brackets. If one of them fails, the others go on. So you see whether the problem is ours or only shows up with one tool.
+
+### prometheus: does anyone hear the alarm?
+
+The watcher can tell you that something is wrong. But who tells you that *the watcher* stopped? Prometheus can, if its alerts lead to a person. The usual Alertmanager often sends them to an empty receiver, and nobody notices. So both cases have the same receiver called `team`, and only differ in the route:
+
+| Variant | Where the alerts go | What the program must say |
+|---|---|---|
+| `prometheus (nobody)` | To the empty receiver. `team` exists, but no route leads to it | "Your Alertmanager sends its alert to nobody." Watching stays at the second level, and it says how to fix that |
+| `prometheus (a team)` | To `team` | Watching is at zero trust, the highest level |
+
+The mistake to catch is a program that sees a receiver called `team`, and believes that somebody listens.
+
+Everything else is the same in both. The watcher starts from the wizard and sends its messages to a stand-in for Slack. Someone deletes a rule, and exactly one message arrives. Prometheus must be able to read the watcher although everything is closed. Then the job stops the watcher, and Prometheus must notice.
+
+### istio: two ways to build the mesh
+
+| Variant | How Istio works there | What only this one does |
+|---|---|---|
+| `istio (ambient)` | One program on each node encrypts for all of its apps | Changes the setup of a closed cluster while someone keeps attacking, and goes through the wizard in a browser |
+| `istio (sidecar)` | Each app gets a proxy into its own pod, which only comes with a new pod | Nothing more. It's there because a refused call looks different: a proxy that gets no encryption answers with an error of its own |
+
+Both attack the same rules, and close and restart Istio's own namespace.
+
+### visitors: six ways in
+
+The test is the same for all six. At first, nobody gets in. Then one name leads to one port of one app. Another name, another port, and the direct way around the gateway must stay closed. At the end, taking the permission away closes it again.
+
+| Variant | What lets visitors in | Why it's a case of its own |
+|---|---|---|
+| `visitors (traefik)` | Traefik, twice: as an Ingress controller and as a gateway | The two ways are set up with different objects |
+| `visitors (envoy)` | Envoy Gateway | It keeps the pods of every gateway in its own namespace, far from the gateway itself |
+| `visitors (contour)` | Contour, as an Ingress controller | The program that decides and the one that passes calls on are different pods |
+| `visitors (kong)` | Kong, as an Ingress controller | The same, and with a proxy of its own |
+| `visitors (ambient)` | Istio's gateway, and the shop is in the mesh | Istio's rules must allow the gateway too, and not only the network's |
+| `visitors (sidecar)` | Istio's gateway, with proxies in the shop's pods | The same, where each pod checks for itself |
+
+### learn: two sources of real traffic
+
+| Variant | Who listens | What's different |
+|---|---|---|
+| `learn (cilium)` | A small program in the cluster, which reads from Cilium's Hubble | It hears the *names* of places outside the cluster, and that they're refused later. The job also stops the learner, keeps what it learned, and then makes it forget |
+| `learn (calico)` | DiamondKube on this computer, which reads from Calico's Whisker | Calico only says *that* an app connects outside, and not where. The page must say so, instead of guessing |
+
+Both must hear a connection that no setting mentions, and a job that only runs for a second. They must also say which job hasn't run yet, and which app they heard nothing of.
+
+### nodes: two networks that break differently
+
+| Variant | Network | Why it's a case of its own |
+|---|---|---|
+| `nodes (kind's own)` | The simple one that comes with kind | The ordinary network rules of Kubernetes |
+| `nodes (calico)` | Calico | Its rules pass through programs that run in the cluster too. When their node dies, they have to move first |
+
+Both have three nodes for Kubernetes and three for apps. And both go through the same six events, while a stranger tries to get in all the time:
+
+1. Kubernetes gets another address.
+2. A node is upgraded: its pods move, and it's replaced.
+3. A node dies without a word.
+4. Kyverno is upgraded.
+5. Kyverno crashes, and can't come back.
+6. Someone switches Kyverno off.
+
+## Which tests each job runs
+
+To find what a red job was doing, look for its test in this table. [The page about the tests](tests.md) explains the files that they're in.
+
+| Job | Tests in Go | In a browser |
+|---|---|---|
+| `unit` | All that need no cluster | |
+| `node-tools` | `TestPublishedToolsPass` | |
+| `kyverno` | All that need nothing but Kyverno | `e2e` |
+| `kubearmor` | `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
+| `tetragon` | `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
+| `apps` | `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
+| `cilium` | `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
+| `calico` | `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
+| `istio` | `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
+| `egress` | `TestEgressOnTheCluster` | |
+| `visitors` | `TestWaysOnTheCluster` | |
+| `learn` | | `e2e-learn` |
+| `tools` | `TestToolsKeepWorking` | |
+| `argo` | `TestArgoOnTheCluster` | |
+| `prometheus` | | `e2e-watch` |
+| `vulnerabilities` | `TestScannerCommand`, `TestExploited`, `TestScansGoOn` | `e2e-holes` |
+| `kubescape` | `TestExploited` | |
+| `ask` | `TestRightsOnTheCluster`, `TestAtRestOnTheCluster` | `e2e-ask` |
+| `nodes` | `TestNodesComeAndGo` | |
+| `size` | `TestSize` | |
+| `clusters` | None: it runs `diamondkube clusters`, and checks the answer | |
+
+A name stands for every test that starts with it. `e2e` goes through the whole wizard, and the others through one part of the page. They're in [the folder `ui`](repository.md#clicking-through-it).
 
 ## Publishing
 
@@ -160,6 +256,6 @@ These tests change the cluster that they get. The first two commands make sure t
 1. Write the test first, and see it pass on a cluster of your own.
 2. Copy the job that's most like yours, and keep "Show what went wrong". You'll need it.
 3. Add the job to `needs` of `publish`. Otherwise an image could come out although your test failed.
-4. Explain it on this page.
+4. Explain it on this page, with each of its variants and tests.
 
 [A test](../../docs_test.go) fails if you forget one of the last two.

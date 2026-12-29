@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 // Longer functions than this need a comment, also when only their own package uses them.
@@ -157,28 +161,58 @@ func TestEveryFileIsExplained(t *testing.T) {
 	}
 }
 
-// Every job of the pipeline is explained, and nothing is published unless all of them passed.
+// Every job of the pipeline is explained, with its variants and the tests that it runs. And nothing is
+// published unless all of them passed.
 func TestPipelineIsExplained(t *testing.T) {
-	pipeline, err := os.ReadFile(".github/workflows/ci.yml")
+	b, err := os.ReadFile(".github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := os.ReadFile("docs/code/pipelines.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, jobs, _ := strings.Cut(string(pipeline), "\njobs:\n")
-	needs := regexp.MustCompile(`(?m)^    needs: \[(.*)\]$`).FindStringSubmatch(jobs)
-	names := regexp.MustCompile(`(?m)^  ([\w-]+):$`).FindAllStringSubmatch(jobs, -1)
-	if needs == nil || len(names) < 2 {
-		t.Fatal("the pipeline looks different now")
-	}
-	for _, m := range names {
-		if !strings.Contains(string(page), "`"+m[1]+"`") {
-			t.Errorf("docs/code/pipelines.md doesn't explain the job %s", m[1])
+	var pipeline struct {
+		Jobs map[string]struct {
+			Needs    []string
+			Strategy struct{ Matrix map[string][]any }
+			Steps    []struct{ Run string }
 		}
-		if m[1] != "publish" && !slices.Contains(strings.Split(needs[1], ", "), m[1]) {
-			t.Errorf("an image could be published although %s failed", m[1])
+	}
+	if err := yaml.Unmarshal(b, &pipeline); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = os.ReadFile("docs/code/pipelines.md"); err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	tests := regexp.MustCompile(`\bTest\w+|run (e2e[\w-]*)`)
+	for name, job := range pipeline.Jobs {
+		if name == "publish" {
+			continue
+		}
+		if !slices.Contains(pipeline.Jobs["publish"].Needs, name) {
+			t.Errorf("an image could be published although %s failed", name)
+		}
+		row := regexp.MustCompile("(?m)^\\| `" + name + "` \\|.*$").FindAllString(page, -1)
+		if len(row) != 2 {
+			t.Errorf("docs/code/pipelines.md must have %s in two tables: what it does, and which tests it runs", name)
+			continue
+		}
+		for _, s := range job.Steps {
+			for _, m := range tests.FindAllString(s.Run, -1) {
+				if m = strings.TrimPrefix(m, "run "); !strings.Contains(row[1], "`"+m+"`") {
+					t.Errorf("docs/code/pipelines.md doesn't say that %s runs %s", name, m)
+				}
+			}
+		}
+		// A variant is a word such as "ambient", or a set of settings, of which one gives it its name.
+		for _, l := range job.Strategy.Matrix {
+			for _, v := range l {
+				values := []any{v}
+				if set, ok := v.(map[string]any); ok {
+					values = slices.Collect(maps.Values(set))
+				}
+				if !slices.ContainsFunc(values, func(v any) bool { return strings.Contains(page, fmt.Sprintf("| `%s (%v)` |", name, v)) }) {
+					t.Errorf("docs/code/pipelines.md doesn't explain a variant of %s: %v", name, v)
+				}
+			}
 		}
 	}
 }
