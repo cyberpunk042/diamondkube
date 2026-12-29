@@ -167,11 +167,14 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRuntime|TestWatch$' ./internal/guard/
-      - name: Restart the demo shop, so nothing from the last test is left
+        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+      # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
+      - name: Forget what KubeArmor saw
         run: |
           kubectl rollout restart deployment/kubearmor-relay -n kubearmor
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
+      - name: Test the watcher
+        run: DIAMONDKUBE_TEST_KUBEARMOR=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Build the watcher's image
@@ -180,7 +183,10 @@ jobs:
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
       - name: Watch the cluster, delete a rule, and open shells
-        run: DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+        run: |
+          kubectl rollout restart deployment/kubearmor-relay -n kubearmor
+          kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
+          DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
       - name: Run the exported install script
         run: |
           script=shots/diamondkube-infra/tools/install.sh
@@ -296,11 +302,20 @@ jobs:
           kubectl get globalnetworkpolicies.projectcalico.org,stagedglobalnetworkpolicies.projectcalico.org,networkpolicies.projectcalico.org -A -o yaml || true
           kubectl logs -n calico-system deployment/whisker --all-containers --tail=30 || true
 
-  # The watcher together with the usual Prometheus, Alertmanager and Grafana. Alertmanager starts
-  # without a receiver, as most do. Then it gets one.
+  # The watcher together with the usual Prometheus, Alertmanager and Grafana. Once without
+  # a receiver, as Alertmanager starts, and once with one.
   prometheus:
+    name: prometheus (${{ matrix.receiver }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - receiver: "nobody"
+            receivers: '[{"name":"null"}]'
+          - receiver: "a team"
+            receivers: '[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -311,7 +326,8 @@ jobs:
       - name: Install Kyverno, Prometheus and the demo shop
         run: |
           $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
-          helm install mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --create-namespace --wait --timeout 8m
+          helm install mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --create-namespace --wait --timeout 8m \
+            --set-json 'alertmanager.config.receivers=${{ matrix.receivers }}'
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n payments deployment/checkout-api --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
@@ -322,16 +338,9 @@ jobs:
           kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
       - name: Watch the cluster, and stop the watcher
         run: go build -o diamondkube . && npm --prefix ui ci && DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
-      - name: Give Alertmanager a receiver, and do it again
-        run: |
-          mv shots/watch shots/watch-without-receiver
-          helm upgrade mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --reuse-values --wait --timeout 5m \
-            --set-json 'alertmanager.config.receivers=[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]'
-          for _ in $(seq 40); do kubectl get --raw /api/v1/namespaces/monitoring/services/alertmanager-operated:9093/proxy/api/v2/receivers | grep -q team && break; sleep 3; done
-          DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: {name: screens-prometheus, path: shots, if-no-files-found: ignore}
+        with: {name: "screens-prometheus-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore}
       - name: Show what went wrong
         if: failure()
         run: |
