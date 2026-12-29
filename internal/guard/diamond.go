@@ -307,6 +307,18 @@ func leaveOut(atNode map[string][]string, already map[string]bool) string {
 	return " --set 'vpolExclude.excludeNamespaces={" + strings.Join(slices.Sorted(maps.Keys(all)), ",") + "}'"
 }
 
+// nodeSystem names the parts of the cluster itself that work on the nodes, so the standard policies
+// would refuse them. Kyverno leaves kube-system alone by itself, but not these.
+func nodeSystem(there map[string]corev1.Namespace) map[string][]string {
+	out := map[string][]string{}
+	for ns, name := range map[string]string{"kubearmor": "KubeArmor", "local-path-storage": "The local path provisioner"} {
+		if _, ok := there[ns]; ok {
+			out[ns] = []string{name}
+		}
+	}
+	return out
+}
+
 // limitsTools reports whether the wizard's rules block in a namespace, apart from their exceptions.
 func limitsTools(rules map[string]*unstructured.Unstructured, ns string) bool {
 	for _, id := range []string{"no-privileged", "no-host-access", "no-host-files"} {
@@ -361,7 +373,17 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 		return err
 	}
 	skipped := leftOut(chart)
+	leave := nodeSystem(v.ns)
+	maps.Copy(leave, atNode)
 	var refused []string
+	if blocking > LevelNone {
+		for _, ns := range slices.Sorted(maps.Keys(nodeSystem(v.ns))) {
+			if !skipped[ns] {
+				refused = append(refused, leave[ns]...)
+				f.say(Gap, "%s can't restart or update in %s, because the standard policies refuse it.", leave[ns][0], ns)
+			}
+		}
+	}
 	for _, ns := range v.spaces {
 		own := map[string]int{"baseline": LevelBaseline, "restricted": LevelIntermediary}[v.ns[ns].Labels[psa.EnforceLevelLabel]]
 		if own > LevelNone {
@@ -391,7 +413,7 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	if len(refused) > 0 {
 		f.Level = LevelNone
 		f.Next = &Step{Text: "Leave these tools out of the standard policies, before a node restarts: " + few3(refused) + ". Then let the wizard allow exactly what they need.",
-			Command: policiesCommand("upgrade", k.Version, " --reuse-values"+leaveOut(atNode, skipped))}
+			Command: policiesCommand("upgrade", k.Version, " --reuse-values"+leaveOut(leave, skipped))}
 		return nil
 	}
 	if own > 0 {
@@ -429,7 +451,7 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 		if len(bad) > 0 {
 			risk = "Fix " + appNames(bad) + " first. Otherwise " + map[bool]string{true: "it", false: "they"}[len(bad) == 1] + " can't restart or update."
 		}
-		profile := " --set podSecurityStandard=" + string(next) + leaveOut(atNode, skipped)
+		profile := " --set podSecurityStandard=" + string(next) + leaveOut(leave, skipped)
 		var spaces []string // where Kubernetes' own check fits
 		for _, ns := range v.spaces {
 			if len(atNode[ns]) == 0 {
@@ -453,7 +475,7 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 			f.Next = &Step{Text: "Install Kyverno's standard policies. At first they only report, so nothing stops working.", Command: policiesCommand(verb, k.Version, more)}
 		default:
 			f.Next = &Step{Text: "Make the standard policies block.", Risk: risk,
-				Command: policiesCommand("upgrade", k.Version, " --reuse-values --set validationFailureAction=Enforce")}
+				Command: policiesCommand("upgrade", k.Version, " --reuse-values --set validationFailureAction=Enforce"+leaveOut(leave, skipped))}
 		}
 		return nil
 	}

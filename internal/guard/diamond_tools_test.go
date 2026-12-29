@@ -3,6 +3,8 @@ package guard
 import (
 	"slices"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 func TestOnlyYourOwnAppsNeedYourSignature(t *testing.T) {
@@ -34,5 +36,13 @@ func TestAGatewayOfItsOwn(t *testing.T) {
 	}
 	if onlyGateway("door", []Workload{door, toolApp("door", "web", "a.example/web:1")}) {
 		t.Error("another app lives there too")
+	}
+}
+
+// KubeArmor works on the nodes, so the standard policies would keep it from restarting.
+func TestStandardPoliciesLeaveOutKubeArmor(t *testing.T) {
+	leave := nodeSystem(map[string]corev1.Namespace{"kubearmor": {}, "kube-system": {}, "kyverno": {}, "shop": {}})
+	if got := leaveOut(leave, map[string]bool{"istio-system": true}); got != " --set 'vpolExclude.excludeNamespaces={istio-system,kubearmor}'" {
+		t.Error(got)
 	}
 }
