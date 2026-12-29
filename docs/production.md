@@ -59,12 +59,13 @@ Another test has 2,000 apps in 100 namespaces, with 6,000 pods. Kwok pretends to
 | The preview, with rules for each app | 6 seconds |
 | Close everything: 2,200 rules, with the 40 seconds that it watches your apps | 2 minutes |
 | Check everything | 7 seconds |
-| The watcher's look, every minute | 1 second |
+| The watcher's quick look | 1 second |
+| The memory it needs for a full check | 300 MB, of the 512 MB that it may use |
 | Open it all again | 23 seconds |
 
 Starting a pod took 5 milliseconds with all rules on, and 3 without.
 
-**Kyverno needs more memory then.** Its chart gives the part that writes reports 128 MB. With 6,000 pods, that part ran out of memory again and again as soon as it had rules. The list warns you from 1,500 pods on, and shows the command.
+**Kyverno needs more memory then.** Its chart gives the part that writes reports 128 MB. With 6,000 pods, that part needs a little more than that even when nothing happens, so it was stopped again and again. The list warns you from 1,500 pods on, and shows the command that allows it 512 MB. Kyverno's other parts stayed below 80 MB.
 
 A setup of this size doesn't fit in a config map as text. DiamondKube packs it, in the cluster and in [the exported files](git.md).
 

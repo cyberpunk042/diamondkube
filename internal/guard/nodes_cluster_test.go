@@ -284,7 +284,7 @@ func TestNodesComeAndGo(t *testing.T) {
 		ok, lost := heard("front", start)
 		asked, unasked := heard("asker", start)
 		line := fmt.Sprintf("%s, for %s: %d of %d dangerous pods got in. %d of %d good ones were refused, for %.1f s at worst. Apps lost %d of %d calls, and %d of %d to Kubernetes",
-			name, time.Since(start).Round(time.Second), x.badIn.Load(), x.bad.Load(), x.goodOut.Load(), x.good.Load(), float64(x.worst.Load())/1000, lost, ok+lost, unasked, asked+unasked)
+			start.UTC().Format(time.TimeOnly)+", "+name, time.Since(start).Round(time.Second), x.badIn.Load(), x.bad.Load(), x.goodOut.Load(), x.good.Load(), float64(x.worst.Load())/1000, lost, ok+lost, unasked, asked+unasked)
 		t.Log(line)
 		if s := x.how.Load(); s != nil {
 			t.Log("  such as: " + *s)
@@ -311,6 +311,7 @@ func TestNodesComeAndGo(t *testing.T) {
 	during("a node dies", 1000, func() {
 		run("docker", "kill", "diamondkube-worker2")
 		time.Sleep(75 * time.Second)
+		t.Log("the dead node starts at " + time.Now().UTC().Format(time.TimeOnly))
 		run("docker", "start", "diamondkube-worker2")
 		run("kubectl", "wait", "--for=condition=Ready", "node/diamondkube-worker2", "--timeout=2m")
 	})
@@ -347,6 +348,25 @@ func TestNodesComeAndGo(t *testing.T) {
 	run("kubectl", "rollout", "status", "-n", space, "deployment/kyverno-admission-controller", "--timeout=4m")
 	during("Kyverno is back", 5, func() { time.Sleep(10 * time.Second) })
 
+	pods, err := c.kube.CoreV1().Pods("moving").List(ctx, metav1.ListOptions{LabelSelector: "app in (stranger, back)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := metav1.NewTime(closed)
+	for _, p := range pods.Items {
+		t.Logf("%s on %s, since %s", p.Name, p.Spec.NodeName, p.CreationTimestamp.UTC().Format(time.TimeOnly))
+		for _, cs := range p.Status.ContainerStatuses {
+			if cs.State.Running != nil {
+				t.Logf("  runs since %s, restarted %d times", cs.State.Running.StartedAt.UTC().Format(time.TimeOnly), cs.RestartCount)
+			}
+		}
+		b, _ := c.kube.CoreV1().Pods("moving").GetLogs(p.Name, &corev1.PodLogOptions{SinceTime: &from, Timestamps: true}).DoRaw(ctx)
+		for _, l := range strings.Split(string(b), "\n") {
+			if p.Labels["app"] == "stranger" && strings.HasSuffix(l, " ok") {
+				t.Log("  got in at " + l)
+			}
+		}
+	}
 	if ok, lost := heard("stranger", closed); ok > 0 || lost < 20 {
 		t.Errorf("the stranger got in %d times, and was kept out %d times", ok, lost)
 	} else {

@@ -3,12 +3,14 @@
 package guard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +137,45 @@ func TestSize(t *testing.T) {
 			return v, err
 		}},
 		{"the watcher's quick look", 10 * time.Second, 1, func(ctx context.Context) (any, error) { return c.review(ctx, r, false) }},
+		{"the watcher's memory", time.Minute, 0, func(ctx context.Context) (any, error) {
+			// The check does the same as the watcher, which gets 512 MB in the cluster.
+			dir := t.TempDir()
+			if b, err := exec.Command("go", "build", "-o", dir+"/diamondkube", "../..").CombinedOutput(); err != nil {
+				return nil, fmt.Errorf("%w: %s", err, b)
+			}
+			if err := os.WriteFile(dir+"/setup.yaml", kept, 0o600); err != nil {
+				return nil, err
+			}
+			cmd := exec.CommandContext(ctx, dir+"/diamondkube", "check", "-kubeconfig", os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG"), "-file", dir+"/setup.yaml")
+			cmd.Env = append(os.Environ(), "GOMEMLIMIT=400MiB") // like in watcher.yaml
+			var out bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				return nil, err
+			}
+			// Linux counts this test's own memory for a program that it starts, except here.
+			most, done := 0, make(chan struct{})
+			go func() {
+				defer close(done)
+				for {
+					b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", cmd.Process.Pid))
+					_, x, ok := strings.Cut(string(b), "VmHWM:")
+					if err != nil || !ok {
+						return
+					}
+					kb, _ := strconv.Atoi(strings.Fields(x)[0])
+					most = max(most, kb>>10)
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+			err := cmd.Wait()
+			<-done
+			t.Logf("  %d MB at most, %v", most, err)
+			if most < 50 || most > 420 || cmd.ProcessState.ExitCode() != 0 {
+				t.Errorf("that's too close to the limit, or it failed: %.2000s", out.String())
+			}
+			return nil, nil
+		}},
 		{"open it again", 3 * time.Minute, 0, func(ctx context.Context) (any, error) { return nil, c.Restore(ctx, nil) }},
 	} {
 		start := time.Now()

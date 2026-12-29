@@ -191,7 +191,7 @@ func (c *Cluster) kyvernoStays(ctx context.Context, pods []corev1.Pod, add func(
 // part that reports kept running out of memory as soon as it had rules.
 const (
 	manyPods   = 1500
-	muchMemory = "1Gi"
+	muchMemory = "512Mi"
 )
 
 // kyvernoFits looks at whether Kyverno has enough memory for a cluster of this size.
@@ -213,7 +213,7 @@ func (c *Cluster) kyvernoFits(pods []corev1.Pod, add func(string, string, string
 			died = append(died, of)
 		}
 		for _, x := range p.Spec.Containers {
-			if m := x.Resources.Limits.Memory(); len(pods) >= manyPods && !m.IsZero() && m.Cmp(resource.MustParse(muchMemory)) < 0 && !slices.Contains(small, of) {
+			if m := x.Resources.Limits.Memory(); of == "reportsController" && len(pods) >= manyPods && !m.IsZero() && m.Cmp(resource.MustParse(muchMemory)) < 0 && !slices.Contains(small, of) {
 				small = append(small, of)
 			}
 		}
@@ -228,7 +228,7 @@ func (c *Cluster) kyvernoFits(pods []corev1.Pod, add func(string, string, string
 		add(id, title, Good, nil, "None of its parts ran out of memory, with %d pods to look after.", len(pods))
 		return
 	}
-	step := &Step{Text: "Give those parts up to " + muchMemory + ". They only take what they need."}
+	step := &Step{Text: "Allow it up to " + muchMemory + ". It only takes what it needs."}
 	if chart != "" {
 		step.Command = "helm upgrade " + release + " oci://ghcr.io/kyverno/charts/kyverno --version " + chart + " -n " + space + " --reuse-values --wait"
 		for _, x := range l {
@@ -239,7 +239,7 @@ func (c *Cluster) kyvernoFits(pods []corev1.Pod, add func(string, string, string
 		add(id, title, Gap, step, "A part of it ran out of memory and was stopped. Then rules may not be loaded, or reports are missing.")
 		return
 	}
-	add(id, title, Gap, step, "You have %d pods, and Kyverno's usual memory is meant for fewer. With 6,000 pods, we saw a part of it stop again and again.", len(pods))
+	add(id, title, Gap, step, "You have %d pods, and the part of Kyverno that writes reports needs more memory the more there are. With 6,000 pods, its usual 128 MB ran out again and again.", len(pods))
 }
 
 // budgeted says whether a disruption budget covers these pods.
