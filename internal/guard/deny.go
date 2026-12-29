@@ -286,6 +286,9 @@ func (n *Network) basics(own, api bool) []any {
 	return append(rules, n.reachControl()...)
 }
 
+// Kubernetes leaves open whether a range of addresses also means the pods in it. On many networks it does.
+const alsoPods = "On your network, this can include pods inside the cluster. Namespaces that are closed still refuse them."
+
 // exits returns the rules for what a namespace may connect to, and the same in words.
 func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unstructured) {
 	out := []Exit{{"Its own namespace", "Apps in one namespace usually belong together."}, {"Name lookups", "Every connection starts with one. Only the cluster's own service is allowed."}}
@@ -321,12 +324,16 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 		out = append(out, Exit{"The cloud's credentials", why})
 		rules = append(rules, map[string]any{"to": []any{block(cloudAddress + "/32"), block("169.254.169.252/32")}})
 	}
+	also := " " + alsoPods
+	if n.cilium != nil { // it never takes a pod for an address
+		also = ""
+	}
 	if open {
-		out = append(out, Exit{"Everything outside the cluster", "You allowed it. Only the cloud's credentials stay out of reach."})
+		out = append(out, Exit{"Everything outside the cluster", "You allowed it. Only the cloud's credentials stay out of reach." + also})
 		rules = append(rules, outside(nil))
 	} else {
 		for _, x := range t.needs {
-			out = append(out, Exit{x.to, x.why})
+			out = append(out, Exit{x.to, x.why + also})
 			rules = append(rules, outside(x.ports))
 		}
 	}

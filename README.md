@@ -29,7 +29,7 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 
 For each one, you see what it found, the next step and what could go wrong. It never runs these commands itself. If it can't judge something, it says so, and doesn't count it as protected.
 
-**It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](docs/plan.md#the-five-leaps) says when they come.
+**It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](docs/plan.md#the-six-leaps) says when they come.
 
 ## Ask
 
@@ -644,7 +644,7 @@ CI runs the real Argo CD: closed and restarted, it must still deploy a new commi
 - Runtime tests cover the first container of each pod, and up to 20 apps at a time.
 - The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off. "App by app" can show the ones that are open while you look, in images that have `cat`.
 - Only "App by app" limits connections inside a namespace. Outgoing connections are only limited with that or "Deny by default".
-- "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind.
+- "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind. Without Cilium, that can include pods inside the cluster, because an ordinary network rule sees them as addresses too. Namespaces that are closed still refuse them, so what stays within reach are the cluster's own namespaces.
 - Vault keeps its own settings inside itself. If it creates passwords for a database, or checks logins elsewhere, the wizard can't see that. The preview reminds you. In that case, leave Vault's namespace on "Only report".
 - A new tool that Kubernetes itself calls, such as one with an admission webhook, can't work in a new, closed namespace until you run the wizard again. The usual namespaces of the tools above don't close by themselves for that reason.
 - The 40 seconds of watching find apps that fail their health checks or restart. An app that fails quietly, or a job that runs at night, isn't noticed.

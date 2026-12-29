@@ -112,6 +112,33 @@ func TestArgoOnTheCluster(t *testing.T) {
 	wait("before, Argo CD deploys an app", "Synced Succeeded", "get", "application", "hello", "-n", "argocd", "-o", state)
 	kubectl(t, "", "rollout", "status", "-n", "hello", "deployment/hello", "--timeout=90s")
 
+	// A stranger next to Argo CD, whose own rules already keep it away from Redis. And one in a namespace
+	// that stays open, to see who can get in.
+	const image = "--image=docker.io/rancher/mirrored-library-busybox:1.38.0"
+	kubectl(t, "", "run", "stranger", "-n", "argocd", image, "--restart=Never", "--command", "--", "nc", "-lk", "-p", "9000", "-e", "true")
+	kubectl(t, "", "run", "outsider", "-n", "kyverno", image, "--restart=Never", "--command", "--", "sleep", "10000")
+	t.Cleanup(func() {
+		kubectl(t, "", "delete", "pod", "stranger", "-n", "argocd", "--now")
+		kubectl(t, "", "delete", "pod", "outsider", "-n", "kyverno", "--now")
+	})
+	kubectl(t, "", "wait", "-n", "argocd", "pod/stranger", "--for=condition=Ready", "--timeout=60s")
+	kubectl(t, "", "wait", "-n", "kyverno", "pod/outsider", "--for=condition=Ready", "--timeout=60s")
+	stranger := get("get", "pod", "stranger", "-n", "argocd", "-o", "jsonpath={.status.podIP}")
+	reaches := func(ns, pod, to, port string) bool {
+		t.Helper()
+		out := strings.TrimSpace(get("exec", "-n", ns, pod, "--", "sh", "-c", "nc -z -w 3 "+to+" "+port+" && echo yes || echo no"))
+		if out != "yes" && out != "no" {
+			t.Fatal(out)
+		}
+		return out == "yes"
+	}
+	if !reaches("kyverno", "outsider", stranger, "9000") {
+		t.Fatal("before, everyone should get in")
+	}
+	if reaches("argocd", "stranger", "argocd-redis", "6379") {
+		t.Fatal("Argo CD's own rule should keep others away from Redis")
+	}
+
 	ch := Choices{Profile: Production, Strictness: AuditOnly, Network: NetworkDeny, Runtime: "Off"}
 	ws, err := c.Workloads(ctx)
 	if err != nil {
@@ -150,27 +177,15 @@ func TestArgoOnTheCluster(t *testing.T) {
 	kubectl(t, "", "annotate", "application", "hello", "-n", "argocd", "argocd.argoproj.io/refresh=hard", "--overwrite")
 	wait("closed, it still deploys a new commit", "two", "get", "deployment", "hello", "-n", "hello", "-o", "jsonpath={.metadata.annotations.edition}")
 
-	// Argo CD's own rule keeps others away from Redis. Ours must not have loosened that.
-	kubectl(t, "", "run", "stranger", "-n", "argocd", "--image=docker.io/rancher/mirrored-library-busybox:1.38.0", "--restart=Never", "--command", "--", "sleep", "10000")
-	t.Cleanup(func() { kubectl(t, "", "delete", "pod", "stranger", "-n", "argocd", "--now") })
-	kubectl(t, "", "wait", "-n", "argocd", "pod/stranger", "--for=condition=Ready", "--timeout=60s")
-	if out := get("exec", "-n", "argocd", "stranger", "--", "nslookup", "argocd-redis.argocd.svc.cluster.local"); strings.HasPrefix(out, "failed") {
-		t.Errorf("it can't even look up a name, so the next check proves nothing: %s", out)
+	if reaches("kyverno", "outsider", stranger, "9000") {
+		t.Error("another namespace still gets in")
 	}
-	if out := get("exec", "-n", "argocd", "stranger", "--", "nc", "-z", "-w", "3", "argocd-redis", "6379"); !strings.HasPrefix(out, "failed") {
-		t.Error("a stranger in Argo CD's namespace can use its Redis")
+	// Ours must not have loosened Argo CD's own rule for Redis.
+	if !reaches("argocd", "stranger", "argocd-server", "80") {
+		t.Error("the stranger can't reach its neighbours, so the next check proves nothing")
 	}
-	proofs, err := c.ProveNetwork(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := false
-	for _, x := range proofs {
-		t.Logf("%s/%s: %s: %s: %s", x.Namespace, x.App, x.Rule, x.Outcome, x.Detail)
-		refused = refused || (x.Namespace == "argocd" && x.Rule == "out" && x.Outcome == "blocked")
-	}
-	if !refused {
-		t.Error("nothing shows that Argo CD's namespace is closed")
+	if reaches("argocd", "stranger", "argocd-redis", "6379") {
+		t.Error("a stranger in Argo CD's namespace can use its Redis now")
 	}
 
 	// Now Argo CD keeps our rules too.
