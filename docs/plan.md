@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** leaps 1 to 11 are built and tested on real clusters, and [the example shop](https://github.com/cyberpunk042/diamondkube-example#zero-trust) reaches zero trust on all eight sides. Three things from this page are missing: skipping a facet, Linkerd's own rules, and a test on a managed cloud cluster, which needs an account. [The tools it knows](tools.md) lists what else it doesn't cover.
+**Status:** leaps 1 to 12 are built and tested on real clusters, and [the example shop](https://github.com/cyberpunk042/diamondkube-example#zero-trust) reaches zero trust on all eight sides. Two things from this page are missing: skipping a facet, and a test on a managed cloud cluster, which needs an account. [The tools it knows](tools.md) lists what else it doesn't cover.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -121,7 +121,7 @@ With **Deny by default**, the wizard closes every app namespace in one step, in 
 Two gaps are left:
 
 1. **The cluster-wide standard isn't used yet**, and Cilium has no way to try the limits out.
-2. **Linkerd needs its own rules.** Until then, the wizard doesn't separate namespaces on a cluster with Linkerd. It says so in the preview. With Istio, the network rules already fit the mesh.
+2. **Linkerd carries calls over its own port too.** That was solved in leap 12: the network rules fit both meshes now.
 
 ### One goal, a different way for each cluster
 
@@ -389,6 +389,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **9. Reports for auditors** | Hand over a report that links each side of the diamond to a standard, with what was really tested | Every line points at its source and its evidence. What we can't judge is listed as such. **Done,** see [Reports for auditors](reports.md) |
 | **10. Several clusters** | See all your clusters at once, the weakest first, and how they differ | Three real clusters in one view, one of them out of reach. **Done,** see [Several clusters](clusters.md) |
 | **11. More tools, and code you can read** | Limit running apps with Tetragon, let visitors in through more gateways, and find your way in the code | On a real kernel, Tetragon stops the same attacks as KubeArmor, and a policy that it can't load is noticed. **Done,** see [KubeArmor or Tetragon?](apps.md#kubearmor-or-tetragon), [The tools it knows](tools.md) and [Inside the code](code.md) |
+| **12. Linkerd** | Say who may call whom on clusters with Linkerd, at the same three levels as with Istio | On a real Linkerd, callers without an identity or permission are refused at each level, and a database that speaks first keeps working |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with. Leap 7 makes it safe to close, and leap 8 proves that at a real size. Reports and several clusters build on what the others measure.
 

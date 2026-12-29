@@ -1087,11 +1087,7 @@ func broad(p networkingv1.NetworkPolicy, isApps func(ns string) bool) string {
 
 // eachApp judges whether the namespaces that deny by default open only what each app needs.
 func (v *view) eachApp(ctx context.Context, by map[string][]networkingv1.NetworkPolicy, whole map[string]bool, f *Facet) error {
-	n := newNetwork()
-	n.findTools(v.ws)
-	tool := func(ns string) bool {
-		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || onlyGateway(ns, v.ws)
-	}
+	tool := v.toolSpace()
 	isApps := func(ns string) bool { return slices.Contains(v.spaces, ns) && !tool(ns) }
 	var inside, outside, tools []string
 	for _, ns := range v.spaces {
@@ -1195,22 +1191,15 @@ func judgeIdentity(ctx context.Context, v *view, f *Facet) error {
 			return nil
 		}
 	}
-	var outside []string
-	for _, ns := range v.spaces {
-		if v.ns[ns].Annotations["linkerd.io/inject"] != "enabled" {
-			outside = append(outside, ns)
-		}
+	m, err := v.c.linkerdNow(ctx)
+	if err != nil {
+		return err
 	}
-	f.say(Good, "Linkerd is installed.")
-	if len(outside) > 0 || len(v.spaces) == 0 {
-		f.say(Gap, "Not in the mesh: %s.", few3(outside))
-		f.Next = &Step{Text: "Add your namespaces to the mesh, one at a time. See the documentation of Linkerd."}
+	if m == nil {
+		f.Unknown = "This cluster has parts of Linkerd, but we couldn't find what controls it."
 		return nil
 	}
-	f.Level = LevelBaseline
-	f.say(Good, "Every namespace with apps is in the mesh.")
-	f.say(Info, "DiamondKube can't judge Linkerd's own rules yet.")
-	return nil
+	return judgeLinkerd(ctx, v, f, m)
 }
 
 // spacesIn lists the namespaces that a rule of Istio allows as a whole.
@@ -1224,6 +1213,15 @@ func spacesIn(rules []any) (out []string) {
 		}
 	}
 	return out
+}
+
+// toolSpace returns what tells whether a namespace only has a tool, a gateway or a part of the cluster.
+func (v *view) toolSpace() func(ns string) bool {
+	n := newNetwork()
+	n.findTools(v.ws)
+	return func(ns string) bool {
+		return clusterSpace(ns) || slices.Contains(toolSpaces, ns) || len(n.tools[ns].names) > 0 || onlyGateway(ns, v.ws)
+	}
 }
 
 // judgeIstio judges Istio's rules: which namespaces are in the mesh, take only encrypted calls, and say who

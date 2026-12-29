@@ -283,6 +283,11 @@ func (p *Plan) linkStates(ws []Workload, n *Network) []LinkState {
 				note("%s isn't in the mesh, so these calls aren't encrypted.", to.Name)
 			}
 		}
+		if n != nil && n.linkerd != nil {
+			for _, x := range n.linkerd.about(l, from, to, identity[to.Namespace], network[to.Namespace].Separate) {
+				note("%s", x)
+			}
+		}
 		out = append(out, s)
 	}
 	return out

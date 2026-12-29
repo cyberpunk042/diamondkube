@@ -58,6 +58,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [KubeArmor](https://kubearmor.io) or [Tetragon](https://tetragon.io) | [Limits what running apps can do](docs/apps.md#the-limits-for-running-apps) |
 | Kubernetes' network policies, [Calico](docs/network.md#with-calico), [Cilium](docs/network.md#with-cilium) | Limit who apps can talk to |
 | [Istio](https://istio.io), ambient or sidecars | [Checks who is calling](docs/identity.md), and [lets apps out to websites by name](docs/network.md#an-egress-gateway) |
+| [Linkerd](https://linkerd.io) | [Checks who is calling](docs/identity.md#with-linkerd) |
 | Gateway API, Ingress controllers | [Let visitors in](docs/network.md#a-way-in-for-visitors) |
 | [Trivy Operator](https://github.com/aquasecurity/trivy-operator), [Kubescape](https://kubescape.io) | Find [vulnerabilities](docs/vulnerabilities.md) |
 | Prometheus, Grafana, Slack, Resend | [Tell you about it](docs/watching.md#hear-about-it) |
@@ -85,7 +86,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Known vulnerabilities](docs/vulnerabilities.md) | Which ones matter first, and refusing those images |
 | [The network](docs/network.md) | Deny by default, opening connections, gateways, Calico, Cilium |
 | [Learn from real traffic](docs/learning.md) | Hear who connects to whom for some days, before you close anything |
-| [Who is calling?](docs/identity.md) | Istio: encryption and identities |
+| [Who is calling?](docs/identity.md) | Istio or Linkerd: encryption and identities |
 | [Is it still protected?](docs/watching.md) | The check, the watcher and its messages |
 | [Ask](docs/ask.md) | The questions, permissions, and the language model |
 | [Keep it all in Git](docs/git.md) | The export, and Argo CD |

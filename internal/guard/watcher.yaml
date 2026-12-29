@@ -73,6 +73,10 @@ rules:
   - apiGroups: [networking.istio.io]
     resources: [gateways, serviceentries, virtualservices]
     verbs: [get, list]
+  # Linkerd: its rules
+  - apiGroups: [policy.linkerd.io]
+    resources: [servers, serverauthorizations, authorizationpolicies, meshtlsauthentications, networkauthentications]
+    verbs: [get, list]
   - apiGroups: [monitoring.coreos.com]
     resources: [servicemonitors, podmonitors]
     verbs: [get, list]

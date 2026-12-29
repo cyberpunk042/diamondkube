@@ -189,7 +189,7 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 			v.add(Broken, "Kyverno isn't running", "Apps start unchecked, or can't start at all, depending on your answers.")
 		}
 	}
-	if uses("PeerAuthentication", "AuthorizationPolicy") {
+	if slices.ContainsFunc(slices.Collect(maps.Values(saved)), byIstio) {
 		m, err := c.istioNow(ctx)
 		if err != nil {
 			return err
@@ -210,6 +210,11 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 			if err := c.reviewMesh(ctx, v, saved, m); err != nil {
 				return err
 			}
+		}
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(saved)), byLinkerd) {
+		if err := c.reviewLinkerd(ctx, v, saved); err != nil {
+			return err
 		}
 	}
 	if k := keptBy(slices.Collect(maps.Values(saved))); k != nil {
@@ -285,7 +290,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 			}
 			why := "is missing."
 			taken := false // someone may have replaced it, or removed our mark from it
-			if !c.serves(gvrs[o.GetKind()]) {
+			if !c.hasKind(o) {
 				why = "is missing. This cluster no longer has that kind of policy."
 			} else if _, err := c.client(o).Get(ctx, o.GetName(), metav1.GetOptions{}); err == nil {
 				taken = true
@@ -380,12 +385,17 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			slices.Sort(apps)
 			slices.Sort(what)
 			return few3(slices.Compact(apps)) + " in " + ns + ": " + strings.Join(slices.Compact(what), ", "), true
+		case "Server", "MeshTLSAuthentication", "NetworkAuthentication":
+			return linkerdRule(o), spaces[ns]
 		case "PeerAuthentication":
 			if name == strictPolicy {
 				return ns + ": calls must be encrypted", spaces[ns]
 			}
 			return ns + ": " + strings.TrimPrefix(name, plainPrefix) + " can be called from outside the mesh", spaces[ns]
 		case "AuthorizationPolicy":
+			if byLinkerd(o) {
+				return linkerdRule(o), spaces[ns]
+			}
 			switch name {
 			case noCalls:
 				return ns + ": calls are refused unless allowed", spaces[ns]
@@ -787,10 +797,10 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 				_, service, _ = strings.Cut(x, "-")
 			}
 			once(k, Warning, service+" in "+ns+" may be out of reach", "Something new calls it since you saved, and Istio still refuses that. Run the wizard again.")
-		case was == nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy"):
-			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
-		case was != nil && (o.GetKind() == "PeerAuthentication" || o.GetKind() == "AuthorizationPolicy") && !same(o.Object["spec"], was.Object["spec"]):
-			once("mesh "+ns, Warning, "Istio's rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again, so that everyone who needs one can call it.")
+		case was == nil && (byIstio(o) || byLinkerd(o)):
+			once("mesh "+ns, Warning, meshOf(o)+"'s rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again to cover that.")
+		case was != nil && (byIstio(o) || byLinkerd(o)) && !same(o.Object["spec"], was.Object["spec"]):
+			once("mesh "+ns, Warning, meshOf(o)+"'s rules for "+ns+" are out of date", "Its apps, or who calls them, changed since you saved. Run the wizard again, so that everyone who needs one can call it.")
 		case was == nil && hasAppRules(saved, ns) && strings.HasPrefix(name, appPrefix): // told above
 		case was == nil && (o.GetKind() == "NetworkPolicy" || o.GetKind() == "CiliumNetworkPolicy"):
 			once("space "+ns, Warning, ns+" has no network limits", "It's new since you saved. Run the wizard again to cover it.")

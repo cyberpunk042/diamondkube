@@ -70,7 +70,7 @@ func closes(o *unstructured.Unstructured) bool {
 	switch o.GetKind() {
 	case "NetworkPolicy", "AuthorizationPolicy", "PeerAuthentication":
 		return slices.Contains([]string{denyPolicy, separatePolicy, cloudPolicy, noCalls, strictPolicy}, o.GetName())
-	case "GlobalNetworkPolicy", "CiliumClusterwideNetworkPolicy", "GeneratingPolicy":
+	case "GlobalNetworkPolicy", "CiliumClusterwideNetworkPolicy", "GeneratingPolicy", "Server": // it refuses whoever isn't allowed
 		return true
 	}
 	return false

@@ -75,7 +75,7 @@ type istio struct {
 	strict     map[string]bool   // someone already requires encryption here. "" is the whole mesh
 }
 
-// NamespaceMesh is the preview of Istio's rules in one namespace.
+// NamespaceMesh is the preview of the mesh's rules in one namespace.
 type NamespaceMesh struct {
 	Namespace  string    `json:"namespace"`
 	Encrypt    bool      `json:"encrypt"`
@@ -91,6 +91,10 @@ type NamespaceMesh struct {
 	AppsWhy string `json:"appsWhy,omitempty"`
 	// Shared are the callers that Istio can't tell from others, because they share an account.
 	Shared []SharedAccount `json:"shared"`
+	// Report means that calls are only reported, which only Linkerd can do. Rest is what our rules can't cover.
+	Report  bool   `json:"report,omitempty"`
+	Rest    string `json:"rest,omitempty"`
+	RestFix string `json:"restFix,omitempty"`
 }
 
 // SharedAccount is an account that several apps use, or that any new app would use.
@@ -450,9 +454,10 @@ func (c *Cluster) followRoutes(ctx context.Context, n *Network, web, own []route
 	return nil
 }
 
-// overIstio makes our network rules fit ambient mode, where every call arrives at port 15008.
-func (n *Network) overIstio(ps []*unstructured.Unstructured) {
-	if n.istio == nil || !n.istio.ambient {
+// overMesh makes our network rules fit a mesh that carries every call through a port of its own.
+func (n *Network) overMesh(ps []*unstructured.Unstructured) {
+	tunnel := n.tunnel()
+	if tunnel == 0 {
 		return
 	}
 	for _, o := range ps {
@@ -465,9 +470,9 @@ func (n *Network) overIstio(ps []*unstructured.Unstructured) {
 				who, _ := r[peers].([]any)
 				tcp := slices.ContainsFunc(ports, func(p any) bool { return p.(map[string]any)["protocol"] == "TCP" })
 				address := slices.ContainsFunc(who, func(p any) bool { return p.(map[string]any)["ipBlock"] != nil })
-				has := slices.ContainsFunc(ports, func(p any) bool { return p.(map[string]any)["port"] == int64(tunnelPort) })
+				has := slices.ContainsFunc(ports, func(p any) bool { return p.(map[string]any)["port"] == int64(tunnel) })
 				if tcp && !address && !has { // with a bare address, the other end isn't in the mesh
-					r["ports"] = append(slices.Clone(ports), port(int64(tunnelPort), "TCP"))
+					r["ports"] = append(slices.Clone(ports), port(int64(tunnel), "TCP"))
 				}
 			}
 		}
@@ -485,6 +490,9 @@ func allowHealthChecks(ns string) *unstructured.Unstructured {
 
 // reachControl lets sidecars and gateways get their settings and certificates.
 func (n *Network) reachControl() (rules []any) {
+	if n.linkerd != nil {
+		return n.reachLinkerd()
+	}
 	if n.istio == nil {
 		return nil
 	}
@@ -573,14 +581,95 @@ func tcpPorts(s corev1.Service, ws []Workload) (out []int, sure bool) {
 	return slices.Compact(out), sure
 }
 
-// meshFor works out Istio's rules for every namespace that has apps.
+// callers says who may call one service, whichever mesh enforces it.
+type callers struct {
+	service corev1.Service
+	ports   []int // of its pods
+	sure    bool  // false if a port has a name that we can't find
+	words   Opening
+	apps    []Workload // callers with an identity of their own
+	spaces  []string   // namespaces from which every app may call
+	open    bool       // someone outside the mesh calls it, and can't prove who they are
+	anyone  bool       // everyone may call it, also from outside the cluster
+}
+
+// reaches tells whether the service sends calls to an app.
+func (x callers) reaches(w Workload) bool {
+	return w.Namespace == x.service.Namespace && len(w.Selector) > 0 && labels.SelectorFromSet(x.service.Spec.Selector).Matches(labels.Set(w.Labels))
+}
+
+// callersOf finds who calls each service of a namespace. byApp names the callers one app at a time, where we
+// know the app. out has the namespaces that aren't in the mesh.
+func (n *Network) callersOf(ns string, ws []Workload, byApp bool, out map[string]string) (l []callers) {
+	var waypoints []string
+	if n.istio != nil {
+		waypoints = slices.Collect(maps.Values(n.istio.waypoints))
+	}
+	for _, k := range slices.Sorted(maps.Keys(n.services)) {
+		s := n.services[k]
+		if s.Namespace != ns || len(s.Spec.Selector) == 0 || len(n.uses[k])+len(n.callers[k]) == 0 || (len(n.uses[k]) == 0 && !byApp) || slices.Contains(waypoints, k) {
+			continue
+		}
+		x := callers{service: s, words: Opening{Service: s.Name, From: []string{}}}
+		if x.ports, x.sure = tcpPorts(s, ws); len(x.ports) == 0 && x.sure {
+			continue // a mesh only looks after TCP
+		}
+		if len(n.uses[k]) > 0 {
+			x.words.Why = n.uses[k][0].why
+		}
+		for _, u := range n.uses[k] {
+			if u.from != "" && (out[u.from] == "" || u.proxy) {
+				x.spaces = append(x.spaces, u.from)
+				continue
+			}
+			if !x.open {
+				x.words.Why = u.why
+				if u.from != "" {
+					x.words.Why += " But " + u.from + " isn't in the mesh, so it can't prove who it is."
+				}
+			}
+			x.open, x.anyone = true, x.anyone || u.from == ""
+		}
+		// Callers that are apps, by their own identity. The rest, such as Istio's own gateways, by their namespace.
+		if byApp && !x.anyone {
+			for _, w := range ws {
+				why := n.callers[k][w.id()]
+				if why == "" {
+					continue
+				}
+				x.apps, x.words.From, x.words.Why = append(x.apps, w), append(x.words.From, w.Name+" in "+w.Namespace), why
+				x.spaces = slices.DeleteFunc(x.spaces, func(s string) bool { return s == w.Namespace && !n.proxied(k, s) })
+			}
+			if len(x.apps)+len(x.spaces) == 0 && !x.open {
+				continue
+			}
+		}
+		slices.Sort(x.spaces)
+		x.spaces = slices.Compact(x.spaces)
+		x.words.From = append(x.words.From, x.spaces...)
+		slices.Sort(x.words.From)
+		if x.anyone {
+			x.words.From = []string{}
+		} else if x.open { // still nobody else who is in the mesh
+			x.words.From = append(x.words.From, "callers outside the mesh")
+		}
+		l = append(l, x)
+	}
+	return l
+}
+
+// meshFor works out the mesh's rules for every namespace that has apps. This is Istio's part.
 func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstructured.Unstructured, error) {
 	out := []NamespaceMesh{}
 	if c.Mesh == MeshOff {
 		return out, nil, nil
 	}
-	if n == nil || n.istio == nil {
-		return nil, nil, errors.New("there's no Istio here that we can work with. Turn service identity off in step 3")
+	if n.meshName() == "" {
+		return nil, nil, errors.New("there's no Istio or Linkerd here that we can work with. Turn service identity off in step 3")
+	}
+	if n.linkerd != nil {
+		out, ps := linkerdFor(ws, c, n)
+		return out, ps, nil
 	}
 	m := n.istio
 	var spaces []string
@@ -626,106 +715,56 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		// Who may call what.
 		var allow []*unstructured.Unstructured
 		plain := map[string][]int{}
-		waypoint := false
+		waypoint := slices.ContainsFunc(slices.Collect(maps.Keys(m.waypoints)), func(k string) bool { return strings.HasPrefix(k, ns+"/") })
 		each := map[string][]any{} // by app, who may call it
 		if c.Mesh == MeshApp {
 			r.AppsWhy = n.notByApp(ns, ws)
 			r.Apps = r.AppsWhy == ""
 		}
-		for _, k := range slices.Sorted(maps.Keys(n.services)) {
-			s := n.services[k]
-			if s.Namespace != ns || len(s.Spec.Selector) == 0 {
-				continue
-			}
-			waypoint = waypoint || m.waypoints[k] != ""
-			if len(n.uses[k])+len(n.callers[k]) == 0 || (len(n.uses[k]) == 0 && !r.Apps) || slices.Contains(slices.Collect(maps.Values(m.waypoints)), k) {
-				continue
-			}
-			ports, sure := tcpPorts(s, ws)
-			if len(ports) == 0 && sure {
-				continue // Istio only looks after TCP
-			}
-			o, open, anyone := Opening{Service: s.Name, From: []string{}}, false, false
-			if len(n.uses[k]) > 0 {
-				o.Why = n.uses[k][0].why
-			}
-			for _, u := range n.uses[k] {
-				if u.from == "" || (m.out[u.from] != "" && !u.proxy) {
-					if !open {
-						o.Why = u.why
-						if u.from != "" {
-							o.Why += " But " + u.from + " isn't in the mesh, so it can't prove who it is."
-						}
-					}
-					open, anyone = true, anyone || u.from == ""
-				} else {
-					o.From = append(o.From, u.from)
-				}
-			}
-			// Callers that are apps, by their own identity. The rest, such as Istio's own gateways, by their namespace.
-			var who []any
-			if r.Apps && !anyone {
-				spaces, ids := slices.Clone(o.From), []string{}
-				o.From = []string{}
-				for _, w := range ws {
-					why := n.callers[k][w.id()]
-					if why == "" {
-						continue
-					}
-					ids, o.From = append(ids, identity(w)), append(o.From, w.Name+" in "+w.Namespace)
-					o.Why = why
-					spaces = slices.DeleteFunc(spaces, func(s string) bool { return s == w.Namespace && !n.proxied(k, s) })
-				}
-				if o.From = append(o.From, spaces...); len(ids) > 0 {
-					who = fromAccounts(ids...)
-				}
-				if len(spaces) > 0 {
-					who = append(who, fromMesh(slices.Compact(slices.Sorted(slices.Values(spaces)))...)...)
-				}
-				if len(who) == 0 && !open {
-					continue
-				}
-			}
-			slices.Sort(o.From)
+		for _, x := range n.callersOf(ns, ws, r.Apps, m.out) {
 			rule := map[string]any{}
-			if len(ports) > 0 && sure {
+			if len(x.ports) > 0 && x.sure {
 				var l []any
-				for _, p := range ports {
+				for _, p := range x.ports {
 					l = append(l, fmt.Sprint(p))
 				}
 				rule["to"] = []any{map[string]any{"operation": map[string]any{"ports": l}}}
 			}
-			if open {
-				if !r.Already { // someone else's rule is stricter, and ours would loosen it
-					r.Plain = append(r.Plain, Opening{Service: o.Service, From: []string{}, Why: o.Why})
-					for i, w := range ws {
-						if w.Namespace == ns && len(w.Selector) > 0 && labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(w.Labels)) {
-							plain[fmt.Sprint(i)] = append(plain[fmt.Sprint(i)], ports...)
-						}
+			if x.open && !r.Already { // someone else's rule is stricter, and ours would loosen it
+				r.Plain = append(r.Plain, Opening{Service: x.service.Name, From: []string{}, Why: x.words.Why})
+				for i, w := range ws {
+					if x.reaches(w) {
+						plain[fmt.Sprint(i)] = append(plain[fmt.Sprint(i)], x.ports...)
 					}
 				}
 			}
-			if !r.Apps && len(o.From) > 0 {
-				who = fromMesh(o.From...)
-			}
-			if anyone {
-				o.From = []string{}
-			} else if open { // still nobody else who is in the mesh
-				who, o.From = append(who, fromStrangers()...), append(o.From, "callers outside the mesh")
-			}
-			if !anyone {
+			if !x.anyone {
+				var who []any
+				if len(x.apps) > 0 {
+					var ids []string
+					for _, w := range x.apps {
+						ids = append(ids, identity(w))
+					}
+					who = fromAccounts(ids...)
+				}
+				if len(x.spaces) > 0 {
+					who = append(who, fromMesh(x.spaces...)...)
+				}
+				if x.open {
+					who = append(who, fromStrangers()...)
+				}
 				rule["from"] = who
 			}
-			r.Open = append(r.Open, o)
+			r.Open = append(r.Open, x.words)
 			if r.Apps {
 				for _, w := range ws {
-					if w.Namespace == ns && len(w.Selector) > 0 && labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(w.Labels)) {
+					if x.reaches(w) {
 						each[w.id()] = append(each[w.id()], rule)
 					}
 				}
 				continue
 			}
-			allow = append(allow, access(ns, callsPrefix+s.Name, map[string]any{"action": "ALLOW", "selector": selects(s.Spec.Selector), "rules": []any{rule}}))
+			allow = append(allow, access(ns, callsPrefix+x.service.Name, map[string]any{"action": "ALLOW", "selector": selects(x.service.Spec.Selector), "rules": []any{rule}}))
 		}
 
 		// A connection that you opened also gets in where someone else requires encryption: you asked for it.
@@ -816,15 +855,24 @@ func (n *Network) callsToEach(ns string, ws []Workload, each map[string][]any) (
 	return ps
 }
 
+// meshNow names the mesh that we can work with, or returns "".
+func (c *Cluster) meshNow(ctx context.Context) (string, error) {
+	n, err := newNetwork(), error(nil)
+	if n.istio, err = c.istioNow(ctx); err == nil && n.istio == nil {
+		n.linkerd, err = c.linkerdNow(ctx)
+	}
+	return n.meshName(), err
+}
+
 // Containers that Istio adds to a pod as it starts. The app's own definition doesn't show them.
 var istioContainers = []string{"istio-init", "istio-proxy", "istio-validation"}
 
-// addedBy returns the containers that Istio added to a pod, by the list they're in.
+// addedBy returns the containers that a mesh added to a pod, by the list they're in.
 func addedBy(p corev1.Pod) map[string][]any {
 	out := map[string][]any{}
 	for list, cs := range map[string][]corev1.Container{"containers": p.Spec.Containers, "initContainers": p.Spec.InitContainers} {
 		for _, c := range cs {
-			if slices.Contains(istioContainers, c.Name) {
+			if slices.Contains(istioContainers, c.Name) || slices.Contains(linkerdContainers, c.Name) {
 				if m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&c); err == nil {
 					out[list] = append(out[list], m)
 				}
@@ -834,12 +882,12 @@ func addedBy(p corev1.Pod) map[string][]any {
 	return out
 }
 
-// addSidecars notes what Istio adds to each app, so that the preview judges the pods that really start.
+// addSidecars notes what a mesh adds to each app, so that the preview judges the pods that really start.
 func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 	wants := map[string]bool{}
 	for _, ns := range nss {
 		in, sidecar := wantsMesh(ns.Labels)
-		wants[ns.Name] = in && sidecar
+		wants[ns.Name] = in && sidecar || injects(ns.Annotations[linkerdInject])
 	}
 	var example map[string][]any
 	type sidecar struct {
@@ -860,7 +908,7 @@ func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 	}
 	for i, w := range ws {
 		own, _ := json.Marshal(w.Pod)
-		if strings.Contains(string(own), `"name":"istio-proxy"`) || w.Kind == "Pod" { // a gateway, or a pod that already shows everything
+		if strings.Contains(string(own), `"name":"istio-proxy"`) || strings.Contains(string(own), `"name":"linkerd-proxy"`) || w.Kind == "Pod" { // a gateway, or a pod that already shows everything
 			continue
 		}
 		mine := labels.SelectorFromSet(w.Selector)
@@ -871,7 +919,7 @@ func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 			}
 		}
 		if host, _, _ := unstructured.NestedBool(w.Pod, "spec", "hostNetwork"); ws[i].Added == nil && wants[w.Namespace] && !host &&
-			w.Annotations["sidecar.istio.io/inject"] != "false" && w.Labels["sidecar.istio.io/inject"] != "false" {
+			w.Annotations[linkerdInject] != "disabled" && w.Annotations["sidecar.istio.io/inject"] != "false" && w.Labels["sidecar.istio.io/inject"] != "false" {
 			ws[i].Added = example // it hasn't restarted yet
 		}
 	}
@@ -904,4 +952,10 @@ func (r Rule) follows(pod map[string]any) (bool, error) {
 	return r.Passes(pod)
 }
 
-const sidecarBreaks = "Istio adds a container to it that breaks this rule. Istio's CNI plugin or its ambient mode avoid that."
+// sidecarBreaks says whose container breaks a rule, and what avoids that.
+func sidecarBreaks(w Workload) string {
+	if b, _ := json.Marshal(w.Added); strings.Contains(string(b), `"name":"linkerd-`) {
+		return "Linkerd adds a container to it that breaks this rule. Linkerd's CNI plugin avoids that."
+	}
+	return "Istio adds a container to it that breaks this rule. Istio's CNI plugin or its ambient mode avoid that."
+}

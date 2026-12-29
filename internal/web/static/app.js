@@ -140,12 +140,12 @@ function check() {
 
 // Step 3: your answers. What this cluster can't do is shown, but can't be picked.
 function choose() {
-  const armor = state.overview.keeper.ready, keeper = state.overview.keeperName, istio = state.overview.istio;
+  const armor = state.overview.keeper.ready, keeper = state.overview.keeperName, mesh = state.overview.mesh;
   const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', `Answer ${istio ? 'seven' : 'six'} questions. We turn them into policies.`)
+  return heading('How should we protect it?', `Answer ${mesh ? 'seven' : 'six'} questions. We turn them into policies.`)
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -165,12 +165,12 @@ function choose() {
       ['Separate', NETWORK.Separate, 'Also refuses connections from other namespaces, except where we see that an app needs them.'],
       ['Deny', NETWORK.Deny, 'Refuses every connection, in and out, and opens only what your apps need. Every app namespace at once, and new ones too.'],
       ['App', NETWORK.App, 'Also gives each app its own rule, so apps in one namespace can’t reach each other unless they need to. The strictest choice.']])
-    + (istio || state.choices.mesh !== 'Off' ? group('mesh', 'Must services prove who they are?', [
+    + (mesh || state.choices.mesh !== 'Off' ? group('mesh', 'Must services prove who they are?', [
       ['Off', 'Off', 'An app trusts any caller that can reach it.'],
-      ['Encrypt', MESH.Encrypt, 'Istio refuses calls that aren’t encrypted, except where something outside the mesh needs in.'],
+      ['Encrypt', MESH.Encrypt, `${mesh || 'The mesh'} refuses calls that aren’t encrypted, except where something outside the mesh needs in.`],
       ['Limit', MESH.Limit, 'Also refuses callers from other namespaces, unless we see that they need an app, and then only on its port.'],
       ['App', MESH.App, 'Also between apps of one namespace. Each app proves who it is with its own account. The strictest choice.']]) : '')
-    + (!istio && state.choices.mesh !== 'Off' ? '<p class="text-sm text-amber-200 -mt-4 mb-7">This needs Istio, which we can’t find here. Choose “Off”.</p>' : '')
+    + (!mesh && state.choices.mesh !== 'Off' ? '<p class="text-sm text-amber-200 -mt-4 mb-7">This needs Istio or Linkerd, which we can’t find here. Choose “Off”.</p>' : '')
     + group('images', 'Which images may run?', [
       ['Off', IMAGES.Off, 'Doesn’t check who made an image.'],
       ['Signed', IMAGES.Signed, 'Your own images must carry your signature. You pick which ones are yours.'],
@@ -205,7 +205,7 @@ function signing() {
 // Explains what is missing on step 3, or returns nothing.
 function missing() {
   const c = state.choices;
-  if (c.mesh !== 'Off' && !state.overview.istio) return 'We can’t find Istio here. Under “Must services prove who they are?”, choose “Off”.';
+  if (c.mesh !== 'Off' && !state.overview.mesh) return 'We can’t find Istio or Linkerd here. Under “Must services prove who they are?”, choose “Off”.';
   if (c.exploited !== 'Off' && !state.overview.scanner) return 'We can’t find a vulnerability scanner here. Under “What about images that attackers know how to break into?”, choose “Only tell me”.';
   if (c.images === 'Signed' && !c.signedPlaces.length) return 'Under “Which images may run?”, tick at least one place whose images you sign.';
   if (c.images !== 'Off' && c.signedPlaces.length && state.signer === 'key' && c.signKey.includes('PRIVATE KEY')) { c.signKey = ''; return 'That was your private key, so we removed it. It never left this page. Paste the public one, usually in cosign.pub.'; }
@@ -323,27 +323,28 @@ function system() {
       <button data-do="system" data-ns="${esc(s.namespace)}" class="btn-soft mt-3">${s.on ? 'Leave it open' : 'Close this namespace too'}</button>`}</details>`).join('')}</div></div>`;
 }
 
-// Istio's rules: what must be encrypted, and who may call what.
+// The mesh's rules: what must be encrypted, and who may call what.
 function identity() {
-  const p = state.plan, apps = state.choices.mesh === 'App', limit = apps || state.choices.mesh === 'Limit';
+  const name = state.overview.mesh, linkerd = name === 'Linkerd', p = state.plan, apps = state.choices.mesh === 'App', limit = apps || state.choices.mesh === 'Limit';
   if (state.choices.mesh === 'Off') return '';
   const good = p.mesh.filter(n => limit ? n.limit : n.encrypt), who = o => o.from.length ? 'from ' + esc(o.from.join(', ')) : 'from everyone';
   const list = l => `<ul class="mt-1 text-sm text-slate-300 list-disc pl-5">${l.map(o => `<li><span class="text-slate-100">${esc(o.service)}, ${who(o)}.</span> <span class="text-slate-400">${esc(o.why)}</span></li>`).join('')}</ul>`;
   return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Service identity: ${good.length} of ${count(p.mesh.length, 'app namespace')} would ${limit ? 'accept only known callers' : 'require encryption'}</h3>
-    <p class="text-sm text-slate-400 mt-1">Istio checks this for every call, also for apps that are already running. ${limit && !apps ? 'Apps of one namespace may always call each other. ' : ''}Istio’s rules can’t only report, so where you chose “Only report” they stay off. A namespace you create later doesn’t get them by itself: run the wizard again.</p>
+    <p class="text-sm text-slate-400 mt-1">${name} checks this for every call, also for apps that are already running. ${limit && !apps ? 'Apps of one namespace may always call each other. ' : ''}${linkerd ? 'Where you chose “Only report”, Linkerd lets every call in and writes down which ones it would refuse. ' : 'Istio’s rules can’t only report, so where you chose “Only report” they stay off. '}A namespace you create later doesn’t get them by itself: run the wizard again.${linkerd ? ' One thing always stays open: the exact address that an app’s health check asks. Linkerd answers that to anyone.' : ''}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.mesh.map(n => `<details class="py-3"><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
-        <span class="flex flex-wrap gap-2">${n.plain.length ? chip('amber', count(n.plain.length, 'exception')) : ''}${n.encrypt ? chip('green', 'Encrypted') : chip('grey', 'Left alone')}${limit && n.encrypt ? n.limit ? chip('green', n.apps ? 'App by app' : 'Known callers') : chip('amber', 'Any caller') : ''}</span></summary>
+        <span class="flex flex-wrap gap-2">${n.plain.length ? chip('amber', count(n.plain.length, 'exception')) : ''}${n.encrypt ? n.report ? chip('grey', 'Only reports') : chip('green', 'Encrypted') : chip('grey', 'Left alone')}${limit && n.encrypt ? n.limit ? chip('green', n.apps ? 'App by app' : 'Known callers') : chip('amber', 'Any caller') : ''}</span></summary>
       ${n.encrypt ? '' : `<p class="text-sm text-slate-300 mt-3">Encryption isn’t required. ${esc(n.encryptWhy)}</p>`}
-      ${n.join ? `<p class="text-sm text-slate-400 mt-3">To add it to the mesh, without restarting its apps:</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(n.join)}</pre>` : ''}
+      ${n.join ? `<p class="text-sm text-slate-400 mt-3">To add it to the mesh${linkerd ? '. This restarts its apps' : ', without restarting its apps'}:</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(n.join)}</pre>` : ''}
       ${n.already ? '<p class="text-sm text-slate-300 mt-3">Someone already requires encryption here, so we leave that as it is.</p>' : ''}
-      ${n.plain.length ? `<h4 class="label mt-4">Still accepts calls without encryption</h4>${list(n.plain)}<p class="text-sm text-slate-400 mt-2">Only on the ports of that service. A gateway of Istio in front of it would close this.</p>` : ''}
+      ${n.plain.length ? `<h4 class="label mt-4">Still accepts calls without encryption</h4>${list(n.plain)}<p class="text-sm text-slate-400 mt-2">Only on the ports of that service. ${linkerd ? 'A gateway that’s in the mesh too' : 'A gateway of Istio'} in front of it would close this.</p>` : ''}
+      ${n.rest ? `<h4 class="label mt-4">What these rules can’t cover</h4><p class="text-sm text-slate-300 mt-1">${esc(n.rest)} To close that too. The apps restart:</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(n.restFix)}</pre>` : ''}
       ${n.limit ? `<h4 class="label mt-4">Who may call</h4>${n.open.length ? list(n.open) : `<p class="text-sm text-slate-300 mt-1">${n.apps ? 'Nobody. We found no app that needs another one here.' : 'Only its own apps.'}</p>`}
         ${apps && !n.apps ? `<p class="text-sm text-slate-300 mt-3">Its own apps may call each other. ${esc(n.appsWhy)}</p>` : ''}${n.shared.map(sharedAccount).join('')}` : limit && n.encrypt ? `<p class="text-sm text-slate-300 mt-3">Every app in the mesh may still call it. ${esc(n.limitWhy)}</p>` : ''}</details>`).join('')}</div></div>`;
 }
 
-// Apps that Istio can't tell apart, and what would change that.
+// Apps that the mesh can't tell apart, and what would change that.
 function sharedAccount(x) {
-  return `<p class="text-sm text-amber-200 mt-4">${x.apps.length > 1 ? `Istio can’t tell ${esc(x.apps.join(', '))} apart, because they all use the account ${esc(x.account)}. What one of them may call, they all may.` : `${esc(x.apps[0])} uses the account that every new app here gets too.`}</p>
+  return `<p class="text-sm text-amber-200 mt-4">${x.apps.length > 1 ? `${state.overview.mesh} can’t tell ${esc(x.apps.join(', '))} apart, because they all use the account ${esc(x.account)}. What one of them may call, they all may.` : `${esc(x.apps[0])} uses the account that every new app here gets too.`}</p>
     ${x.fix ? `<p class="text-sm text-slate-400 mt-2">Give each its own, and then run the wizard again. The apps restart. One that has permissions in Kubernetes needs them on its new account too.</p><pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-words">${esc(x.fix)}</pre>` : ''}`;
 }
 
@@ -445,7 +446,7 @@ function preview() {
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
-    + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Istio’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
+    + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
     + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
@@ -505,7 +506,7 @@ function proveNetwork() {
   const mesh = state.choices.mesh !== 'Off';
   if (state.choices.trial && !mesh) return top + heading('What about connections between apps?', 'Not tested. The limits are only being tried out, so they refuse nothing. Step 4 shows how to see what they would refuse.') + '</div>';
   if (state.choices.network === 'Off' && !mesh) return top + heading('What about connections between apps?', 'Not tested. Network protection is off. You can change that in step 3.') + '</div>';
-  return top + heading('Would it stop connections that don’t belong?', 'This starts one small pod in each protected namespace and one outside them. They try to connect to your apps, but send nothing.' + (mesh ? ' For Istio, they call a test pod instead of your apps, once without encryption and once as another app in the mesh.' : '') + ' All of them are deleted afterwards.',
+  return top + heading('Would it stop connections that don’t belong?', 'This starts one small pod in each protected namespace and one outside them. They try to connect to your apps, but send nothing.' + (mesh ? ' For the mesh, they call a test pod instead of your apps, once without encryption and once as another app in the mesh.' : '') + ' All of them are deleted afterwards.',
     `<button data-do="proveNetwork" class="btn-main">${state.networkProof ? 'Run again' : 'Test the network'}</button>`)
     + byApp(state.networkProof, 'No namespace has a network limit, so there was nothing to test.') + '</div>';
 }

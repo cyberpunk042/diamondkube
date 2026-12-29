@@ -58,7 +58,7 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, routeGVR, ingressGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, identityGVR, addressGVR, admitGVR, serverGVR, routeGVR, ingressGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
@@ -93,7 +93,8 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 
 // client returns the API for a policy's kind and namespace.
 func (c *Cluster) client(o *unstructured.Unstructured) dynamic.ResourceInterface {
-	r := c.dyn.Resource(gvrs[o.GetKind()])
+	gvr, _ := gvrOf(o)
+	r := c.dyn.Resource(gvr)
 	if ns := o.GetNamespace(); ns != "" {
 		return r.Namespace(ns)
 	}
@@ -342,8 +343,8 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if g := n["StagedKubernetesNetworkPolicy"] + n["StagedGlobalNetworkPolicy"]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("Calico is trying out %d network policies. They refuse nothing.", g), 100})
 	}
-	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"]; g > 0 {
-		emit(Event{"ok", fmt.Sprintf("Istio received %d rules. Step 6 tests them.", g), 100})
+	if g := n["PeerAuthentication"] + n["AuthorizationPolicy"] + n["Server"] + n["MeshTLSAuthentication"] + n["NetworkAuthentication"]; g > 0 {
+		emit(Event{"ok", fmt.Sprintf("%s received %d rules. Step 6 tests them.", facts.Network.meshName(), g), 100})
 	}
 	if g := n["ServiceEntry"]; g > 0 {
 		emit(Event{"ok", plural(g, "website goes", "websites go") + " through the egress gateway.", 100})
@@ -555,7 +556,9 @@ func addsUp(o *unstructured.Unstructured) string {
 	case "NetworkPolicy", "CiliumNetworkPolicy":
 		return "network/" + o.GetNamespace()
 	case "AuthorizationPolicy":
-		return "calls/" + o.GetNamespace()
+		if !byLinkerd(o) { // there, each rule belongs to one port, and changes in one step
+			return "calls/" + o.GetNamespace()
+		}
 	}
 	return ""
 }

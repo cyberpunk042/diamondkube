@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/exec"
 )
 
@@ -141,7 +142,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 	// Where each app has its own rule, a pod that we let in on purpose shows that the app answers.
 	var guest *corev1.Pod
 	if len(apps) > 0 {
-		if guest, err = c.startPod(ctx, ns.Name, map[string]any{guestLabel: "yes"}, "sleep", "600"); err != nil {
+		if guest, err = c.startPod(ctx, ns.Name, map[string]any{guestLabel: "yes"}, nil, "sleep", "600"); err != nil {
 			return nil, fmt.Errorf("the test pod didn't start: %w", err)
 		}
 	}
@@ -484,11 +485,11 @@ func (c *Cluster) prober(ctx context.Context, ns string) (*corev1.Pod, error) {
 
 // testPod stays outside a mesh. There, every connection seems to work, because the mesh answers it first.
 func (c *Cluster) testPod(ctx context.Context, ns string, command ...any) (*corev1.Pod, error) {
-	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "istio.io/dataplane-mode": "none", "sidecar.istio.io/inject": "false"}, command...)
+	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "istio.io/dataplane-mode": "none", "sidecar.istio.io/inject": "false"}, map[string]any{linkerdInject: "disabled"}, command...)
 }
 
 // startPod starts a small pod that follows all of our own rules.
-func (c *Cluster) startPod(ctx context.Context, ns string, labels map[string]any, command ...any) (*corev1.Pod, error) {
+func (c *Cluster) startPod(ctx context.Context, ns string, labels, notes map[string]any, command ...any) (*corev1.Pod, error) {
 	spec := compliantPod()
 	ct := spec["containers"].([]any)[0].(map[string]any)
 	ct["image"], ct["command"] = proberImage, command
@@ -499,7 +500,7 @@ func (c *Cluster) startPod(ctx context.Context, ns string, labels map[string]any
 	spec["activeDeadlineSeconds"] = int64(240)
 	spec["terminationGracePeriodSeconds"] = int64(0)
 	o := map[string]any{"spec": spec, "metadata": map[string]any{
-		"generateName": testPrefix, "namespace": ns, "labels": labels}}
+		"generateName": testPrefix, "namespace": ns, "labels": labels, "annotations": notes}}
 	pod := &corev1.Pod{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
 		return nil, err
@@ -563,14 +564,17 @@ func (c *Cluster) removeTests(ctx context.Context) error {
 			errs = append(errs, c.kube.NetworkingV1().NetworkPolicies(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{}))
 		}
 	}
-	if c.serves(accessGVR) {
-		l, err := c.dyn.Resource(accessGVR).List(ctx, o)
+	for _, gvr := range append([]schema.GroupVersionResource{accessGVR}, linkerdGVRs...) {
+		if !c.serves(gvr) {
+			continue
+		}
+		l, err := c.dyn.Resource(gvr).List(ctx, o)
 		if err != nil {
 			return err
 		}
 		for _, p := range l.Items {
 			if strings.HasPrefix(p.GetName(), testPrefix) {
-				errs = append(errs, c.dyn.Resource(accessGVR).Namespace(p.GetNamespace()).Delete(ctx, p.GetName(), metav1.DeleteOptions{}))
+				errs = append(errs, c.dyn.Resource(gvr).Namespace(p.GetNamespace()).Delete(ctx, p.GetName(), metav1.DeleteOptions{}))
 			}
 		}
 	}

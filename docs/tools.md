@@ -18,7 +18,7 @@ DiamondKube doesn't protect anything by itself. It works with the tools that are
 | Refuse unsafe apps | Kyverno, Kubernetes' Pod Security Standards | Gatekeeper, Kubewarden and Kubernetes' own ValidatingAdmissionPolicies (sees them) | OpenShift's security context constraints |
 | Limit running apps | [KubeArmor, Tetragon](apps.md#kubearmor-or-tetragon) | Falco, Tracee, NeuVector (sees them) | Security Profiles Operator |
 | Network rules | Kubernetes' own, [Calico](network.md#with-calico), [Cilium](network.md#with-cilium) | Antrea and Flannel. We didn't try Kubernetes' own rules with Antrea. Flannel alone follows none | Rules for the whole cluster with Antrea, or with Kubernetes' coming ClusterNetworkPolicy |
-| Who is calling | [Istio](identity.md), ambient and sidecars | Linkerd (its own rules aren't judged) | Rules for Linkerd, and Istio's rules by path or method |
+| Who is calling | [Istio](identity.md), ambient and sidecars, and [Linkerd](identity.md#with-linkerd) | Linkerd's own namespace, which can't be closed yet | Rules by path or method |
 | Let visitors in | Traefik, Envoy Gateway, Contour, Kong, Istio, and every gateway that labels its pods with its name | HAProxy, NGINX, ingress-nginx: same rules, only tested with their makers' files | Traefik's and Contour's own kinds of routes |
 | Hear the network | [Cilium with Hubble Relay, Calico with Whisker](learning.md) | | Hubble Relay that asks for a certificate |
 | Find vulnerabilities | [Trivy Operator, Kubescape](vulnerabilities.md) | | Scanners outside the cluster, such as your registry's |

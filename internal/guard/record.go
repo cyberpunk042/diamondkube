@@ -115,7 +115,7 @@ func ParseRecord(b []byte) (*Record, error) {
 	}
 	seen := map[string]bool{}
 	for _, o := range r.policies() {
-		gvr, ok := gvrs[o.GetKind()]
+		gvr, ok := gvrOf(o)
 		if _, isMap := o.Object["spec"].(map[string]any); !ok || !isMap || o.GetAPIVersion() != gvr.GroupVersion().String() ||
 			o.GetLabels()[managedByLabel] != managedBy || seen[key(o)] {
 			return nil, fmt.Errorf("it holds a policy that this wizard didn't write: %s %s", o.GetKind(), o.GetName())

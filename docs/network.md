@@ -44,7 +44,7 @@ The wizard leaves a namespace alone, and says why, in these cases:
 
 - **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
 - **Something collects metrics from it that we can't find or tell apart**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
-- **The cluster has Linkerd**, or parts of Istio without anything that controls them. A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [With Istio](#with-istio), the rules fit the mesh.
+- **The cluster has parts of a service mesh, but nothing that controls them**, or it has both Istio and Linkerd. A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [With Istio](#with-istio) or [Linkerd](#with-linkerd) alone, the rules fit the mesh.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
 
 ## Deny by default
@@ -70,7 +70,6 @@ These stay open, and the preview or the home screen says so:
 - **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. A mistake there could stop the whole cluster. [You can close them on purpose](#the-clusters-own-namespaces).
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
-- **Everything, on clusters with Linkerd.** It needs its own kind of rule, which is still to come.
 
 ## The cluster's own namespaces
 
@@ -232,6 +231,18 @@ The network rules open two more things, in every app namespace. So nothing break
 A network rule can't see which port of the app a call is for once it's inside port 15008. [Istio's own rules](identity.md) can, so use both.
 
 If visitors come in through a gateway of Istio, an app only stays open to that gateway's namespace, not to everyone.
+
+## With Linkerd
+
+The same idea, with other ports:
+
+| Opened | Why |
+|---|---|
+| Linkerd's control plane, ports 8080, 8086 and 8090 | Proxies get their certificates, addresses and rules there |
+| Port 4143 of each app that others may reach | Linkerd carries every call between apps in the mesh through that port |
+| Ports 4190 and 4191, if its dashboard is installed, and only for that | It reads the numbers of each proxy, and can watch calls live |
+
+Here too, a network rule can't see which port of the app a call is for. [Linkerd's own rules](identity.md#with-linkerd) can, so use both.
 
 ## Tools such as cert-manager and Vault
 

@@ -79,6 +79,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `apps` | 8 | A rule for each app, and then the cluster's own namespaces: closed, everything restarted, and still working |
 | `cilium` | 10 | Websites by name, changes that never open a closed cluster, and the wizard |
 | `calico` | 12 | A trial that refuses nothing, then one rule for the whole cluster, and the wizard |
+| `linkerd` | 12 | The same questions for Linkerd, with its own kind of rules |
 | `istio` | 20 and 14 | Once in ambient mode and once with sidecars: only encrypted calls from known callers, with Istio's own namespace closed as well |
 | `egress` | 6 | One website for one app, through Istio's gateway |
 | `visitors` | 5 to 8 | Six runs: Traefik, Envoy Gateway, Contour, Kong, and Istio's gateway in both modes. Visitors get in, and nobody gets around the gateway |
@@ -119,6 +120,10 @@ The watcher can tell you that something is wrong. But who tells you that *the wa
 The mistake to catch is a program that sees a receiver called `team`, and believes that somebody listens.
 
 Everything else is the same in both. The watcher starts from the wizard and sends its messages to a stand-in for Slack. Someone deletes a rule, and exactly one message arrives. Prometheus must be able to read the watcher although everything is closed. Then the job stops the watcher, and Prometheus must notice.
+
+### linkerd: the other mesh
+
+Linkerd has rules of another kind, so it gets a job of its own. The shop joins the mesh, the wizard turns its rules on at each level, and the job checks what every caller gets. It includes a database that speaks first, as MySQL does, because that's what a wrong rule breaks.
 
 ### istio: two ways to build the mesh
 
@@ -181,6 +186,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `apps` | `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
 | `cilium` | `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
 | `calico` | `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
+| `linkerd` | `TestLinkerdOnTheCluster` | |
 | `istio` | `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
 | `egress` | `TestEgressOnTheCluster` | |
 | `visitors` | `TestWaysOnTheCluster` | |

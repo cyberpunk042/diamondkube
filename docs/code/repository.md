@@ -37,6 +37,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 |---|---|
 | [`cilium.sh`](../../demo/cilium.sh) | Installs Cilium with Hubble Relay |
 | [`calico.sh`](../../demo/calico.sh) | Installs Calico with Goldmane and Whisker |
+| [`linkerd.sh`](../../demo/linkerd.sh) | Installs Linkerd, and puts the shop into the mesh |
 | [`istio.sh`](../../demo/istio.sh) | Installs Istio in ambient or sidecar mode, and puts the shop into the mesh |
 | [`doors.sh`](../../demo/doors.sh) | Installs what lets visitors in: Traefik, Envoy Gateway, Contour, Kong, or a gateway of Istio |
 | [`tools.sh`](../../demo/tools.sh) | Installs cert-manager and Vault, and an app that uses both |

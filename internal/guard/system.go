@@ -226,6 +226,9 @@ func (n *Network) systemFor(c Choices) ([]SystemSpace, []*unstructured.Unstructu
 		if n.istio != nil && n.istio.ambient {
 			rules = append(rules, allowHealthChecks(ns))
 		}
+		if n.linkerd != nil && n.linkerd.viz != "" {
+			rules = append(rules, n.allowDashboard(ns))
+		}
 		_, base := n.exits(ns, false, false)
 		rules = append(rules, base)
 		if x := n.always(false); n.cilium != nil && x != nil {
@@ -234,7 +237,7 @@ func (n *Network) systemFor(c Choices) ([]SystemSpace, []*unstructured.Unstructu
 		for _, name := range slices.Sorted(maps.Keys(parts)) {
 			rules = append(rules, n.partRules(ns, parts[name])...)
 		}
-		n.overIstio(rules)
+		n.overMesh(rules)
 		if s.On = slices.Contains(c.System, ns); s.On {
 			ps = append(append(ps, rules...), sameNamespace(ns), denyAll(ns, true))
 		}

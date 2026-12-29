@@ -42,7 +42,6 @@ const (
 
 	learnerName  = "diamondkube-learner"
 	trafficKey   = "traffic.json"
-	meshPort     = 15008 // where Istio's ambient mode carries every call
 	enableHubble = "cilium hubble enable"
 )
 
@@ -360,7 +359,7 @@ type SeenLink struct {
 	Days    int       `json:"days,omitempty"`
 	Last    time.Time `json:"last,omitzero"`
 	Refused bool      `json:"refused,omitempty"`
-	Ports   []int32   `json:"ports,omitempty"` // in Istio's mesh, we only see that it connects. One of these is the port
+	Ports   []int32   `json:"ports,omitempty"` // in a mesh, we only see that it connects. One of these is the port
 	Why     string    `json:"why,omitempty"`
 }
 
@@ -549,7 +548,7 @@ func (out *Learned) compare(b *traffic.Book, n *Network, ws []Workload, pods []c
 	}
 	addLink := func(l traffic.Line, from, to string, port int32) {
 		k := Link{From: from, To: to, Port: port}
-		if port == meshPort {
+		if port == tunnelPort || port == linkerdPort { // the mesh hides which port it was
 			k.Port = 0
 		}
 		x, ok := links[k]

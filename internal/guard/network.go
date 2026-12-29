@@ -26,7 +26,7 @@ var meshes = []struct {
 	gvr  schema.GroupVersionResource
 }{
 	{"Istio", accessGVR},
-	{"Linkerd", schema.GroupVersionResource{Group: "policy.linkerd.io", Version: "v1alpha1", Resource: "authorizationpolicies"}},
+	{"Linkerd", admitGVR},
 }
 
 // Network protection levels. Separate includes Cloud, and Deny includes both.
@@ -128,6 +128,7 @@ type Network struct {
 	wide      map[string]string            // namespaces that work with the whole cluster
 	mesh      string                       // why a mesh stops us
 	istio     *istio
+	linkerd   *linkerd
 	future    bool                   // Kyverno can add rules to new namespaces
 	outside   map[string][]string    // web addresses that a namespace's settings mention
 	system    map[string][]systemPod // what runs in the cluster's own namespaces
@@ -486,11 +487,14 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 	if err := c.readEgress(ctx, n); err != nil {
 		return nil, err
 	}
-	for i, m := range meshes {
-		if c.serves(m.gvr) && (i > 0 || n.istio == nil) {
-			n.mesh = "This cluster has " + m.name + ". It can carry connections over its own port, and DiamondKube has no rules for that yet."
-			if i == 0 {
-				n.mesh = "This cluster has parts of Istio, but we couldn't find what controls it. It can carry connections over its own port."
+	if n.linkerd, err = c.readLinkerd(ctx, n, pods.Items); err != nil {
+		return nil, err
+	}
+	for _, m := range meshes {
+		if c.serves(m.gvr) && n.meshName() != m.name {
+			n.mesh = "This cluster has parts of " + m.name + ", but we couldn't find what controls it. It can carry connections over its own port."
+			if n.meshName() != "" {
+				n.mesh = "This cluster has both Istio and Linkerd. DiamondKube can't tell which of them carries a connection."
 			}
 			n.shared[""] = n.mesh
 		}
@@ -696,6 +700,9 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				if n.istio != nil && n.istio.ambient {
 					ps = append(ps, allowHealthChecks(ns))
 				}
+				if n.linkerd != nil && n.linkerd.viz != "" && n.linkerd.viz != ns {
+					ps = append(ps, n.allowDashboard(ns))
+				}
 				if byApp[ns] {
 					var own []*unstructured.Unstructured
 					r.Apps, own = n.appRules(ns, ws, byApp, c.Links, c.Sites)
@@ -722,7 +729,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		out = append(out, r)
 	}
-	n.overIstio(ps)
+	n.overMesh(ps)
 	// Istio also sends the calls of namespaces that may connect anywhere through the gateway.
 	if door := n.egress(closed); door != nil {
 		for ns, o := range loose {

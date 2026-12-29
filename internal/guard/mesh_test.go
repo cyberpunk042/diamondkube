@@ -272,7 +272,7 @@ func TestSidecarCountsInThePreview(t *testing.T) {
 	}
 	addSidecars(ws, nil, []corev1.Pod{sidecar})
 	r := plan()
-	if !r.Blocked || !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Rule == "no-root" && f.Detail == sidecarBreaks }) {
+	if !r.Blocked || !slices.ContainsFunc(r.Findings, func(f Finding) bool { return f.Rule == "no-root" && f.Detail == sidecarBreaks(Workload{}) }) {
 		t.Errorf("%+v", r)
 	}
 	if len(ws[0].Pod["spec"].(map[string]any)) != len(compliantPod()) {

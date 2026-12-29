@@ -82,6 +82,13 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - Istio's rules cover TCP. New namespaces don't get them by themselves, so run the wizard again. The check warns about new callers, and about apps that left the mesh.
 - The wizard doesn't read Istio's sidecar settings (`Sidecar`, `DestinationRule`). One that turns encryption off for a caller would cut that caller off.
 
+### Linkerd
+
+- Its rules cover TCP, one port at a time. A port that no app, service or connection of yours names stays as the pod started, usually open. The preview shows how to close those.
+- The exact address that a health check asks answers everyone.
+- Rules by path or method, from `HTTPRoute`, aren't read. If someone else made one for a port of ours, look at it yourself.
+- Its own namespace can't be closed yet, and more than one cluster in one mesh hasn't been tested.
+
 ### The check and the watcher
 
 - The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
@@ -94,7 +101,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 ### Ask, and permissions
 
-- "What could an attacker reach?" reads ordinary network rules and permissions. Rules of Calico, Cilium and Istio aren't counted, and then it says so. It doesn't know every way out of a container.
+- "What could an attacker reach?" reads ordinary network rules and permissions. Rules of Calico, Cilium, Istio and Linkerd aren't counted, and then it says so. It doesn't know every way out of a container.
 - Clusters only remember what they refused for a while, usually an hour.
 - A language model can be wrong, or be misled by a name in your cluster. Cleaning its answers catches commands, files and links in the forms we know, and someone may find another one. Never type something because a model said so.
 - Hiding names covers the names DiamondKube sends itself. If you type something else in your question, it's sent.

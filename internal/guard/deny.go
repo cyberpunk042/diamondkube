@@ -292,8 +292,8 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 	if api {
 		out = append(out, Exit{"Kubernetes", n.talks[ns]})
 	}
-	if n.istio != nil {
-		out = append(out, Exit{"Istio", "Its proxies get their settings and certificates there."})
+	if mesh := n.meshName(); mesh != "" {
+		out = append(out, Exit{mesh, "Its proxies get their settings and certificates there."})
 	}
 	rules := n.basics(!byApp, api)
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
@@ -388,7 +388,10 @@ func (n *Network) forNewNamespaces(byApp bool) (*unstructured.Unstructured, erro
 	if n.istio != nil && n.istio.ambient {
 		start = append(start, allowHealthChecks(""))
 	}
-	n.overIstio(start)
+	if n.linkerd != nil && n.linkerd.viz != "" {
+		start = append(start, n.allowDashboard(""))
+	}
+	n.overMesh(start)
 	for _, o := range start {
 		name, spec := o.GetName(), o.Object["spec"]
 		b, err := json.Marshal(spec)

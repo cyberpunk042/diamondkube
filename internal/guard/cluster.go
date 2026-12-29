@@ -236,7 +236,7 @@ type Overview struct {
 	Kyverno    Tool               `json:"kyverno"`
 	Keeper     Tool               `json:"keeper"` // KubeArmor or Tetragon
 	KeeperName string             `json:"keeperName"`
-	Istio      bool               `json:"istio"`   // and we can work with it
+	Mesh       string             `json:"mesh"`    // Istio or Linkerd, if we can work with it
 	Scanner    string             `json:"scanner"` // finds known vulnerabilities. Empty if there's none
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
@@ -299,6 +299,12 @@ func (c *Cluster) serves(gvr schema.GroupVersionResource) bool {
 	return slices.ContainsFunc(l.APIResources, func(r metav1.APIResource) bool { return r.Name == gvr.Resource })
 }
 
+// hasKind reports whether the cluster still knows this kind of policy.
+func (c *Cluster) hasKind(o *unstructured.Unstructured) bool {
+	gvr, ok := gvrOf(o)
+	return ok && c.serves(gvr)
+}
+
 // Scan reads the cluster. It changes nothing.
 func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	v, err := c.kube.Discovery().ServerVersion()
@@ -346,12 +352,11 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		return nil, fmt.Errorf("list network policies: %w", err)
 	}
 	o.Managed += len(nps.Items)
-	m, err := c.istioNow(ctx)
-	if err != nil {
+	if o.Mesh, err = c.meshNow(ctx); err != nil {
 		return nil, err
 	}
-	o.Istio, o.Scanner = m != nil, c.scanner()
-	for _, gvr := range []schema.GroupVersionResource{accessGVR, encryptGVR} {
+	o.Scanner = c.scanner()
+	for _, gvr := range append([]schema.GroupVersionResource{accessGVR, encryptGVR}, linkerdGVRs...) {
 		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {
 			if ours(&x) {
 				o.Managed++

@@ -37,6 +37,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`cilium_test.go`](../../internal/guard/cilium_test.go) | Websites by name, ports with names, and settings of Cilium that would make our rules useless |
 | [`egress_test.go`](../../internal/guard/egress_test.go) | Only who may connect to a website reaches the gateway, and what can't work is explained |
 | [`ways_test.go`](../../internal/guard/ways_test.go) | Each gateway and Ingress controller is recognised by the labels that it really uses. Only it may reach the app |
+| [`linkerd_test.go`](../../internal/guard/linkerd_test.go) | Linkerd's rules name every known port, let callers in before they refuse others, and don't break databases |
 | [`mesh_test.go`](../../internal/guard/mesh_test.go) | Istio's rules fit both of its modes, and callers without an identity only get the port that they need |
 | [`system_test.go`](../../internal/guard/system_test.go) | A system namespace with an unknown part stays open |
 | [`tools_test.go`](../../internal/guard/tools_test.go) | What cert-manager, Vault, the tools for secrets and Prometheus need |
@@ -102,6 +103,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`system_cluster_test.go`](../../internal/guard/system_cluster_test.go) | Closes the cluster's own namespaces, restarts everything in them, and sees that the cluster still works |
 | [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
+| [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
 | [`mesh_cluster_test.go`](../../internal/guard/mesh_cluster_test.go) | A real Istio, in both modes: attacks from outside the mesh, and from an app in it |
 | [`egress_cluster_test.go`](../../internal/guard/egress_cluster_test.go) | One website for one app through Istio's gateway, and tries to reach another one |
 | [`ways_cluster_test.go`](../../internal/guard/ways_cluster_test.go) | Visitors through a real gateway or Ingress controller. Nobody gets around it, and closing the way closes it |

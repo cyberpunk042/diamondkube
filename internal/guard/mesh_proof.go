@@ -12,10 +12,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// ProveConnections tests the network's rules, and then Istio's.
+// ProveConnections tests the network's rules, and then the mesh's.
 func (c *Cluster) ProveConnections(ctx context.Context) ([]Proof, error) {
 	out, err := c.ProveNetwork(ctx)
 	if err != nil {
@@ -25,10 +26,10 @@ func (c *Cluster) ProveConnections(ctx context.Context) ([]Proof, error) {
 	return append(out, mesh...), err
 }
 
-// ProveMesh calls a pod of its own in each namespace with our rules for Istio. Istio accepts a
+// ProveMesh calls a pod of its own in each namespace with our rules for Istio or Linkerd. A mesh accepts a
 // connection before it judges it, so only an answer counts. Your apps receive nothing.
 func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
-	limited := map[string]bool{}
+	limited, linkerd, reports := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var spaces []string
 	add := func(ns string) {
 		if !slices.Contains(spaces, ns) {
@@ -46,6 +47,16 @@ func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
 		if ours(&o) && o.GetName() == noCalls {
 			limited[o.GetNamespace()] = true
 			add(o.GetNamespace())
+		}
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := c.each(ctx, serverGVR, func(o unstructured.Unstructured) {
+		if ns := o.GetNamespace(); ours(&o) && !strings.HasPrefix(o.GetName(), testPrefix) {
+			add(ns)
+			linkerd[ns] = true
+			limited[ns] = limited[ns] || o.GetName() == proxyPolicy
+			reports[ns] = reports[ns] || str(o.Object, "spec", "accessPolicy") == "audit"
 		}
 	}); err != nil {
 		return nil, err
@@ -75,7 +86,11 @@ func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
 				l[k] = v
 			}
 		}
-		ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: l}}, metav1.CreateOptions{})
+		notes := map[string]string{linkerdInject: "disabled"}
+		if join && linkerd[spaces[0]] {
+			notes[linkerdInject] = "enabled"
+		}
+		ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: l, Annotations: notes}}, metav1.CreateOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("create a test namespace: %w", err)
 		}
@@ -91,7 +106,7 @@ func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
 	var stranger *corev1.Pod
 	var strangerWhy error
 	if len(limited) > 0 {
-		if stranger, strangerWhy = caller(true); strangerWhy == nil && !inMesh(stranger) {
+		if stranger, strangerWhy = caller(true); strangerWhy == nil && !inMesh(stranger) && !inLinkerd(stranger) {
 			strangerWhy = fmt.Errorf("our test pod didn't join the mesh")
 		}
 	}
@@ -111,7 +126,13 @@ func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			results[i] = c.attackMesh(ctx, ns, outside, stranger, strangerWhy, limited[ns], closed[ns], i >= maxTestedSpaces)
+			skip := ""
+			if i >= maxTestedSpaces {
+				skip = fmt.Sprintf("We test %d namespaces at a time.", maxTestedSpaces)
+			} else if reports[ns] {
+				skip = "You chose to only report here, so Linkerd refuses nothing."
+			}
+			results[i] = c.attackMesh(ctx, ns, outside, stranger, strangerWhy, limited[ns], closed[ns], linkerd[ns], skip)
 		})
 	}
 	wg.Wait()
@@ -120,12 +141,12 @@ func (c *Cluster) ProveMesh(ctx context.Context) ([]Proof, error) {
 
 // member starts a pod that joins the mesh if its namespace does.
 func (c *Cluster) member(ctx context.Context, ns string, command ...any) (*corev1.Pod, error) {
-	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "app": testPrefix + command[0].(string)}, command...)
+	return c.startPod(ctx, ns, map[string]any{managedByLabel: managedBy, "app": testPrefix + command[0].(string)}, nil, command...)
 }
 
 // attackMesh calls the apps of one namespace from outside the mesh, and from an app in the mesh without
 // permission.
-func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *corev1.Pod, strangerWhy error, limited, closed, skip bool) []Proof {
+func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *corev1.Pod, strangerWhy error, limited, closed, linkerd bool, skip string) []Proof {
 	out := []Proof{{Namespace: ns, Rule: "mesh-plain", Name: "Call without encryption, or saying who it is"}}
 	if limited {
 		out = append(out, Proof{Namespace: ns, Rule: "mesh-calls", Name: "Call from another app in the mesh, without permission"})
@@ -136,8 +157,8 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 		}
 		return out
 	}
-	if skip {
-		return all("not-tested", fmt.Sprintf("We test %d namespaces at a time.", maxTestedSpaces))
+	if skip != "" {
+		return all("not-tested", skip)
 	}
 	svc, err := c.kube.CoreV1().Services(ns).Create(ctx, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}},
@@ -148,9 +169,9 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 		return all("invalid", "We couldn't create a test service: "+shorten(err.Error()))
 	}
 	// Where each app has its own callers, nothing may call our test pod. So for the test, one rule lets in
-	// what belongs to this namespace, and the network lets everyone through: only Istio is tested here.
+	// what belongs to this namespace, and the network lets everyone through: only the mesh is tested here.
 	defer c.keepTestsOut(ctx, ns)
-	if err := c.letTestsIn(ctx, ns, limited); err != nil {
+	if err := c.letTestsIn(ctx, ns, limited, linkerd); err != nil {
 		return all("invalid", "We couldn't let our own test pods in: "+shorten(err.Error()))
 	}
 	// It sends back whatever it receives. The same pod also is the caller that must succeed.
@@ -158,7 +179,7 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 	if err != nil {
 		return all("invalid", "The test pod didn't start: "+shorten(err.Error()))
 	}
-	if !inMesh(pod) {
+	if !inMesh(pod) && !inLinkerd(pod) {
 		return all("not-tested", "New pods don't join the mesh by themselves here, so our test pod isn't part of it.")
 	}
 	inside, err := c.member(ctx, ns, "sleep", "240")
@@ -209,14 +230,32 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 
 const meshTest = testPrefix + "mesh"
 
-// letTestsIn opens the network for our own test pods, so that only Istio's rules can refuse them. limited
-// means that each app here has its own callers. Then our pod needs a rule that lets its namespace in.
-func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited bool) error {
+// letTestsIn opens the network for our own test pods, so that only the mesh can refuse them. limited
+// means that each app here has its own callers. Then our pod needs a rule that lets its namespace in. Linkerd
+// has no rule for a whole namespace, so there the pod gets a rule of its own, like the ones that your apps have.
+func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited, linkerd bool) error {
 	c.keepTestsOut(ctx, ns) // from a run that was interrupted
 	pods := map[string]any{"matchLabels": map[string]any{managedByLabel: managedBy}}
 	np := networkPolicy(ns, meshTest, map[string]any{"podSelector": pods, "policyTypes": []any{"Ingress", "Egress"}, "ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
 	if _, err := c.dyn.Resource(networkGVR).Namespace(ns).Create(ctx, np, metav1.CreateOptions{}); err != nil {
 		return err
+	}
+	if linkerd {
+		who := callerSet{all: true}
+		if limited {
+			who = callerSet{spaces: []string{ns}}
+		}
+		for _, o := range []*unstructured.Unstructured{
+			linkerdObject(identityGVR, "MeshTLSAuthentication", ns, meshTest, who.spec()),
+			admits(ns, meshTest, meshTest, "MeshTLSAuthentication", meshTest),
+			server(ns, meshTest, selects(map[string]string{managedByLabel: managedBy, "app": testPrefix + "nc"}), int64(testPort), "opaque", "deny"),
+		} {
+			gvr, _ := gvrOf(o)
+			if _, err := c.dyn.Resource(gvr).Namespace(ns).Create(ctx, o, metav1.CreateOptions{}); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if !limited {
 		return nil
@@ -232,7 +271,11 @@ func (c *Cluster) keepTestsOut(ctx context.Context, ns string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	_ = c.dyn.Resource(networkGVR).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
-	_ = c.dyn.Resource(accessGVR).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
+	for _, gvr := range append([]schema.GroupVersionResource{accessGVR}, linkerdGVRs...) {
+		if c.serves(gvr) {
+			_ = c.dyn.Resource(gvr).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
+		}
+	}
 }
 
 // answers sends a word to the test pod, and tells whether it came back.

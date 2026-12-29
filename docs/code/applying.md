@@ -55,7 +55,7 @@ Real connections between short-lived pods and your apps. `attackNetwork()` tries
 
 [`internal/guard/mesh_proof.go`](../../internal/guard/mesh_proof.go)
 
-The same for Istio's rules: from outside the mesh, and from an app in the mesh without permission. `ProveConnections()` runs this after the network's tests, for the button on the page.
+The same for the rules of Istio and Linkerd: from outside the mesh, and from an app in the mesh without permission. `ProveConnections()` runs this after the network's tests, for the button on the page.
 
 **Good to know:** Istio accepts a connection first and judges it afterwards. So "connected" doesn't mean allowed. `answers()` sends a word to a pod of ours, and only counts it if the word comes back.
 

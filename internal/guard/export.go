@@ -190,7 +190,7 @@ func facetOf(o *unstructured.Unstructured) string {
 		return "network"
 	case keeperOf(o) != nil:
 		return "running"
-	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication":
+	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication", byLinkerd(o):
 		return "identity"
 	case strings.HasPrefix(rule, exploitedRule):
 		return "vulnerabilities"

@@ -210,6 +210,32 @@ So it only closes what it knows completely. `systemParts` lists the parts with e
 
 ## Who is calling?
 
+### linkerd.go
+
+[`internal/guard/linkerd.go`](../../internal/guard/linkerd.go)
+
+The same questions as `mesh.go`, answered with Linkerd's rules. `callersOf()` in `mesh.go` finds who calls what, for both meshes.
+
+```mermaid
+flowchart LR
+  C["callersOf()<br>who calls what"] --> G["gatesOf()<br>who may use each port of each app"]
+  G --> W["write()"]
+  W --> A["MeshTLSAuthentication<br>who"] --> B["AuthorizationPolicy<br>may call"] --> S["Server<br>this port, and refuse the rest"]
+```
+
+`readLinkerd()` finds out how Linkerd is set up here. Some things that aren't obvious:
+
+- `protocol()` repeats Linkerd's list of ports where the app speaks first. A rule replaces that list, and MySQL would break without it.
+- `usual()` says what happens to a port without a rule. That was fixed when the pod started, so `rest()` can only tell you how to change it. It also finds the apps that have to name a port first.
+- `limits()` finds rules that someone else made. Where two name the same port, Linkerd uses the older one, so we leave such a namespace alone.
+- Every call between apps in the mesh arrives at port 4143. `overMesh()` adds that to our network rules, and `reachLinkerd()` opens the way to its control plane.
+
+### linkerd_review.go
+
+[`internal/guard/linkerd_review.go`](../../internal/guard/linkerd_review.go)
+
+What happens after the rules are on. `reviewLinkerd()` looks for what stops or undoes them. `judgeLinkerd()` judges the diamond's facet from every rule there is, not only ours. `portRules()` works out for each rule who gets in.
+
 ### mesh.go
 
 [`internal/guard/mesh.go`](../../internal/guard/mesh.go)
@@ -220,7 +246,7 @@ Istio's rules: only encrypted calls, and only from callers that you know. An add
 
 **Good to know**
 
-- In ambient mode, every call arrives at port 15008. `overIstio()` adds that to our network rules, or nothing would get through.
+- In ambient mode, every call arrives at port 15008. `overMesh()` adds that to our network rules, or nothing would get through.
 - The rules for the node's health checks must fit too. Without `allowHealthChecks()`, Kubernetes would restart healthy apps.
 - `addSidecars()` adds Istio's own container to each app in the preview. Kyverno sees that one as well, and may refuse it.
 

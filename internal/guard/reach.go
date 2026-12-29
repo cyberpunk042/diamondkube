@@ -625,10 +625,12 @@ func (c *Cluster) netRules(ctx context.Context) (*netRules, func(ns string) []st
 			return nil, nil, err
 		}
 	}
-	if _, err := c.each(ctx, accessGVR, func(o unstructured.Unstructured) {
-		note("", "The service mesh also limits who may call. That isn't counted here, so it may reach less than this.")
-	}); err != nil {
-		return nil, nil, err
+	for _, gvr := range []schema.GroupVersionResource{accessGVR, serverGVR} {
+		if _, err := c.each(ctx, gvr, func(o unstructured.Unstructured) {
+			note("", "The service mesh also limits who may call. That isn't counted here, so it may reach less than this.")
+		}); err != nil {
+			return nil, nil, err
+		}
 	}
 	return r, func(ns string) []string { return slices.Concat(by[""], by[ns], all) }, nil
 }

@@ -40,7 +40,35 @@ var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
 	"HTTPRoute": routeGVR, "Ingress": ingressGVR,
 	"Namespace": spaceGVR, "Gateway": doorGVR, "ServiceEntry": siteGVR, // only for the egress gateway
-	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR}
+	"AuthorizationPolicy": accessGVR, "PeerAuthentication": encryptGVR,
+	"Server": serverGVR, "MeshTLSAuthentication": identityGVR, "NetworkAuthentication": addressGVR}
+
+// gvrOf finds the API of a policy. Istio and Linkerd both call something an AuthorizationPolicy.
+func gvrOf(o *unstructured.Unstructured) (schema.GroupVersionResource, bool) {
+	if o.GetKind() == "AuthorizationPolicy" && byLinkerd(o) {
+		return admitGVR, true
+	}
+	gvr, ok := gvrs[o.GetKind()]
+	return gvr, ok
+}
+
+// byIstio tells whether a policy is one of Istio's own.
+func byIstio(o *unstructured.Unstructured) bool {
+	return strings.HasPrefix(o.GetAPIVersion(), accessGVR.Group+"/")
+}
+
+// meshOf names the mesh that a policy is for.
+func meshOf(o *unstructured.Unstructured) string {
+	if byLinkerd(o) {
+		return "Linkerd"
+	}
+	return "Istio"
+}
+
+// byLinkerd tells whether a policy is one of Linkerd's.
+func byLinkerd(o *unstructured.Unstructured) bool {
+	return strings.HasPrefix(o.GetAPIVersion(), serverGVR.Group+"/")
+}
 
 // systemNamespaces are never checked or covered by a policy.
 var systemNamespaces = []string{egressSpace, "kube-node-lease", "kube-public", "kube-system", "kubearmor", "kyverno", "local-path-storage"}
@@ -64,7 +92,7 @@ type Choices struct {
 	// Ways are ways in for visitors, through a gateway or an Ingress controller.
 	Ways            []Way    `json:"ways,omitempty"`
 	Trial           bool     `json:"trial,omitempty"` // Calico only reports what the network rules would refuse
-	Mesh            string   `json:"mesh,omitempty"`  // Istio: Off, Encrypt or Limit. Empty means Off.
+	Mesh            string   `json:"mesh,omitempty"`  // Istio or Linkerd: Off, Encrypt, Limit or App. Empty means Off.
 	AuditNamespaces []string `json:"auditNamespaces"` // only report, never block, here
 	Images          string   `json:"images"`          // Off, Signed or Known. Empty means Off.
 	SignedPlaces    []string `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
@@ -274,7 +302,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 				broken[i] = append(broken[i], r.ID)
 				if len(w.Added) > 0 {
 					if own, err := r.follows(w.Pod); err == nil && own {
-						details[fmt.Sprint(i, r.ID)] = sidecarBreaks
+						details[fmt.Sprint(i, r.ID)] = sidecarBreaks(w)
 					}
 				}
 			}
@@ -409,8 +437,8 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		}
 	}
 
-	// Without Istio, the check says so itself.
-	if f.Held == nil || (f.Network != nil && f.Network.istio != nil) {
+	// Without a mesh, the check says so itself.
+	if f.Held == nil || f.Network.meshName() != "" {
 		if p.Mesh, ps, err = meshFor(ws, c, f.Network); err != nil {
 			return nil, err
 		}

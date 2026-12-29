@@ -377,7 +377,7 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 			if ok, err := rules[i].follows(w.Pod); err != nil {
 				return x, err
 			} else if ok {
-				add(f.Rule, FixYours, sidecarBreaks)
+				add(f.Rule, FixYours, "%s", sidecarBreaks(w))
 				continue
 			}
 		}

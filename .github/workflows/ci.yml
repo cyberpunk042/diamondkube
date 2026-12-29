@@ -479,6 +479,32 @@ jobs:
           kubectl logs -n istio-system deployment/istiod --tail=30 || true
           kubectl logs -n istio-system daemonset/ztunnel --tail=40 || true
 
+  # The other mesh. Its rules are of another kind
+  linkerd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, start the demo shop, and put it into the mesh
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          demo/linkerd.sh
+      - name: Turn the rules on, restart apps behind them, and attack them
+        run: DIAMONDKUBE_TEST_LINKERD=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 22m -v -run TestLinkerdOnTheCluster ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get networkpolicies,servers.policy.linkerd.io,authorizationpolicies.policy.linkerd.io,meshtlsauthentications -A || true
+          kubectl logs -n linkerd deployment/linkerd-destination -c policy --tail=40 || true
+          kubectl logs -n payments deployment/mesh-ledger -c linkerd-proxy --tail=40 || true
+
   # A cluster whose network is Cilium: websites by name, and Kubernetes by what it is
   cilium:
     runs-on: ubuntu-24.04
@@ -809,7 +835,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
