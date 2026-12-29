@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](../README.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](../README.md#with-cilium) and [Istio's](../README.md#who-is-calling-with-istio). Linkerd doesn't have its own yet. [The watcher](../README.md#hear-about-it) from leap 3 and [known vulnerabilities](../README.md#known-vulnerabilities) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) is built, but the shop's test doesn't pass on every side yet. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -358,7 +358,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **2. Nothing connects by default** | Deny by default on every app namespace, incoming and outgoing, today's and tomorrow's. Istio gets its own rules | Tested on Calico, Cilium, a plain cluster, and Istio in both modes: the shop still works, and stolen data can't leave |
 | **3. It watches** | Get a Slack message or an email when protection drops or an attack is blocked. See it in Grafana | A deleted rule and a blocked shell each give exactly one message. Stopping the watcher is noticed |
 | **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
-| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **The first half is done** |
+| **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **The assistant is done.** Zero trust is built, and being tested on the shop |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes last, because it can only explain facts that the other leaps collect.
 
