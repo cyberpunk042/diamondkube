@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	appsv1 "k8s.io/api/apps/v1"
 	authv1 "k8s.io/api/authorization/v1"
@@ -28,6 +29,9 @@ type Cluster struct {
 	kube    kubernetes.Interface
 	dyn     dynamic.Interface
 	cfg     *rest.Config
+
+	mu   sync.Mutex
+	seen []refusedImage // since the program started. A scanner forgets an image once nobody uses it
 }
 
 // Connect uses the normal kubeconfig rules. Empty arguments mean the defaults.

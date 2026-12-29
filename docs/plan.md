@@ -224,7 +224,7 @@ It then goes through the rest of Kubernetes' official security checklist, and ma
    - The app can be reached from outside, and what the other facets would stop.
 4. **Then act.** Suggest the newer image as a patch, like today's fixes. At the zero trust level, refuse new pods whose image has a vulnerability that's being exploited.
 
-**The scanner needs protection too.** In March 2026, attackers published infected versions of Trivy itself (CVE-2026-33634). Copies pinned to an exact digest weren't affected. So DiamondKube names the scanner's images by digest in the command it shows, checks in CI who signed them, and limits the scanner's network access like that of any other app.
+**The scanner needs protection too.** In March 2026, attackers published infected versions of Trivy itself (CVE-2026-33634). Copies pinned to an exact digest weren't affected. So DiamondKube names the scanner's images by digest in the command it shows, and checks in CI who signed them. The scanner runs as a normal user, and can't read every secret. Its namespace stays open on the network, because it has rights in the whole cluster. Closing that too is still to come.
 
 ## Watching and notifications
 

@@ -171,6 +171,7 @@ The rule covers new pods, also when an app restarts or moves to another node. Po
 - **The list lives in your cluster**, in the config map `diamondkube-exploited` in the namespace `diamondkube`. It has names and digests of images, and when each one starts to be refused.
 - **[The watcher](#hear-about-it) keeps it up to date.** Without the watcher it stays as it was when you applied, and the check warns after three days.
 - **An old image stays on the list** when nobody uses it any more, for 180 days after it was last scanned. Otherwise someone could bring it back.
+- **You can fix first and turn it on afterwards.** Scanners forget an image as soon as nobody uses it. While DiamondKube is open, it remembers what it saw, so the old image still gets on the list.
 - **If the list is missing, nothing is refused.** That way a mistake can't stop your whole cluster. The check and the watcher report it as broken.
 
 ### The scanner itself

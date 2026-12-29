@@ -112,7 +112,7 @@ func TestRegistryStaysOpenToKyverno(t *testing.T) {
 	api := n.services["shop/api"]
 	api.Spec.ClusterIP = "10.43.0.50"
 	n.services["shop/api"] = api
-	n.registries([]string{"10.43.0.50:5000/a/", "db.shop.svc.cluster.local:5000/a/", "ghcr.io/shop/"}, "kyverno")
+	n.registries([]string{"10.43.0.50:5000/a/", "db.shop.svc.cluster.local:5000/a/", "ghcr.io/shop/"}, "kyverno", "x")
 	for k, want := range map[string]int{"shop/api": 1, "shop/db": 1, "shop/web": 0, "pay/api": 0} {
 		if got := n.uses[k]; len(got) != want || (want == 1 && got[0].from != "kyverno") {
 			t.Errorf("%s: %+v", k, got)

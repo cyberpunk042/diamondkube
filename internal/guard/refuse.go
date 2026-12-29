@@ -190,7 +190,23 @@ func (c *Cluster) refused(ctx context.Context) ([]refusedImage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the scanner's reports: %w", err)
 	}
-	return refusals(old, s, time.Now()), nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return refusals(withSeen(old, c.seen), s, time.Now()), nil
+}
+
+// withSeen adds what the program saw earlier. Otherwise someone who first replaces an image, and then
+// turns the rule on, would have a list without the old image.
+func withSeen(old, seen []refusedImage) []refusedImage {
+	out := slices.Clone(old)
+	for _, x := range seen {
+		if !slices.ContainsFunc(old, func(e refusedImage) bool {
+			return e.Digest != "" && e.Digest == x.Digest || e.Digest == "" && x.Digest == "" && e.Image == x.Image
+		}) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // saveRefused puts the list in the cluster, before the rule that reads it.

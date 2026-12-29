@@ -147,7 +147,18 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 		if err != nil {
 			return f, err
 		}
-		f.Network.registries(ch.SignedPlaces, ns)
+		f.Network.registries(ch.SignedPlaces, ns, "Kyverno reads image signatures from it.")
+	}
+	if f.Network != nil {
+		var images []string
+		for _, w := range ws {
+			images = append(images, podImages(w.Pod)...)
+		}
+		for _, w := range ws {
+			if isScan(w) {
+				f.Network.registries(images, w.Namespace, w.Operator+" scans the images in it.")
+			}
+		}
 	}
 	if ch.refusesExploited() {
 		if f.Refused, err = c.refused(ctx); err != nil {
@@ -195,14 +206,15 @@ func (n *Network) connects(text, from, why string) (found bool) {
 
 // registries keeps a registry that runs in this cluster open to Kyverno. Without it, Kyverno
 // couldn't read any signature, and would refuse every signed app.
-func (n *Network) registries(places []string, kyverno string) {
-	const why = "Kyverno reads image signatures from it."
+//
+// It also keeps them open to a scanner. Otherwise scanning would stop without a word.
+func (n *Network) registries(places []string, from, why string) {
 	for _, p := range places {
 		host, _, _ := strings.Cut(p, "/")
 		host, _, _ = strings.Cut(host, ":")
 		for _, s := range n.services {
 			if s.Spec.ClusterIP == host || host == s.Name+"."+s.Namespace || strings.HasPrefix(host, s.Name+"."+s.Namespace+".svc") {
-				n.use(s.Namespace, s.Name, kyverno, why)
+				n.use(s.Namespace, s.Name, from, why)
 			}
 		}
 	}

@@ -134,11 +134,19 @@ func (c *Cluster) scans(ctx context.Context) (*scans, error) {
 		return s, nil
 	}
 	s.kev, s.kevWhy = kev.now(ctx)
+	var err error
 	if s.scanner == kubescape {
-		return s, c.kubescapeReports(ctx, s)
+		err = c.kubescapeReports(ctx, s)
+	} else {
+		_, err = c.pages(ctx, trivyGVR, reportsAtOnce, func(o unstructured.Unstructured) { s.add(trivyReport(&o, s.kev)) })
 	}
-	_, err := c.pages(ctx, trivyGVR, reportsAtOnce, func(o unstructured.Unstructured) { s.add(trivyReport(&o, s.kev)) })
-	return s, err
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seen = refusals(c.seen, s, time.Now())
+	return s, nil
 }
 
 // found is one line of a report.

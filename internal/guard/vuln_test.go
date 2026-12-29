@@ -267,6 +267,15 @@ func TestRefusals(t *testing.T) {
 		}
 	}
 
+	// The program saw the old image, and it was replaced before the rule was turned on
+	seen := refusals(l, now(&scan{image: "docker.io/library/web:2", digest: "sha256:n"}), day1.Add(day))
+	if got := show(refusals(withSeen(nil, seen), now(), day1.Add(day))); got != web+"|sha256:a|12-01" {
+		t.Errorf("forgot the old image: %q", got)
+	}
+	if got := withSeen(l, seen); len(got) != 1 {
+		t.Errorf("twice in the list: %+v", got)
+	}
+
 	d, err := listData(l, graceDays*day, day1)
 	if err != nil {
 		t.Fatal(err)
