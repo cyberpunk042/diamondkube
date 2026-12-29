@@ -608,22 +608,30 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 		}
 	}
 	if d.Status.ReadyReplicas == 0 {
-		pods, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + WatcherNotes})
-		if err != nil {
+		if s.Problem, err = c.whyNotReady(ctx, WatcherNotes); err != nil {
 			return nil, err
-		}
-		for _, p := range pods.Items {
-			for _, x := range p.Status.ContainerStatuses {
-				if w := x.State.Waiting; w != nil && w.Reason != "ContainerCreating" {
-					s.Problem = w.Reason + ". " + w.Message
-					if t := x.LastTerminationState.Terminated; t != nil && strings.TrimSpace(t.Message) != "" {
-						said := strings.Split(strings.TrimSpace(t.Message), "\n")
-						s.Problem = "It says: " + said[len(said)-1]
-					}
-					s.Problem = shorten(s.Problem)
-				}
-			}
 		}
 	}
 	return s, nil
+}
+
+// whyNotReady says why one of our own pods doesn't run, in Kubernetes' words or its own.
+func (c *Cluster) whyNotReady(ctx context.Context, name string) (why string, _ error) {
+	pods, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + name})
+	if err != nil {
+		return "", err
+	}
+	for _, p := range pods.Items {
+		for _, x := range p.Status.ContainerStatuses {
+			if w := x.State.Waiting; w != nil && w.Reason != "ContainerCreating" {
+				why = w.Reason + ". " + w.Message
+				if t := x.LastTerminationState.Terminated; t != nil && strings.TrimSpace(t.Message) != "" {
+					said := strings.Split(strings.TrimSpace(t.Message), "\n")
+					why = "It says: " + said[len(said)-1]
+				}
+				why = shorten(why)
+			}
+		}
+	}
+	return why, nil
 }

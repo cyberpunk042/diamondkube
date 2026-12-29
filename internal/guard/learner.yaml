@@ -1,0 +1,68 @@
+# The learner: it listens to what Cilium's Hubble Relay reports, and notes which apps connect to each
+# other. It can't read anything in Kubernetes except its own notes.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: diamondkube
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: diamondkube-learner, namespace: diamondkube}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: diamondkube-learner, namespace: diamondkube}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [diamondkube-traffic]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: diamondkube-learner, namespace: diamondkube}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: diamondkube-learner}
+subjects: [{kind: ServiceAccount, name: diamondkube-learner, namespace: diamondkube}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: diamondkube-traffic, namespace: diamondkube}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diamondkube-learner
+  namespace: diamondkube
+  labels: {app.kubernetes.io/name: diamondkube-learner}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # two at once would overwrite each other's notes
+  selector:
+    matchLabels: {app.kubernetes.io/name: diamondkube-learner}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: diamondkube-learner}
+    spec:
+      serviceAccountName: diamondkube-learner
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: learner
+          image: IMAGE
+          terminationMessagePolicy: FallbackToLogsOnError
+          args: [learn, -in-cluster]
+          env:
+            - {name: GOMEMLIMIT, value: 200MiB}
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

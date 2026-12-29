@@ -22,4 +22,4 @@ Each side is a facet, with one of three levels: Baseline, Intermediary or Zero t
 
 For each one, you see what it found, the next step and what could go wrong. It never runs these commands itself. If it can't judge something, it says so, and doesn't count it as protected.
 
-**It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](plan.md#the-six-leaps) says when they come.
+**It judges by settings, not by trying attacks.** The wizard's step 6 does that. Some levels can't be judged yet: the screen marks them, and [the plan](plan.md#the-leaps) says when they come.

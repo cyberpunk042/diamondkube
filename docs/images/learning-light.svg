@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-label="The learner hears from Hubble Relay who connects to whom, and compares that with the apps’ settings. It shows connections that no setting mentions, and jobs that have not run yet. You allow what you recognise, and the rest is closed." font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,Helvetica,Arial,sans-serif">
+<title>The learner hears from Hubble Relay who connects to whom, and compares that with the apps’ settings. It shows connections that no setting mentions, and jobs that have not run yet. You allow what you recognise, and the rest is closed.</title>
+<rect width="960" height="380" rx="12" fill="#ffffff"/>
+<rect x="20" y="20" width="420" height="340" rx="16" fill="#f4f7fb" stroke="#c3cedd"/>
+<text x="38" y="47" font-size="13" font-weight="600" fill="#526077" text-anchor="start">Your cluster</text>
+<rect x="48" y="64" width="150" height="62" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="123" y="91.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">writer</text>
+<text x="123" y="110.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">address in a Secret</text>
+<rect x="262" y="64" width="150" height="62" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="337" y="91.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">ledger</text>
+<text x="337" y="110.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">port 7070</text>
+<path d="M198 95L255 95" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M262 95L251.0 101.0L251.0 89.0Z" fill="#7c8aa0"/>
+<rect x="48" y="164" width="150" height="62" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="123" y="191.5" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">A nightly job</text>
+<text x="123" y="210.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">runs at 3 o’clock</text>
+<path d="M198 195L230 195L230 112L255 112" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M262 112L251.0 118.0L251.0 106.0Z" fill="#7c8aa0"/>
+<rect x="48" y="270" width="364" height="62" rx="10" fill="#e8f8f1" stroke="#047857" stroke-width="1.5"/>
+<text x="230" y="297.5" font-size="15" font-weight="600" fill="#047857" text-anchor="middle">Your network</text>
+<text x="230" y="316.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">Cilium or Calico sees every connection</text>
+<path d="M337 126L337 263" fill="none" stroke="#047857" stroke-width="2" stroke-linejoin="round"/>
+<path d="M337 270L331.0 259.0L343.0 259.0Z" fill="#047857"/>
+<text x="346" y="202" font-size="12.5" font-weight="400" fill="#047857" text-anchor="start">reports</text>
+<rect x="510" y="262" width="180" height="78" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="600" y="289" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">The learner</text>
+<text x="600" y="308" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">who, to whom, on</text>
+<text x="600" y="325" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">how many days</text>
+<path d="M412 301L503 301" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M510 301L499.0 307.0L499.0 295.0Z" fill="#0e7490"/>
+<rect x="510" y="64" width="180" height="78" rx="10" fill="#ffffff" stroke="#c3cedd" stroke-width="1"/>
+<text x="600" y="91" font-size="15" font-weight="600" fill="#0f172a" text-anchor="middle">Your apps’ settings</text>
+<text x="600" y="110" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">what we can</text>
+<text x="600" y="127" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">already explain</text>
+<rect x="510" y="172" width="180" height="58" rx="10" fill="#e7f8fc" stroke="#0e7490" stroke-width="1.5"/>
+<text x="600" y="206" font-size="15" font-weight="600" fill="#0e7490" text-anchor="middle">Compare</text>
+<path d="M600 142L600 165" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M600 172L594.0 161.0L606.0 161.0Z" fill="#7c8aa0"/>
+<path d="M600 262L600 237" fill="none" stroke="#0e7490" stroke-width="2" stroke-linejoin="round"/>
+<path d="M600 230L606.0 241.0L594.0 241.0Z" fill="#0e7490"/>
+<rect x="764" y="64" width="176" height="62" rx="10" fill="#fdf5e2" stroke="#92560a" stroke-width="1.5"/>
+<text x="852" y="91.5" font-size="15" font-weight="600" fill="#92560a" text-anchor="middle">Not in a setting</text>
+<text x="852" y="110.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">you allow it, or not</text>
+<rect x="764" y="170" width="176" height="62" rx="10" fill="#fdf5e2" stroke="#92560a" stroke-width="1.5"/>
+<text x="852" y="197.5" font-size="15" font-weight="600" fill="#92560a" text-anchor="middle">Hasn’t run yet</text>
+<text x="852" y="216.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">keep listening</text>
+<rect x="764" y="276" width="176" height="62" rx="10" fill="#fdeef1" stroke="#be123c" stroke-width="1.5"/>
+<text x="852" y="303.5" font-size="15" font-weight="600" fill="#be123c" text-anchor="middle">Refused</text>
+<text x="852" y="322.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">forgotten, or an attack</text>
+<path d="M690 201L727 201L727 95L757 95" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M764 95L753.0 101.0L753.0 89.0Z" fill="#7c8aa0"/>
+<path d="M690 201L727 201L727 201L757 201" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M764 201L753.0 207.0L753.0 195.0Z" fill="#7c8aa0"/>
+<path d="M690 201L727 201L727 307L757 307" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
+<path d="M764 307L753.0 313.0L753.0 301.0Z" fill="#7c8aa0"/>
+</svg>

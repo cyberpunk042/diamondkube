@@ -577,7 +577,7 @@ const LOAD = {
   0: ['Looking at every side of your cluster…', async () => { state.diamond = await call('diamond', null, 'GET'); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
   1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
-  4: ['Testing every app against the rules…', loadPlan],
+  4: ['Testing every app against the rules…', () => Promise.all([loadPlan(), loadLearned()])],
   7: ['Looking for the watcher…', loadWatcher],
 };
 
@@ -631,6 +631,7 @@ const forget = () => { ask.reach = ask.refused = null; };
 const ACTIONS = {
   ...ASK_ACTIONS,
   ...LINK_ACTIONS,
+  ...LEARN_ACTIONS,
   ...RIGHTS_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
@@ -699,7 +700,7 @@ const ACTIONS = {
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
     Object.assign(state, { applied: null, canUndo: false, savedTo: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
-  remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher.') && run('Removing…', async () => {
+  remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher and the learner. What it learned stays.') && run('Removing…', async () => {
     await call('remove', {});
     forget();
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });

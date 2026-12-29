@@ -1,0 +1,82 @@
+// The few messages of Hubble that DiamondKube reads, with the field numbers of Cilium's own files
+// (api/v1/flow/flow.proto and api/v1/observer/observer.proto in Cilium 1.20). Protobuf skips the
+// fields that aren't here. Generate with internal/traffic/hubble/generate.sh.
+syntax = "proto3";
+
+package diamondkube.hubble;
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/cyberpunk042/diamondkube/internal/traffic/hubble";
+
+message GetFlowsRequest {
+  bool follow = 3;
+  repeated FlowFilter whitelist = 6;
+  google.protobuf.Timestamp since = 7;
+  google.protobuf.FieldMask field_mask = 10;
+}
+
+message FlowFilter {
+  repeated int32 verdict = 5; // flow.Verdict
+  repeated string protocol = 12;
+  repeated bool reply = 15;
+}
+
+message GetFlowsResponse {
+  oneof response_types {
+    Flow flow = 1;
+    NodeStatusEvent node_status = 2;
+    LostEvent lost_events = 3;
+  }
+}
+
+message Flow {
+  google.protobuf.Timestamp time = 1;
+  int32 verdict = 2; // flow.Verdict: 1 is forwarded, 2 is dropped
+  IP IP = 5;
+  Layer4 l4 = 6;
+  Endpoint source = 8;
+  Endpoint destination = 9;
+  repeated string destination_names = 14;
+  int32 drop_reason_desc = 25; // flow.DropReason
+}
+
+message IP {
+  string source = 1;
+  string destination = 2;
+}
+
+message Layer4 {
+  oneof protocol {
+    Ports TCP = 1;
+    Ports UDP = 2;
+  }
+}
+
+message Ports {
+  uint32 source_port = 1;
+  uint32 destination_port = 2;
+}
+
+message Endpoint {
+  string namespace = 3;
+  repeated string labels = 4;
+  string pod_name = 5;
+  repeated Workload workloads = 6;
+}
+
+message Workload {
+  string name = 1;
+  string kind = 2;
+}
+
+message NodeStatusEvent {
+  int32 state_change = 1; // relay.NodeState: 1 is connected, 2 is unavailable, 3 is gone
+  repeated string node_names = 2;
+  string message = 3;
+}
+
+message LostEvent {
+  uint64 num_events_lost = 2;
+}

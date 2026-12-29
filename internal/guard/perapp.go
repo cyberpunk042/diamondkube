@@ -539,28 +539,37 @@ func (c *Cluster) LiveConnections(ctx context.Context) (*Live, error) {
 	if err != nil {
 		return nil, err
 	}
+	all := tidyLinks(out.Links)
+	out.Links = slices.DeleteFunc(slices.Clone(all), explainer(n, ws, look))
+	out.Known = len(all) - len(out.Links)
+	return out, nil
+}
+
+// explainer tells whether the apps' settings already show a connection. A port of 0 stands for any.
+func explainer(n *Network, ws []Workload, pods []corev1.Pod) func(Link) bool {
 	byID := map[string]Workload{}
 	for _, w := range ws {
 		byID[w.id()] = w
 	}
-	all := tidyLinks(out.Links)
-	out.Links = slices.DeleteFunc(slices.Clone(all), func(l Link) bool {
+	return func(l Link) bool {
 		to := byID[l.To]
 		for k, by := range n.callers {
 			s := n.services[k]
-			if by[l.From] == "" || s.Namespace != to.Namespace || !labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(to.Labels)) {
+			if by[l.From] == "" || s.Namespace != to.Namespace || len(s.Spec.Selector) == 0 || !labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(to.Labels)) {
 				continue
 			}
-			for _, p := range look {
-				if owner(&p) == l.To && slices.ContainsFunc(s.Spec.Ports, func(x corev1.ServicePort) bool { return targetPort(x, p) == l.Port }) {
+			if l.Port == 0 {
+				return true
+			}
+			for _, p := range pods {
+				if p.Namespace == to.Namespace && len(to.Selector) > 0 && labels.SelectorFromSet(to.Selector).Matches(labels.Set(p.Labels)) &&
+					slices.ContainsFunc(s.Spec.Ports, func(x corev1.ServicePort) bool { return targetPort(x, p) == l.Port }) {
 					return true
 				}
 			}
 		}
 		return false
-	})
-	out.Known = len(all) - len(out.Links)
-	return out, nil
+	}
 }
 
 // targetPort finds the number that a pod listens on for a service's port.

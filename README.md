@@ -80,6 +80,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Signed images](docs/signatures.md) | Only images that you signed, from places that you know |
 | [Known vulnerabilities](docs/vulnerabilities.md) | Which ones matter first, and refusing those images |
 | [The network](docs/network.md) | Deny by default, opening connections, gateways, Calico, Cilium |
+| [Learn from real traffic](docs/learning.md) | Hear who connects to whom for some days, before you close anything |
 | [Who is calling?](docs/identity.md) | Istio: encryption and identities |
 | [Is it still protected?](docs/watching.md) | The check, the watcher and its messages |
 | [Ask](docs/ask.md) | The questions, permissions, and the language model |

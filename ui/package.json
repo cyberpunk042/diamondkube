@@ -7,7 +7,8 @@
     "e2e-watch": "node e2e-watch.js",
     "e2e-holes": "node e2e-holes.js",
     "e2e-ask": "node e2e-ask.js",
-    "e2e-apps": "node e2e-apps.js"
+    "e2e-apps": "node e2e-apps.js",
+    "e2e-learn": "node e2e-learn.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",

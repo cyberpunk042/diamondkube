@@ -69,6 +69,14 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 		return v, err
 	}))
 	mux.HandleFunc("POST /api/live", s.within(3*time.Minute, func(r *http.Request) (any, error) { return s.cluster.LiveConnections(r.Context()) }))
+	mux.HandleFunc("GET /api/learned", s.api(s.learned))
+	mux.HandleFunc("POST /api/learn", s.slow(func(r *http.Request) (any, error) {
+		if err := s.cluster.StartLearning(r.Context()); err != nil {
+			return nil, err
+		}
+		return s.learned(r)
+	}))
+	mux.HandleFunc("POST /api/learn-stop", s.slow(s.stopLearning))
 	mux.HandleFunc("GET /api/assistant", s.api(func(*http.Request) (any, error) { return s.talk.Settings(), nil }))
 	mux.HandleFunc("POST /api/assistant", s.api(s.assistant))
 	mux.HandleFunc("POST /api/assistant-models", s.api(s.assistantModels))
@@ -99,6 +107,26 @@ func New(c *guard.Cluster, token, host, file string) http.Handler {
 	mux.HandleFunc("POST /api/prove-runtime", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
 	mux.HandleFunc("POST /api/prove-network", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveConnections(r.Context()) }))
 	return s.guard(mux)
+}
+
+// TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
+const TrafficFile = "diamondkube-traffic.json"
+
+func (s *Server) learned(r *http.Request) (any, error) {
+	return s.cluster.Learned(r.Context(), filepath.Join(filepath.Dir(s.file), TrafficFile))
+}
+
+func (s *Server) stopLearning(r *http.Request) (any, error) {
+	var in struct {
+		Forget bool `json:"forget"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return nil, badInput{err}
+	}
+	if err := s.cluster.StopLearning(r.Context(), in.Forget); err != nil {
+		return nil, err
+	}
+	return s.learned(r)
 }
 
 // guard stops other websites from using this server through the person's browser.
@@ -507,10 +535,13 @@ func (s *Server) undoLast(r *http.Request) (any, error) {
 	})
 }
 
-// remove takes out every policy, and the watcher with them. It would have nothing left to watch.
+// remove takes out every policy, and our programs with them. What was learned stays, as that took days.
 func (s *Server) remove(r *http.Request) (any, error) {
 	return s.restore(r, func(ctx context.Context) error {
 		if err := s.cluster.RemoveWatcher(ctx); err != nil {
+			return err
+		}
+		if err := s.cluster.StopLearning(ctx, false); err != nil {
 			return err
 		}
 		return s.cluster.RemoveAll(ctx)

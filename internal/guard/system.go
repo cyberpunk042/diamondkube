@@ -45,6 +45,7 @@ var systemParts = []systemPart{
 	{"local-path-provisioner", [2]string{"app", "local-path-provisioner"}, []string{needAPI}, nil},
 	{"Helm in K3s", [2]string{"helmcharts.helm.cattle.io/chart", ""}, []string{needAPI, needWorld}, []int32{443}},
 	{"Kyverno", [2]string{"app.kubernetes.io/part-of", "kyverno"}, []string{needAPI}, nil},
+	{"Hubble Relay", [2]string{"k8s-app", "hubble-relay"}, []string{needNodes}, []int32{4244}}, // it asks Cilium on each node
 	{"KubeArmor's operator", [2]string{"kubearmor-app", "kubearmor-operator"}, []string{needAPI}, nil},
 	{"KubeArmor's controller", [2]string{"kubearmor-app", "kubearmor-controller"}, []string{needAPI}, nil},
 	{"KubeArmor's relay", [2]string{"kubearmor-app", "kubearmor-relay"}, []string{needAPI, needNodes}, []int32{32767}},

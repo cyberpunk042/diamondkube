@@ -30,6 +30,8 @@ go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 
 `npm --prefix ui run e2e-apps` walks through "App by app", with an app whose only connection is kept in a Secret.
 
+`npm --prefix ui run e2e-learn` walks through [learning](learning.md). It needs `demo/cilium.sh` or `demo/calico.sh`, and for Cilium an image in the cluster, with its name in `DIAMONDKUBE_IMAGE`. After changing `internal/traffic/hubble/hubble.proto`, run `generate.sh` next to it.
+
 `npm --prefix ui run e2e-watch` walks through the watcher in the same way. It needs the watcher's image in the cluster, with its name in `DIAMONDKUBE_IMAGE`.
 
 After changing the interface, rebuild its styles:

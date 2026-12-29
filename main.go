@@ -18,6 +18,7 @@ import (
 
 	"github.com/cyberpunk042/diamondkube/internal/alert"
 	"github.com/cyberpunk042/diamondkube/internal/guard"
+	"github.com/cyberpunk042/diamondkube/internal/traffic"
 	"github.com/cyberpunk042/diamondkube/internal/web"
 )
 
@@ -26,6 +27,7 @@ const usage = `Usage:
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
+  diamondkube learn    listen to which apps really connect to each other
 
 Add -h to any of them for its options.
 `
@@ -45,6 +47,13 @@ func main() {
 	if len(args) > 0 && args[0] == "watch" {
 		if err := watch(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube watch:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(args) > 0 && args[0] == "learn" {
+		if err := learn(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube learn:", err)
 			os.Exit(1)
 		}
 		return
@@ -71,7 +80,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export and watch", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch and learn", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -276,4 +285,45 @@ func watch(args []string) error {
 	}
 	w.Log("Watching " + w.Name)
 	return w.Run(ctx)
+}
+
+// learn listens to the cluster's network, and notes who connects to whom.
+func learn(args []string) error {
+	var o options
+	f := flag.NewFlagSet("diamondkube learn", flag.ExitOnError)
+	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
+	f.StringVar(&o.context, "context", "", "cluster context (default: the current one)")
+	notes := f.String("notes", web.TrafficFile, "file with what it learned. If it exists, learning goes on from there")
+	limit := f.Duration("for", 0, "how long to listen, such as 30m or 24h (default: until you press Ctrl+C)")
+	inside := f.Bool("in-cluster", false, "keep the notes in the cluster. The learner that the wizard installs uses this")
+	_ = f.Parse(args)
+	if f.NArg() > 0 {
+		return fmt.Errorf("unexpected %q", f.Arg(0))
+	}
+	c, err := guard.Connect(o.kubeconfig, o.context)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *limit > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *limit)
+		defer cancel()
+	}
+	l := &traffic.Learner{Every: time.Minute, Retry: 15 * time.Second, Log: func(s string) { fmt.Println(time.Now().Format(time.RFC3339), s) }}
+	if *inside {
+		l.Source, l.Keep = traffic.Hubble{Address: os.Getenv(guard.RelayVariable)}, c.TrafficInCluster()
+	} else {
+		file, err := c.TrafficIn(ctx, *notes)
+		if err != nil {
+			return err
+		}
+		if l.Source, err = c.Listen(ctx); err != nil {
+			return err
+		}
+		l.Keep = file
+	}
+	l.Log("Listening to " + l.Source.Name())
+	return l.Run(ctx)
 }

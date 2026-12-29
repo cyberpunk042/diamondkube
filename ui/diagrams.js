@@ -192,6 +192,19 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
     k.arrow([[586, 258], [586, 214], [486, 214]], { color: 'amber', dash: true, label: ['are you', 'still there?'], at: [595, 232], anchor: 'start' });
   } },
 
+  learning: { size: [960, 380], about: 'The learner hears from Hubble Relay who connects to whom, and compares that with the apps’ settings. It shows connections that no setting mentions, and jobs that have not run yet. You allow what you recognise, and the rest is closed.', draw(k) {
+    k.area(20, 20, 420, 340, 'Your cluster');
+    k.box(48, 64, 150, 62, 'writer', 'address in a Secret'); k.box(262, 64, 150, 62, 'ledger', 'port 7070'); k.arrow([[198, 95], [262, 95]]);
+    k.box(48, 164, 150, 62, 'A nightly job', 'runs at 3 o’clock'); k.arrow([[198, 195], [230, 195], [230, 112], [262, 112]], { dash: true });
+    k.box(48, 270, 364, 62, 'Your network', 'Cilium or Calico sees every connection', 'green');
+    k.arrow([[337, 126], [337, 270]], { color: 'green', label: 'reports', at: [346, 202], anchor: 'start' });
+    k.box(510, 262, 180, 78, 'The learner', ['who, to whom, on', 'how many days'], 'cyan'); k.arrow([[412, 301], [510, 301]], { color: 'cyan' });
+    k.box(510, 64, 180, 78, 'Your apps’ settings', ['what we can', 'already explain']);
+    k.box(510, 172, 180, 58, 'Compare', [], 'cyan'); k.arrow([[600, 142], [600, 172]]); k.arrow([[600, 262], [600, 230]], { color: 'cyan' });
+    k.box(764, 64, 176, 62, 'Not in a setting', 'you allow it, or not', 'amber'); k.box(764, 170, 176, 62, 'Hasn’t run yet', 'keep listening', 'amber'); k.box(764, 276, 176, 62, 'Refused', 'forgotten, or an attack', 'red');
+    for (const y of [95, 201, 307]) k.arrow([[690, 201], [727, 201], [727, y], [764, y]]);
+  } },
+
   gitops: { size: [960, 350], about: 'Export writes files, you review and commit them, and Argo CD keeps the cluster like the repository. If someone deletes a rule in the cluster, Argo CD puts it back.', draw(k) {
     k.box(20, 60, 160, 74, 'DiamondKube', 'export', 'cyan'); k.box(250, 60, 170, 74, 'A folder', 'policies, fixes, watcher'); k.box(530, 60, 170, 74, 'Your repository', 'the version to trust', 'green'); k.box(775, 60, 165, 74, 'Argo CD', 'or kubectl apply -k', 'cyan');
     k.arrow([[180, 97], [250, 97]], { color: 'cyan', label: 'writes' }); k.arrow([[420, 97], [530, 97]], { label: ['you look,', 'then commit'], at: [474, 72] }); k.arrow([[700, 97], [775, 97]], { color: 'green', label: 'reads' });

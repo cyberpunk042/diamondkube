@@ -458,6 +458,44 @@ jobs:
           kubectl get globalnetworkpolicies.projectcalico.org,stagedglobalnetworkpolicies.projectcalico.org,networkpolicies.projectcalico.org -A -o yaml || true
           kubectl logs -n calico-system deployment/whisker --all-containers --tail=30 || true
 
+  # Learning from real traffic: with Cilium in the cluster, and with Calico on this computer.
+  learn:
+    name: learn (${{ matrix.network }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        network: [cilium, calico]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, config: "demo/${{ matrix.network }}-kind.yaml", wait: 0s}
+      - run: demo/${{ matrix.network }}.sh
+      - name: Install Kyverno
+        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+      - name: Build the learner's image
+        if: matrix.network == 'cilium'
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
+          kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
+      - name: Learn, close everything else, and hear what's refused
+        run: go build -o diamondkube . && npm --prefix ui ci && DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-learn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: "screens-learn-${{ matrix.network }}", path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl logs -n diamondkube deployment/diamondkube-learner --tail=40 || true
+          kubectl get configmap -n diamondkube diamondkube-traffic -o yaml || cat shots/learn/diamondkube-traffic.json || true
+          kubectl get networkpolicies -A || true
+
   # The watcher together with the usual Prometheus, Alertmanager and Grafana. There's always a
   # team that could hear the alerts, but only in one case a route that leads to it.
   prometheus:
@@ -592,7 +630,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, istio, cilium, calico, learn, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -4,7 +4,7 @@ DiamondKube is an assistant that helps you protect a Kubernetes cluster from eve
 
 The wizard that exists today becomes one of its features.
 
-**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](network.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](network.md#with-cilium) and [Istio's](identity.md). Linkerd doesn't have its own yet. [The watcher](watching.md#hear-about-it) from leap 3 and [known vulnerabilities](vulnerabilities.md) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](network.md#open-a-connection), [ways in for visitors](network.md#a-way-in-for-visitors) and [Argo CD](git.md#with-argo-cd) are done, and so is [the egress gateway](network.md#an-egress-gateway). Everything else on this page is a plan.
+**Status:** the wizard, the fixes, the check, the home screen with the diamond, and the export of all that exist. From leap 1, skipping a facet and removing the wizard's duplicate rules are still to come. From leap 2, [denying by default](network.md#deny-by-default) with ordinary network rules exists. So do Calico's rule for the whole cluster, [Cilium's own rules](network.md#with-cilium) and [Istio's](identity.md). Linkerd doesn't have its own yet. [The watcher](watching.md#hear-about-it) from leap 3 and [known vulnerabilities](vulnerabilities.md) from leap 4 exist too. So does the assistant from leap 5. [Full zero trust](https://github.com/cyberpunk042/diamondkube-example#zero-trust) works too: the example shop reaches it on all eight sides. From leap 6, [opening a connection](network.md#open-a-connection), [ways in for visitors](network.md#a-way-in-for-visitors) and [Argo CD](git.md#with-argo-cd) are done, and so is [the egress gateway](network.md#an-egress-gateway). Leap 7, [learning from real traffic](learning.md), is done. Everything else on this page is a plan.
 
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
@@ -18,7 +18,7 @@ The wizard that exists today becomes one of its features.
 - [The assistant](#the-assistant)
 - [Exporting to an infrastructure repository](#exporting-to-an-infrastructure-repository)
 - [How it's built](#how-its-built)
-- [The six leaps](#the-six-leaps)
+- [The leaps](#the-leaps)
 - [Decisions to confirm](#decisions-to-confirm)
 - [Sources](#sources)
 
@@ -50,6 +50,7 @@ The request, word for word, and where this plan answers it.
 | "we should also look to support argo cd" | [Connections at will](#connections-at-will), leap 6 |
 | "it should be easy to open the connection between two component, mesh-to-non-mesh and vice versa at Will and adding egress and ingress" | [Connections at will](#connections-at-will), leap 6 |
 | "we allow to export it all to be able to save it to an infra repository" | [Exporting](#exporting-to-an-infrastructure-repository), leap 1 |
+| "2. and and 3. and 4. and 5. yes", to: learn from live traffic, ready for production, reports for auditors, several clusters | [The leaps](#the-leaps), 7 to 10 |
 
 ## The diamond
 
@@ -368,7 +369,7 @@ flowchart TB
 - **What exists stays.** The wizard, the fixes and the check move into this structure step by step, and their tests keep passing.
 - **Rules that don't change:** look before changing, ask before applying, undo, prove, and say what wasn't tested.
 
-## The six leaps
+## The leaps
 
 Each leap is useful by itself, is tested on real clusters, and shows up in [the example shop](https://github.com/cyberpunk042/diamondkube-example).
 
@@ -380,8 +381,12 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **4. Known vulnerabilities** | See which running pods have a vulnerability that matters, and fix it | It uses the scanner you have. A pod with a listed vulnerability is found, reported and, if you choose, refused |
 | **5. The assistant talks, and full zero trust** | Ask questions in plain words. Finish permissions, secrets and system namespaces | A set of hostile logs and labels can't make it change or reveal anything. The shop reaches zero trust on every facet. **Done** |
 | **6. Connections at will** | Open or close the way between any two sides: two apps, in and out of the mesh, in and out of the cluster. Let Argo CD keep it all | Each way is closed before, open after one click, and closed again after another, on a real mesh. The same for a visitor through a gateway, and for a website through an egress gateway. Argo CD keeps deploying while closed. **Done,** see [Connections at will](#connections-at-will) |
+| **7. Learn from real traffic** | Listen to your network for some days, and see every connection that your settings don't show | On a real Cilium and a real Calico, it hears an app and a job whose address is in a Secret, says which jobs haven't run, and still hears everything after the rest is closed. **Done,** see [Learn from real traffic](learning.md) |
+| **8. Ready for production** | Rely on it with several nodes, during upgrades, and in a large cluster | On several nodes, apps keep working while closed nodes are drained and replaced, and every limit still holds. It's measured with thousands of pods. A managed cloud cluster comes last, because that needs an account |
+| **9. Reports for auditors** | Hand over a report that links each side of the diamond to a standard, with what was really tested | Every line points at its source and its evidence. What we can't judge is listed as such |
+| **10. Several clusters** | See all your clusters at once, the weakest first, and how they differ | Three real clusters in one view, one of them out of reach |
 
-**Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with.
+**Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with. Leap 7 makes it safe to close, and leap 8 proves that at a real size. Reports and several clusters build on what the others measure.
 
 ## Decisions to confirm
 

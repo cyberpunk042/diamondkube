@@ -73,7 +73,7 @@ It reads, and never guesses silently. Each connection that stays open has its re
 | The settings of tools such as cert-manager and Vault | What they connect to |
 | Open connections right now, if you click for it | What none of the above shows |
 
-What nobody wrote down, it can't know. For that, there's [Open a connection](network.md#open-a-connection).
+What nobody wrote down, it can [hear from your network](learning.md), if you let it listen for some days. Or you [open the connection](network.md#open-a-connection) yourself.
 
 ## How it proves that it works
 

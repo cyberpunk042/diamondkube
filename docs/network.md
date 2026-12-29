@@ -98,10 +98,11 @@ After applying, DiamondKube starts a new pod, which has to pass Kyverno, and loo
 
 "Deny by default" closes namespaces. Inside one, apps can still reach each other, and one app that calls another opens the door to all its neighbours. "App by app" closes that gap: each app gets a network policy with only its own callers, its own destinations and their ports.
 
-DiamondKube works out who calls whom from each app's own settings and the config maps that it reads. Some connections can't be found that way, because the address is kept in a Secret or built into an image. For those, the preview has two answers:
+DiamondKube works out who calls whom from each app's own settings and the config maps that it reads. Some connections can't be found that way, because the address is kept in a Secret or built into an image. For those, the preview has three answers:
 
 - **Look at live connections.** It runs `cat /proc/net/tcp` once in each app, and lists the open connections that no setting explains. Nothing changes until you allow one. Only allow what you recognise: a surprise could be an attacker's.
-- **[Open a connection](#open-a-connection) that you know of.** Use this for jobs that run at night, for example.
+- **[Learn from real traffic](learning.md).** With Cilium or Calico, it listens for days, so it also hears a job that runs at night.
+- **[Open a connection](#open-a-connection) that you know of.** This works everywhere.
 
 Places outside the cluster are allowed for a single app too.
 
