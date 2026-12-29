@@ -104,6 +104,10 @@ func TestSize(t *testing.T) {
 			}
 		}
 	}
+	dir := t.TempDir()
+	if b, err := exec.Command("go", "build", "-o", dir+"/diamondkube", "../..").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
 	for _, x := range []struct {
 		name  string
 		limit time.Duration
@@ -139,10 +143,6 @@ func TestSize(t *testing.T) {
 		{"the watcher's quick look", 10 * time.Second, 1, func(ctx context.Context) (any, error) { return c.review(ctx, r, false) }},
 		{"the watcher's memory", time.Minute, 0, func(ctx context.Context) (any, error) {
 			// The check does the same as the watcher, which gets 512 MB in the cluster.
-			dir := t.TempDir()
-			if b, err := exec.Command("go", "build", "-o", dir+"/diamondkube", "../..").CombinedOutput(); err != nil {
-				return nil, fmt.Errorf("%w: %s", err, b)
-			}
 			if err := os.WriteFile(dir+"/setup.yaml", kept, 0o600); err != nil {
 				return nil, err
 			}
