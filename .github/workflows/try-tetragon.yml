@@ -8,7 +8,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - run: printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane, extraMounts: [{hostPath: /proc, containerPath: /procHost}]}]\n' > kind.yaml
+      - run: |
+          printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes: [{role: control-plane, extraMounts: [{hostPath: /proc, containerPath: /procHost}]}]\n' > kind.yaml
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with: {cluster_name: diamondkube, config: kind.yaml}
       - name: Install Tetragon
