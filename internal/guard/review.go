@@ -119,6 +119,7 @@ func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, er
 	if v.quick = len(v.Notices); !full {
 		return v, nil
 	}
+	c.reviewTetragon(ctx, v, saved, live, broken)
 
 	if err := c.reviewHoles(ctx, v, ws); err != nil {
 		v.add(Unsure, "We couldn't read what the scanner found", err.Error())
@@ -234,6 +235,27 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 	return nil
 }
 
+// reviewTetragon asks Tetragon whether it really uses the policies that are there. For an account that may
+// only read, that means reading its log on every node, so it's left to the full check.
+func (c *Cluster) reviewTetragon(ctx context.Context, v *Review, saved, live map[string]*unstructured.Unstructured, broken map[string]bool) {
+	var l []*unstructured.Unstructured
+	for k, o := range live { // the live one says when it changed
+		if keeperOf(o) == tetragon && saved[k] != nil && !broken[k] {
+			l = append(l, o)
+		}
+	}
+	if len(l) == 0 {
+		return
+	}
+	wrong, _, err := c.tetragonLoaded(ctx, l)
+	if err != nil {
+		v.add(Unsure, "Tetragon couldn't be asked whether it loaded its policies", err.Error())
+	}
+	for _, w := range wrong {
+		v.add(Broken, "Tetragon isn't using a policy", "The policy is there, but Tetragon couldn't load it, so it protects nothing. "+w+tetragonHelp(w)+" It doesn't try again by itself. Restart Tetragon once that's solved.")
+	}
+}
+
 // reviewPolicies compares every saved policy with the cluster. It returns the wizard's live policies.
 func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws []Workload, saved map[string]*unstructured.Unstructured, broken map[string]bool) (map[string]*unstructured.Unstructured, error) {
 	list, err := c.managed(ctx)
@@ -246,7 +268,6 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 	}
 	about := describer(ws)
 	loaded := map[string]string{}
-	var tracing []*unstructured.Unstructured
 	gone := 0
 	for _, o := range r.policies() { // in the order they were applied
 		title, exists := about(o)
@@ -287,18 +308,6 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 		}
 		if k := o.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
 			loaded[o.GetName()], _, _ = unstructured.NestedString(o.Object, "spec", "failurePolicy")
-		}
-		if keeperOf(o) == tetragon {
-			tracing = append(tracing, now) // the live one says when it changed
-		}
-	}
-	if len(tracing) > 0 {
-		wrong, _, err := c.tetragonLoaded(ctx, tracing)
-		if err != nil {
-			v.add(Unsure, "Tetragon couldn't be asked whether it loaded its policies", err.Error())
-		}
-		for _, w := range wrong {
-			v.add(Broken, "Tetragon isn't using a policy", "The policy is there, but Tetragon couldn't load it, so it protects nothing. "+w+tetragonHelp(w)+" It doesn't try again by itself. Restart Tetragon once that's solved.")
 		}
 	}
 	if len(loaded) > 0 && v.Count(Broken) == 0 {
