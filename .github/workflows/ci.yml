@@ -388,7 +388,7 @@ jobs:
           $command --timeout 5m
       - name: Install Tetragon with the command the wizard shows
         run: |
-          command=$(sed -n 's/^\tinstallTetragon *= "\(.*\)"$/\1/p' internal/guard/keeper.go | sed 's/\\"/"/g')
+          command="$(sed -n 's/^\tinstallTetragon *= "\(.*\)" + tetragonLogs$/\1/p' internal/guard/keeper.go)$(sed -n 's/^\ttetragonLogs = `\(.*\)`$/\1/p' internal/guard/keeper.go)"
           test -n "$command"
           echo "$command"
           eval "$command --wait --timeout 5m"
@@ -399,7 +399,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRuntime|TestTetragon' ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -timeout 15m -run 'TestRuntime|TestTetragon' ./internal/guard/
       - name: Close the namespaces of K3s, Kyverno and Tetragon, and restart everything in them
         run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.

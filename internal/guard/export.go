@@ -161,7 +161,7 @@ install() {
 	}
 	if armor.Installed && k == tetragon {
 		some = true
-		add("tetragon", "Tetragon", "kube-system", "Tetragon "+armor.Version, `tetragon --repo https://helm.cilium.io --set-literal 'tetragon.exportAllowList={"event_set":["PROCESS_KPROBE"]}'`)
+		add("tetragon", "Tetragon", "kube-system", "Tetragon "+armor.Version, "tetragon --repo https://helm.cilium.io "+tetragonLogs)
 	} else if armor.Installed {
 		some = true
 		add("kubearmor-operator", "KubeArmor", "kubearmor", "KubeArmor "+armor.Version,

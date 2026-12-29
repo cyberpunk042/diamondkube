@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ import (
 //     all apps, so one policy for each app would stop working at the 37th.
 //   - Stopping a program (Sigkill) has no such limit. A forbidden program is stopped before its first
 //     instruction, and the app that started it goes on.
+//   - A program that comes in from outside, as with kubectl exec, is stopped while it still belongs to the
+//     container runtime. Its event names no pod, and Tetragon leaves such events out of its log unless
+//     it's told not to. So our policies also report the name of the kernel's control group, which holds
+//     the ID of the container.
 //   - It never tries a failed policy again, until the policy changes or Tetragon restarts. When a policy
 //     changes, it removes the old one before it loads the new one, so there's a gap of about a second.
 //   - A policy in Tetragon's own monitor mode still says "KPROBE_ACTION_OVERRIDE" in its events, though
@@ -200,6 +205,7 @@ func (g *tracingGroup) policy() *unstructured.Unstructured {
 		selectors = append(selectors, s)
 	}
 	hook["selectors"] = selectors
+	hook["data"] = []any{map[string]any{"index": int64(0), "type": "string", "source": "current_task", "resolve": "cgroups.dfl_cgrp.kn.name"}}
 	var values []any
 	for _, v := range g.values {
 		values = append(values, v)
@@ -387,12 +393,28 @@ func (c *Cluster) tetragonAgents(ctx context.Context) (space string, allowed, ex
 	}
 	allowed = true
 	if m, err := c.kube.CoreV1().ConfigMaps(space).Get(ctx, "tetragon-config", metav1.GetOptions{}); err == nil {
-		a := m.Data["export-allowlist"]
-		allowed = m.Data["export-filename"] != "" && (a == "" || strings.Contains(a, "PROCESS_KPROBE") || !strings.Contains(a, "event_set"))
+		allowed = exportsOurs(m.Data)
 	} else if !apierrors.IsNotFound(err) {
 		return "", false, false, err
 	}
 	return space, allowed, exports, nil
+}
+
+// exportsOurs reads from Tetragon's settings whether its log gets everything that our policies report.
+func exportsOurs(settings map[string]string) bool {
+	if settings["export-filename"] == "" {
+		return false
+	}
+	if a := settings["export-allowlist"]; strings.Contains(a, "event_set") && !strings.Contains(a, "PROCESS_KPROBE") {
+		return false
+	}
+	for _, l := range strings.Split(settings["export-denylist"], "\n") {
+		var f struct{ Namespace []string }
+		if json.Unmarshal([]byte(l), &f) == nil && slices.Contains(f.Namespace, "") {
+			return false // events without a pod, see above
+		}
+	}
+	return true
 }
 
 // exportContainer writes Tetragon's events to its log, where we can read them.
@@ -406,8 +428,8 @@ func (c *Cluster) tetragonExports(ctx context.Context) (bool, error) {
 // tetragonUpgrade is the command that makes it write its alerts.
 func (c *Cluster) tetragonUpgrade(ctx context.Context) string {
 	space, _, _, _ := c.tetragonAgents(ctx)
-	return "helm upgrade tetragon tetragon --repo https://helm.cilium.io --namespace " + cmp.Or(space, metav1.NamespaceSystem) +
-		" --reuse-values --set export.mode=stdout --set tetragon.exportFilename=tetragon.log --set-literal 'tetragon.exportAllowList={\"event_set\":[\"PROCESS_KPROBE\"]}'"
+	return "helm upgrade tetragon tetragon --repo https://helm.cilium.io --version 1.8.0 --namespace " + cmp.Or(space, metav1.NamespaceSystem) +
+		" --reuse-values --set export.mode=stdout --set tetragon.exportFilename=tetragon.log " + tetragonLogs
 }
 
 // tetragonAlerts reads what Tetragon saw of our policies on every node.
@@ -418,6 +440,14 @@ func (c *Cluster) tetragonAlerts(ctx context.Context, since time.Duration) ([]al
 	}
 	if len(pods) == 0 {
 		return nil, fmt.Errorf("%w: Tetragon isn't running", errNoAlerts)
+	}
+	var known map[string]Workload
+	var unknown error
+	at := func(id string) Workload { // most events name their pod, so this is rarely needed
+		if known == nil && unknown == nil {
+			known, unknown = c.containers(ctx)
+		}
+		return known[id]
 	}
 	var out []alert
 	for _, p := range pods {
@@ -431,14 +461,58 @@ func (c *Cluster) tetragonAlerts(ctx context.Context, since time.Duration) ([]al
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errNoAlerts, err)
 		}
-		l, err := readTetragon(b)
+		l, err := readTetragon(b, at)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, l...)
 	}
+	return out, unknown
+}
+
+// containers finds the app that each running container belongs to, by the container's ID.
+func (c *Cluster) containers(ctx context.Context) (map[string]Workload, error) {
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	by := map[string][]Workload{}
+	for _, w := range ws {
+		if len(w.Selector) > 0 {
+			by[w.Namespace] = append(by[w.Namespace], w)
+		}
+	}
+	out := map[string]Workload{}
+	for _, p := range pods.Items {
+		i := slices.IndexFunc(by[p.Namespace], func(w Workload) bool { return labels.SelectorFromSet(w.Selector).Matches(labels.Set(p.Labels)) })
+		if i < 0 {
+			continue
+		}
+		for _, s := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses, p.Status.EphemeralContainerStatuses) {
+			for _, id := range []string{s.ContainerID, lastID(s)} {
+				if id = containerID.FindString(id); id != "" {
+					out[id] = by[p.Namespace][i]
+				}
+			}
+		}
+	}
 	return out, nil
 }
+
+// lastID is the container that ran before a restart, whose alerts may still be in the log.
+func lastID(s corev1.ContainerStatus) string {
+	if t := s.LastTerminationState.Terminated; t != nil {
+		return t.ContainerID
+	}
+	return ""
+}
+
+// containerID is how every container runtime names a container, also inside a longer name.
+var containerID = regexp.MustCompile("[0-9a-f]{64}")
 
 // tetragonEvent is the part of its events that we use.
 type tetragonEvent struct {
@@ -451,6 +525,9 @@ type tetragonEvent struct {
 			Program struct{ Path string } `json:"linux_binprm_arg"`
 			File    struct{ Path string } `json:"file_arg"`
 		} `json:"args"`
+		Data []struct {
+			Text string `json:"string_arg"`
+		} `json:"data"` // the control group
 		Process struct {
 			Binary string `json:"binary"`
 			Pod    struct {
@@ -464,7 +541,8 @@ type tetragonEvent struct {
 }
 
 // readTetragon turns events about our policies into alerts like KubeArmor's, one for each guard.
-func readTetragon(log []byte) ([]alert, error) {
+// at names the app of each container.
+func readTetragon(log []byte, at func(id string) Workload) ([]alert, error) {
 	var out []alert
 	s := bufio.NewScanner(bytes.NewReader(log))
 	s.Buffer(nil, 4<<20)
@@ -489,6 +567,13 @@ func readTetragon(log []byte) ([]alert, error) {
 			a.Resource = what
 		}
 		w := Workload{Namespace: a.NamespaceName, Kind: cmp.Or(k.Process.Pod.Kind, "Pod"), Name: cmp.Or(k.Process.Pod.App, k.Process.Pod.Name)}
+		if w.Namespace == "" && len(k.Data) > 0 {
+			w = at(containerID.FindString(k.Data[0].Text))
+			a.NamespaceName = w.Namespace
+		}
+		if w.Namespace == "" {
+			continue // its pod is gone
+		}
 		for _, g := range Guards {
 			if (k.Call == openCall) == (len(g.reads) > 0) && g.about(what) {
 				a.PolicyName = guardName(g, w)

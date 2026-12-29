@@ -132,10 +132,17 @@ const tetragonLog = `{"process_exec":{"process":{"binary":"/bin/sh"}}, "time":"2
 {"process_kprobe":{"process":{"binary":"/usr/local/bin/python", "pod":{"namespace":"shop", "name":"web-6cd4bccf7c-7vx5b", "workload":"web", "workload_kind":"Deployment"}}, "function_name":"security_bprm_check", "args":[{"linux_binprm_arg":{"path":"/usr/bin/dash", "permission":"-rwxr-xr-x"}}], "action":"KPROBE_ACTION_SIGKILL", "policy_name":"diamondkube-programs-block-1"}, "time":"2026-12-29T20:57:42Z"}
 {"process_kprobe":{"process":{"binary":"/bin/server", "pod":{"namespace":"shop", "name":"db-0", "workload":"db", "workload_kind":"StatefulSet"}}, "function_name":"security_bprm_check", "args":[{"linux_binprm_arg":{"path":"/tmp/tool"}}], "action":"KPROBE_ACTION_POST", "policy_name":"diamondkube-programs-watch-1"}, "time":"2026-12-29T20:57:43Z"}
 {"process_kprobe":{"process":{"binary":"/bin/server", "pod":{"namespace":"shop", "name":"db-0"}}, "function_name":"security_bprm_check", "args":[{"linux_binprm_arg":{"path":"/tmp/diamondkube-test"}}], "action":"KPROBE_ACTION_SIGKILL", "policy_name":"somebody-elses"}, "time":"2026-12-29T20:57:44Z"}
+{"process_kprobe":{"process":{"binary":"/usr/local/sbin/runc", "flags":"execve"}, "function_name":"security_bprm_check", "args":[{"linux_binprm_arg":{"path":"/usr/bin/dash"}}], "data":[{"string_arg":"cri-containerd-4004e44cc003c7f93b5d5f941eacb188143a576653ea1bdd61fc730e35cdc951.scope"}], "action":"KPROBE_ACTION_SIGKILL", "policy_name":"diamondkube-programs-block-1"}, "time":"2026-12-29T20:57:45Z"}
+{"process_kprobe":{"process":{"binary":"/usr/local/sbin/runc"}, "function_name":"security_bprm_check", "args":[{"linux_binprm_arg":{"path":"/usr/bin/dash"}}], "data":[{"string_arg":""}], "action":"KPROBE_ACTION_SIGKILL", "policy_name":"diamondkube-programs-block-1"}, "time":"2026-12-29T20:57:46Z"}
 {"cut off`
 
 func TestReadsTetragonsEvents(t *testing.T) {
-	l, err := readTetragon([]byte(tetragonLog))
+	l, err := readTetragon([]byte(tetragonLog), func(id string) Workload {
+		if id == "4004e44cc003c7f93b5d5f941eacb188143a576653ea1bdd61fc730e35cdc951" {
+			return Workload{Namespace: "pay", Kind: "Deployment", Name: "api"}
+		}
+		return Workload{}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,12 +154,31 @@ func TestReadsTetragonsEvents(t *testing.T) {
 		"Tetragon shop diamondkube-no-credentials-deployment-web Block /usr/bin/head",
 		"Tetragon shop diamondkube-no-shell-deployment-web Block /usr/bin/dash",
 		"Tetragon shop diamondkube-no-dropped-tools-statefulset-db Audit /tmp/tool",
+		"Tetragon pay diamondkube-no-shell-deployment-api Block /usr/bin/dash", // came in through kubectl exec
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
 	}
 	if g, app := guardOf(l[1].PolicyName); g == nil || g.ID != "no-shell" || app != "web" {
 		t.Errorf("the watcher wouldn't recognise it: %v %s", g, app)
+	}
+}
+
+func TestTetragonWritesItsLog(t *testing.T) {
+	const kprobe = `{"event_set":["PROCESS_KPROBE"]}`
+	for _, x := range []struct {
+		allow, deny, file string
+		want              bool
+	}{
+		{kprobe, `{"health_check":true}`, "tetragon.log", true},
+		{"", "", "tetragon.log", true},
+		{kprobe, `{"health_check":true}`, "", false},
+		{`{"event_set":["PROCESS_EXEC"]}`, "", "tetragon.log", false},
+		{"", "{\"health_check\":true}\n{\"namespace\":[\"\", \"cilium\", \"kube-system\"]}", "tetragon.log", false}, // the chart's own settings
+	} {
+		if got := exportsOurs(map[string]string{"export-allowlist": x.allow, "export-denylist": x.deny, "export-filename": x.file}); got != x.want {
+			t.Errorf("%+v: %v", x, got)
+		}
 	}
 }
 

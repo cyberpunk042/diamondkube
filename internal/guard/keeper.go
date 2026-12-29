@@ -30,8 +30,10 @@ type keeper struct {
 
 const (
 	installKubeArmor = "helm install kubearmor-operator kubearmor-operator --repo https://kubearmor.github.io/charts --namespace kubearmor --create-namespace --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true"
-	// Its log only holds what policies saw, not every program that starts anywhere.
-	installTetragon = "helm install tetragon tetragon --repo https://helm.cilium.io --version 1.8.0 --namespace kube-system --set-literal 'tetragon.exportAllowList={\"event_set\":[\"PROCESS_KPROBE\"]}'"
+	installTetragon  = "helm install tetragon tetragon --repo https://helm.cilium.io --version 1.8.0 --namespace kube-system " + tetragonLogs
+	// Its log gets what policies saw, not every program that starts anywhere. It also gets what has no pod
+	// yet, see tetragon.go.
+	tetragonLogs = `--set-literal 'tetragon.exportAllowList={"event_set":["PROCESS_KPROBE"]}' --set-literal 'tetragon.exportDenyList={"health_check":true}'`
 )
 
 var (
