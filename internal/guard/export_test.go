@@ -3,6 +3,7 @@ package guard
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -68,7 +69,8 @@ func TestExport(t *testing.T) {
 	if _, err := LoadRecord(filepath.Join(dir, "diamondkube.yaml")); err != nil {
 		t.Error("the check can't read the exported setup:", err)
 	}
-	if i, _ := os.Stat(filepath.Join(dir, "tools/install.sh")); i.Mode().Perm()&0o100 == 0 {
+	// Windows doesn't know such a permission.
+	if i, _ := os.Stat(filepath.Join(dir, "tools/install.sh")); runtime.GOOS != "windows" && i.Mode().Perm()&0o100 == 0 {
 		t.Error("the script can't be run")
 	}
 
