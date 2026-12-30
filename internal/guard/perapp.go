@@ -498,8 +498,10 @@ func (c *Cluster) LiveConnections(ctx context.Context) (*Live, error) {
 	slots := make(chan struct{}, 8)
 	seen := map[string]bool{}
 	for _, p := range look {
+		seen[owner(&p)] = false
+	}
+	for _, p := range look {
 		me := owner(&p)
-		seen[me] = seen[me] || false
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()

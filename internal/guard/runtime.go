@@ -397,9 +397,11 @@ func (c *Cluster) ProveRuntime(ctx context.Context) ([]Proof, error) {
 			continue
 		}
 		if tested++; tested > maxTestedApps {
+			mu.Lock()
 			for _, g := range active {
 				out = append(out, proof(g, w, "not-tested", fmt.Sprintf("We test %d apps at a time.", maxTestedApps)))
 			}
+			mu.Unlock()
 			continue
 		}
 		wg.Go(func() {

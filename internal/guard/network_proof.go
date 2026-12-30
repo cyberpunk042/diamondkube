@@ -160,7 +160,7 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 	}
 
 	var wg sync.WaitGroup
-	results := make([][]Proof, len(spaces))
+	results := make([][]Proof, len(spaces)+1) // the last one is for a new namespace
 	slots := make(chan struct{}, 4)
 	for i, ns := range spaces {
 		wg.Go(func() {
@@ -182,13 +182,12 @@ func (c *Cluster) ProveNetwork(ctx context.Context) ([]Proof, error) {
 		})
 	}
 	if len(deny) > 0 {
-		p, err := c.tryNewNamespace(ctx, outside, *answers, testSpace)
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, p)
+		results[len(spaces)], err = c.tryNewNamespace(ctx, outside, *answers, testSpace)
 	}
 	wg.Wait()
+	if err != nil {
+		return nil, err
+	}
 	return slices.Concat(results...), nil
 }
 

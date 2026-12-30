@@ -62,7 +62,7 @@ The minutes come from the run of 29 December 2026. Five jobs run several times, 
 |---|---|---|
 | `unit` | 3 | Formatting, `go vet`, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
-| `demo` | 5 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |
+| `demo` | 6 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |
 
 One vulnerability is let through by its number: cosign uses an old package that has no fixed version. Any other one fails the job.
 

@@ -263,7 +263,9 @@ func (c *Cluster) kubescapeReports(ctx context.Context, s *scans) error {
 	slots := make(chan struct{}, 4)
 	for _, i := range items {
 		if x := kubescapeSeen.by[i.key]; x != nil {
+			mu.Lock()
 			keep[i.key] = x
+			mu.Unlock()
 			continue
 		}
 		wg.Go(func() {

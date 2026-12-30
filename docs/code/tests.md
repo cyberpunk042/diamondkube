@@ -101,6 +101,8 @@ They show how to call the main functions. Go runs them as tests and compares wha
 
 And [`demo/pretend.sh`](../../demo/pretend.sh) runs 19 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
 
+That has a second use. Everything there runs with Go's race detector, which finds places where two parts of the program write to the same thing at once. It found two at once, and looking for the same mistake led to two more. Two could lose a result of a test, and two could stop the program.
+
 ## Real clusters
 
 These have the build tag `cluster`, so `go test ./...` leaves them out. They change the cluster that they get, so use one that you can throw away. [CI](pipelines.md) gives each group a new cluster with exactly the tools that it needs.
