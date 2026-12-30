@@ -473,6 +473,9 @@ func watch(args []string) error {
 		return err
 	}
 	if *listen != "" {
+		if host, _, err := net.SplitHostPort(*listen); err != nil || !loopbackHost(host) {
+			w.Log(fmt.Sprintf("Warning: -listen %q serves /metrics and /healthz without authentication. Anyone who can reach it learns your app names, attack types and exploited CVE ids. Bind it on your own network, such as 127.0.0.1:9464", *listen))
+		}
 		l, err := net.Listen("tcp", *listen)
 		if err != nil {
 			return err
@@ -492,6 +495,16 @@ func watch(args []string) error {
 	}
 	w.Log("Watching " + w.Name)
 	return w.Run(ctx)
+}
+
+// loopbackHost reports whether a -listen host stays on this computer: an
+// empty host (":9464") binds every interface, so it does not count.
+func loopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // learn listens to the cluster's network, and notes who connects to whom.

@@ -116,6 +116,10 @@ diamondkube watch
 
 For email, set `DIAMONDKUBE_RESEND_KEY`, `DIAMONDKUBE_EMAIL_FROM` and `DIAMONDKUBE_EMAIL_TO` instead. The default sending address is `https://api.resend.com/emails`. `DIAMONDKUBE_RESEND_URL` replaces it, for a Resend-compatible service of your own: the key is sent as a bearer token to that address, so it must be one you trust. Plain `http://` is only accepted on your own network.
 
+### Letting Prometheus read it
+
+Add `-listen 127.0.0.1:9464` to serve `/metrics` (and `/healthz`) for Prometheus. There is no authentication on those paths: anyone who can reach the port learns your app names, attack types and exploited CVE ids. Bind it on your own network only — `127.0.0.1:9464` or the address of this computer — and run Prometheus next to it. The program warns when you bind it to every interface (`:9464` or `0.0.0.0`).
+
 ### Its image
 
 CI builds the watcher's image from this repository after all tests pass, and signs it. The wizard uses the image that was made from the same commit or version as your program, by its exact digest. It does not check the signature itself: if you want that check, run `cosign verify` on the digest the wizard printed (below). For your own build, name an image with `DIAMONDKUBE_IMAGE` — that skips the digest pin too, so it is for trying things, not for a cluster you keep. To check the signature:

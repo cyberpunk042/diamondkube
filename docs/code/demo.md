@@ -90,7 +90,7 @@ If a policy refuses a pod, the Deployment keeps waiting, and there's an event th
 
 [`internal/play/shell.go`](../../internal/play/shell.go)
 
-Programs in containers. `run()` knows what each image has, and plays the few programs that DiamondKube and its attacks use. `armor()` is KubeArmor: it refuses what a policy forbids, and writes the alert.
+Programs in containers. `run()` knows what each image has, and plays the few programs that DiamondKube and its attacks use. `armor()` is KubeArmor: it refuses what a policy forbids, and writes the alert. `exec()` answers `kubectl exec` over a WebSocket, and `localOrigin()` only lets a page from this computer open it.
 
 **Good to know:** an image without a shell has none here either. Then an attack is "not testable", as on a real cluster.
 

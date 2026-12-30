@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -312,8 +313,23 @@ func (c *Cluster) armor(pod object, prog, what, resource string) bool {
 }
 
 // exec answers "kubectl exec": a WebSocket, in which the first byte of each message says what it is.
+// localOrigin accepts only a page from this computer: the pretend cluster
+// binds 127.0.0.1, and any web page could otherwise reach it from a browser.
+func localOrigin(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// exec answers "kubectl exec": a WebSocket, in which the first byte of each message says what it is.
 func (c *Cluster) exec(w http.ResponseWriter, r *http.Request, a asked) {
-	up := websocket.Upgrader{Subprotocols: []string{"v5.channel.k8s.io", "v4.channel.k8s.io"}, CheckOrigin: func(*http.Request) bool { return true }}
+	up := websocket.Upgrader{Subprotocols: []string{"v5.channel.k8s.io", "v4.channel.k8s.io"}, CheckOrigin: localOrigin}
 	s, err := up.Upgrade(w, r, nil)
 	if err != nil {
 		return // it already answered
