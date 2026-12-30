@@ -90,7 +90,8 @@ Y
   client cart data "$(from cache-login host)"
   client stranger data "{name: NOBODY, value: x}"
   client feeder data "{name: BROKERS, value: 'stream-kafka-bootstrap.events:9092'}, {name: WAREHOUSE, value: 'postgres://u:p@192.0.2.10/w'}"
-} | kubectl apply -f -
+} >"$tmp/apps"
+for try in $(seq 30); do kubectl apply -f "$tmp/apps" && break; [ "$try" -lt 30 ]; sleep 4; done # an operator that just started may not answer yet
 kubectl wait -n data cluster.postgresql.cnpg.io/orders --for=jsonpath='{.status.readyInstances}'=2 --timeout=8m
 kubectl wait -n data rabbitmqcluster/bus --for=condition=AllReplicasReady --timeout=8m
 kubectl wait -n events kafka/stream --for=condition=Ready --timeout=8m
