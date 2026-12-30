@@ -35,17 +35,17 @@ jobs:
       # need a real cluster run in the cluster jobs below and are not counted
       # here — their coverage is out-of-band, not missing.
       - name: Tests, with coverage floors
+        # Its file stays out of the repository, where docs_test.go wants every file explained.
         run: |
-          go test -race -count=1 -coverprofile=coverage.out ./...
-          go tool cover -func=coverage.out > coverage.txt
-          cat coverage.txt
+          go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
+          go tool cover -func="$RUNNER_TEMP/coverage.out"
           check() {
             # Sum covered statements over total statements for one package.
             pkg="$1"; floor="$2"
             # Coverage blocks are "file:range numStmt count": a block counts
             # as covered when its count (field 3) is above zero.
             # Skip generated files, which no test can reach.
-            got=$(awk -v p="$pkg" '$1 ~ p && $1 !~ /\.pb\.go:/ { t += $2; if ($3 > 0) c += $2 } END { printf "%.1f", (t > 0 ? 100 * c / t : 0) }' coverage.out)
+            got=$(awk -v p="$pkg" '$1 ~ p && $1 !~ /\.pb\.go:/ { t += $2; if ($3 > 0) c += $2 } END { printf "%.1f", (t > 0 ? 100 * c / t : 0) }' "$RUNNER_TEMP/coverage.out")
             if [ "$(awk -v a="$got" -v b="$floor" 'BEGIN { print (a < b) ? 1 : 0 }')" = 1 ]; then
               echo "$pkg coverage $got% is below its floor of $floor%" >&2; exit 1
             fi
