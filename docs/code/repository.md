@@ -94,7 +94,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`tailwind.config.js`](../../ui/tailwind.config.js) | Which files use styles, and our fonts and dark colours |
 | [`package.json`](../../ui/package.json) | The commands for `npm`: `build`, `lint`, and one for each walk |
 | [`package-lock.json`](../../ui/package-lock.json) | The exact versions, so that every build gives the same result |
-| [`eslint.config.mjs`](../../ui/eslint.config.mjs) | ESLint for the browser code: undefined names and unused code only, never style. The page's scripts share one global scope, so the names each file defines for the others are declared here |
+| [`eslint.config.mjs`](../../eslint.config.mjs) | ESLint for the browser code: undefined names and unused code only, never style. The page's scripts share one global scope, so the names each file defines for the others are declared here. It lives at the root, and `npm run lint` runs from there, so its `files` patterns match the page, the demo and the tests in `ui/` |
 
 ## Testing on a managed cloud cluster
 

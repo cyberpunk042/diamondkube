@@ -154,7 +154,6 @@ function factsView() {
 // Sets up a model, shows the facts, and only then lets you ask.
 function talkView() {
   if (!ask.set) {
-    const p = PROVIDERS[ask.kind];
     return `<div class="grid grid-cols-1 lg:grid-cols-5 gap-6"><div class="lg:col-span-3 min-w-0">
       <fieldset><legend class="label mb-2">Who should answer?</legend><div class="space-y-2">${Object.entries(PROVIDERS).map(([k, [title, text]]) => `<label class="flex gap-3 p-4 rounded-xl border cursor-pointer ${k === ask.kind ? 'border-cyan-500/50 bg-cyan-500/5' : 'border-slate-800'}"><input type="radio" name="ask-kind" value="${k}" ${k === ask.kind ? 'checked' : ''} class="mt-1"><span><span class="block text-sm font-semibold">${title}</span><span class="block text-sm text-slate-400">${text}</span></span></label>`).join('')}</div></fieldset>
       ${ask.kind === 'claude' ? '' : `<label class="block mt-4"><span class="label">Address</span><input name="ask-url" type="url" value="${esc(ask.url[ask.kind])}" placeholder="https://example.com/v1" class="${field} mt-1.5 font-mono" spellcheck="false"></label>`}

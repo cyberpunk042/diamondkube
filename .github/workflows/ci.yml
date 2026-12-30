@@ -39,6 +39,10 @@ jobs:
         run: npm --prefix ui ci && npm --prefix ui run build && git diff --exit-code internal/web/static
       - name: JavaScript, with no undefined names or unused code
         run: npm --prefix ui run lint
+      # The page's scripts are linted too: this fails if the config
+      # stops matching them, which is how it used to rot silently.
+      - name: The lint config really covers the page's scripts
+        run: ./ui/node_modules/.bin/eslint --print-config internal/web/static/app.js | grep -q '"no-undef"'
       - name: The documentation's diagrams match their source, and its links work
         run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 

@@ -11,7 +11,7 @@
     "e2e-learn": "node e2e-learn.js",
     "e2e-infra": "node e2e-infra.js",
     "e2e-demo": "node e2e-demo.js",
-    "lint": "eslint --config ./eslint.config.mjs *.js"
+    "lint": "cd .. && ./ui/node_modules/.bin/eslint --config eslint.config.mjs ui/*.js internal/web/static/*.js cmd/demo/page/*.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",
