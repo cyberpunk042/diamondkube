@@ -45,6 +45,7 @@ func stateOf(t *testing.T, m *Moved, part string) MoveItem {
 }
 
 func TestMove(t *testing.T) {
+	t.Parallel()
 	m, err := move(movable(), production(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +76,7 @@ func TestMove(t *testing.T) {
 }
 
 func TestMoveWithAnotherName(t *testing.T) {
+	t.Parallel()
 	r, names := movable(), map[string]string{"shop-staging": "shop-prod"}
 	m, err := move(r, production(), names, nil)
 	if err != nil {
@@ -113,6 +115,7 @@ func TestMoveWithAnotherName(t *testing.T) {
 
 // Every field of the setup must show up in the comparison, or something could come along unseen.
 func TestEveryAnswerMoves(t *testing.T) {
+	t.Parallel()
 	// Shown together with the places that have to be signed.
 	with := map[string]string{"SignKey": "SignedPlaces", "SignGitHub": "SignedPlaces"}
 	full := movable().Answers
@@ -140,6 +143,7 @@ func TestEveryAnswerMoves(t *testing.T) {
 }
 
 func TestMoveWithoutTheTools(t *testing.T) {
+	t.Parallel()
 	h := production()
 	h.keeper, h.mesh, h.scanner, h.noTrial = false, false, false, errors.New("no Calico")
 	m, err := move(movable(), h, nil, map[string]bool{"Running apps": true})
@@ -157,6 +161,7 @@ func TestMoveWithoutTheTools(t *testing.T) {
 }
 
 func TestAlike(t *testing.T) {
+	t.Parallel()
 	all := Choices{Links: []Link{{From: "a-test", To: "a-test/Deployment/web", Port: 1}}}.openings()
 	apps := map[string]bool{"a-prod/Deployment/web": true, "b/Deployment/web": true, "a-qa/Deployment/other": true}
 	for want, here := range map[string][]string{"a-prod": {"a-prod", "a-qa", "b"}, "b": {"a-qa", "b"}, "": {"a-qa"}} {
@@ -170,6 +175,7 @@ func TestAlike(t *testing.T) {
 }
 
 func TestCompare(t *testing.T) {
+	t.Parallel()
 	a, b := movable(), movable()
 	if l := Compare(a, b); len(l) != 0 || !strings.Contains(CompareText("a", "b", l), "same answers") {
 		t.Error(l)

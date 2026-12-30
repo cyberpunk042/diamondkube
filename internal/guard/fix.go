@@ -230,7 +230,7 @@ func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs
 					e.digests[ct.Image] = d.Digest.String()
 				}
 			}
-			if broke("no-root") && !(seen.ok && seen.user >= 0) {
+			if broke("no-root") && (!seen.ok || seen.user < 0) {
 				if img, err := remote.Image(ref, ro...); err == nil {
 					if cfg, err := img.ConfigFile(); err == nil {
 						u, _, _ := strings.Cut(cfg.Config.User, ":")

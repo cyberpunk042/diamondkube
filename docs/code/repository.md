@@ -92,8 +92,23 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | File | What it is |
 |---|---|
 | [`tailwind.config.js`](../../ui/tailwind.config.js) | Which files use styles, and our fonts and dark colours |
-| [`package.json`](../../ui/package.json) | The commands for `npm`: `build`, and one for each walk |
+| [`package.json`](../../ui/package.json) | The commands for `npm`: `build`, `lint`, and one for each walk |
 | [`package-lock.json`](../../ui/package-lock.json) | The exact versions, so that every build gives the same result |
+| [`eslint.config.mjs`](../../ui/eslint.config.mjs) | ESLint for the browser code: undefined names and unused code only, never style. The page's scripts share one global scope, so the names each file defines for the others are declared here |
+
+## Testing on a managed cloud cluster
+
+The folders in `deploy/cloud` make a small, throwaway EKS, GKE or AKS cluster for testing DiamondKube on a managed control plane — the one environment [production.md](../../docs/production.md#a-managed-cloud-cluster) still hasn't tried. Credentials come from the environment only, and `terraform destroy` removes everything.
+
+| File | What it is |
+|---|---|
+| [`deploy/cloud/README.md`](../../deploy/cloud/README.md) | Which provider to pick, what each one sets up, what it costs while it runs, and the order to test in |
+| [`deploy/cloud/eks/main.tf`](../../deploy/cloud/eks/main.tf) | EKS: a VPC with public subnets, three nodes, and the control-plane range to name in step 4 |
+| [`deploy/cloud/gke/main.tf`](../../deploy/cloud/gke/main.tf) | GKE: a regional cluster, with the master and pod ranges to name in step 4 |
+| [`deploy/cloud/aks/main.tf`](../../deploy/cloud/aks/main.tf) | AKS: a resource group, system-assigned identity only |
+| [`deploy/cloud/eks/.terraform.lock.hcl`](../../deploy/cloud/eks/.terraform.lock.hcl) | The provider versions pinned by `terraform init` for EKS |
+| [`deploy/cloud/gke/.terraform.lock.hcl`](../../deploy/cloud/gke/.terraform.lock.hcl) | The provider versions pinned by `terraform init` for GKE |
+| [`deploy/cloud/aks/.terraform.lock.hcl`](../../deploy/cloud/aks/.terraform.lock.hcl) | The provider versions pinned by `terraform init` for AKS |
 
 ## Releases
 
@@ -116,6 +131,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 |---|---|
 | [`Dockerfile`](../../Dockerfile) | The watcher's image: the program alone, without a shell or an operating system around it |
 | [`.dockerignore`](../../.dockerignore) | Only the built program may go into the image |
+| [`.golangci.yml`](../../.golangci.yml) | `golangci-lint` for CI: errcheck, staticcheck and unused, plus the best-effort closes that aren't errors |
 | [`.gitignore`](../../.gitignore) | What stays out of Git: the built program, libraries and screenshots of tests |
 | [`.gitattributes`](../../.gitattributes) | The same line endings on every system |
 | [`go.mod`](../../go.mod) | The Go version, and the libraries that we use |

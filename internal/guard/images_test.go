@@ -12,6 +12,7 @@ j+NxVpsBdLaw6et8Xi+QaH2NNv4OWeQsjus/XJ/0kFmQgKyE9T9Xtj6BWg==
 -----END PUBLIC KEY-----`
 
 func TestPlaces(t *testing.T) {
+	t.Parallel()
 	const digest = "@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 	for _, tt := range []struct {
 		place  string
@@ -46,6 +47,7 @@ func TestPlaces(t *testing.T) {
 }
 
 func TestImageAnswers(t *testing.T) {
+	t.Parallel()
 	signed := []string{"ghcr.io/acme/"}
 	for name, tt := range map[string]struct {
 		c    Choices
@@ -89,6 +91,7 @@ func TestImageAnswers(t *testing.T) {
 }
 
 func TestImagePlan(t *testing.T) {
+	t.Parallel()
 	app := func(ns, image string) Workload {
 		p := pod(nil)
 		p["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["image"] = image

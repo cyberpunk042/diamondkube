@@ -28,6 +28,7 @@ func denyNetwork() *Network {
 }
 
 func TestDenyByDefault(t *testing.T) {
+	t.Parallel()
 	n := denyNetwork()
 	n.use("payments", "api", "web", "web mentions it.")
 	n.wide["tools"] = "it does everything"
@@ -100,6 +101,7 @@ func TestDenyByDefault(t *testing.T) {
 }
 
 func TestLetsOut(t *testing.T) {
+	t.Parallel()
 	out := []networkingv1.PolicyType{networkingv1.PolicyTypeEgress}
 	same := networkingv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{}}
 	other := networkingv1.NetworkPolicyPeer{NamespaceSelector: &metav1.LabelSelector{}}
@@ -115,6 +117,7 @@ func TestLetsOut(t *testing.T) {
 
 // The attack from Traefik's namespace connects to our test pod, and it should. That's not a hole.
 func TestKnowsWhoServesEveryApp(t *testing.T) {
+	t.Parallel()
 	every, one := metav1.LabelSelector{}, metav1.LabelSelector{MatchLabels: map[string]string{"a": "b"}}
 	for i, x := range []struct {
 		to   networkingv1.NetworkPolicyPeer

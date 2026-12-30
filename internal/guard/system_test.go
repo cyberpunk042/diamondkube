@@ -12,6 +12,7 @@ import (
 )
 
 func TestSystemNamespaces(t *testing.T) {
+	t.Parallel()
 	pod := func(ns, name string, host bool, l ...string) corev1.Pod {
 		p := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Labels: map[string]string{}}, Spec: corev1.PodSpec{HostNetwork: host}}
 		for i := 0; i < len(l); i += 2 {

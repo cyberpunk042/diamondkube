@@ -166,7 +166,7 @@ func (c *Cluster) waitKept(ctx context.Context, ps []*unstructured.Unstructured)
 			if err != nil {
 				return fmt.Errorf("ask Tetragon whether it loaded the policies: %w", err)
 			}
-			return fmt.Errorf("Tetragon didn't load %s in time, such as %s", plural(len(waiting), "policy", "policies"), waiting[0])
+			return fmt.Errorf("tetragon didn't load %s in time, such as %s", plural(len(waiting), "policy", "policies"), waiting[0])
 		case <-time.After(2 * time.Second):
 		}
 	}

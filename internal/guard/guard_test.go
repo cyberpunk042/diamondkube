@@ -16,6 +16,7 @@ func pod(edit func(spec, c map[string]any)) map[string]any {
 
 // Each attack must break its own rule and no other, or the proof step could credit the wrong one.
 func TestAttacksBreakOnlyTheirRule(t *testing.T) {
+	t.Parallel()
 	for _, r := range Rules {
 		if ok, err := r.Passes(pod(nil)); err != nil || !ok {
 			t.Errorf("%s: compliant pod: ok=%v err=%v", r.ID, ok, err)
@@ -43,6 +44,7 @@ func TestAttacksBreakOnlyTheirRule(t *testing.T) {
 }
 
 func TestRuleEdgeCases(t *testing.T) {
+	t.Parallel()
 	sc := func(c map[string]any) map[string]any { return c["securityContext"].(map[string]any) }
 	tests := []struct {
 		name, rule string
@@ -90,6 +92,7 @@ func workloads() []Workload {
 }
 
 func TestStrictness(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		c                                  Choices
 		blocked, reported, clean, policies int
@@ -121,6 +124,7 @@ func TestStrictness(t *testing.T) {
 }
 
 func TestDigestCoversEffect(t *testing.T) {
+	t.Parallel()
 	c := Choices{Profile: Staging, Strictness: Enforce}
 	a, _ := BuildPlan(workloads(), c, Facts{})
 	b, _ := BuildPlan(workloads(), c, Facts{})

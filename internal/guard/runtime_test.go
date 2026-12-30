@@ -18,6 +18,7 @@ func app(edit func(spec, c map[string]any)) Workload {
 
 // A guard must hold back when the app's own definition shows it needs the thing.
 func TestGuardConflicts(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		watch []string
@@ -63,6 +64,7 @@ func TestGuardConflicts(t *testing.T) {
 }
 
 func TestGuardModes(t *testing.T) {
+	t.Parallel()
 	w := app(nil)
 	modes := func(w Workload, c Choices, seen Seen) string {
 		rs := guardsFor(w, c, seen)
@@ -97,6 +99,7 @@ func TestGuardModes(t *testing.T) {
 
 // The container runtime wraps the reason in a long message, so it must not be cut before we read it.
 func TestExecErrors(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("Internal error occurred: failed to start exec: ", 10)
 	if r := (execResult{stderr: long + `exec: "/bin/sh": permission denied`}); !r.denied() || r.missing() {
 		t.Error("refusal not recognised")

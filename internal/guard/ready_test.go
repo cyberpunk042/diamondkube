@@ -21,6 +21,7 @@ import (
 )
 
 func TestRanges(t *testing.T) {
+	t.Parallel()
 	for s, bad := range map[string]string{"10.0.4.0/24": "", "2001:db8::/56": "", "10.0.4.7/32": "", "10.0.4.7/24": "Did you mean 10.0.4.0/24?", "0.0.0.0/0": "too wide", "10.0.0.0/8": "too wide", "2001::/16": "too wide", "here": "isn't a range"} {
 		err := validRange(s)
 		if bad == "" && err != nil || bad != "" && (err == nil || !strings.Contains(err.Error(), bad)) {
@@ -31,6 +32,7 @@ func TestRanges(t *testing.T) {
 
 // A rule must allow the range for each port where Kubernetes answers, and for nothing else.
 func TestRangeInRules(t *testing.T) {
+	t.Parallel()
 	n := denyNetwork()
 	n.api = []address{{"10.0.0.7", 6443}, {"10.0.4.0/24", 6443}}
 	n.talks["web"] = "it asks"
@@ -56,6 +58,7 @@ func TestRangeInRules(t *testing.T) {
 }
 
 func TestLost(t *testing.T) {
+	t.Parallel()
 	known := []netip.Prefix{netip.MustParsePrefix("10.0.0.7/32"), netip.MustParsePrefix("10.0.4.0/24")}
 	if got := lost([]address{{"10.0.0.7", 6443}, {"10.0.4.99", 6443}, {"10.0.5.1", 6443}}, known); !slices.Equal(got, []string{"10.0.5.1:6443"}) {
 		t.Errorf("got %v", got)
@@ -63,6 +66,7 @@ func TestLost(t *testing.T) {
 }
 
 func TestWithout(t *testing.T) {
+	t.Parallel()
 	pod := func(node, ns, app string, ready, host bool) corev1.Pod {
 		s := corev1.ConditionFalse
 		if ready {
@@ -82,6 +86,7 @@ func TestWithout(t *testing.T) {
 }
 
 func TestLargeSetup(t *testing.T) {
+	t.Parallel()
 	small := []byte("small: true\n")
 	text, packed, err := setupParts(small)
 	if text != string(small) || packed != nil || err != nil {
@@ -108,6 +113,7 @@ func TestLargeSetup(t *testing.T) {
 // Rules go in one at a time where the order matters. Only the network of a paused namespace, and
 // KubeArmor's rules, may go in together.
 func TestOneByOne(t *testing.T) {
+	t.Parallel()
 	rule := func(kind, ns, name string) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{Object: map[string]any{"kind": kind}}
 		o.SetNamespace(ns)
@@ -152,6 +158,7 @@ func TestOneByOne(t *testing.T) {
 }
 
 func TestAsWanted(t *testing.T) {
+	t.Parallel()
 	made := func() *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{"kind": "NetworkPolicy", "metadata": map[string]any{"name": "a", "labels": map[string]any{managedByLabel: managedBy}}, "spec": map[string]any{"podSelector": map[string]any{}}}}
 	}
@@ -175,6 +182,7 @@ func TestAsWanted(t *testing.T) {
 }
 
 func TestKyvernoFits(t *testing.T) {
+	t.Parallel()
 	part := func(limit string, died bool) corev1.Pod {
 		p := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "guards", Labels: map[string]string{"app.kubernetes.io/component": "reports-controller", "app.kubernetes.io/part-of": "kv-kyverno", "app.kubernetes.io/instance": "kv", "app.kubernetes.io/version": "3.10.0"}},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{"memory": resource.MustParse(limit)}}}}}}
@@ -204,6 +212,7 @@ func TestKyvernoFits(t *testing.T) {
 // A closed namespace must stay closed while its rules change, and an app that's allowed before and after
 // must stay connected.
 func TestPassage(t *testing.T) {
+	t.Parallel()
 	deny := func(ns string) *unstructured.Unstructured {
 		return networkPolicy(ns, denyPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress", "Egress"}})
 	}

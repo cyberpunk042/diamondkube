@@ -15,6 +15,7 @@ import (
 
 // An app in a namespace that someone is deleting goes away by itself, so our rules didn't break it.
 func TestDeletedAppsArentBroken(t *testing.T) {
+	t.Parallel()
 	now := metav1.Now()
 	app := func(ns, name string, ready int32) *appsv1.Deployment {
 		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Status: appsv1.DeploymentStatus{Replicas: 1, ReadyReplicas: ready}}
@@ -35,6 +36,7 @@ func TestDeletedAppsArentBroken(t *testing.T) {
 // Someone just clicked "Start the watcher". Its first check takes a moment, and its first message is noted
 // before it's sent. Neither is a problem yet.
 func TestWatcherJustStarted(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	state := func(started, checked, message time.Time) *WatcherState {
 		n := Notes{Checked: checked}
@@ -73,6 +75,7 @@ func TestWatcherJustStarted(t *testing.T) {
 
 // An app that someone updates or makes bigger while we watch isn't broken. One that loses a copy is.
 func TestUpdatesArentBroken(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		name             string
 		before, now      copies

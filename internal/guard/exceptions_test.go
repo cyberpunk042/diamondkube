@@ -57,6 +57,7 @@ func manager(image, account string) Workload {
 }
 
 func TestToolExceptionIsNarrow(t *testing.T) {
+	t.Parallel()
 	const image = "longhornio/longhorn-manager:v1.13.1"
 	c := Choices{Profile: Production, Strictness: Enforce}
 	lh := manager(image, "longhorn-service-account")
@@ -125,6 +126,7 @@ func TestToolExceptionIsNarrow(t *testing.T) {
 }
 
 func TestOwnException(t *testing.T) {
+	t.Parallel()
 	w := manager("shop/scanner:1", "scanner")
 	w.Namespace = "shop"
 	x := Exception{Namespace: "shop", Account: "scanner", Images: []string{"shop/scanner"}, Rules: inOrder([]string{"no-privileged", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}), Why: "It scans the disks for the audit."}
@@ -155,6 +157,7 @@ func TestOwnException(t *testing.T) {
 
 // What the makers publish must pass, without a person having to do anything.
 func TestPublishedToolsPass(t *testing.T) {
+	t.Parallel()
 	folder := os.Getenv("DIAMONDKUBE_TEST_MANIFESTS")
 	if folder == "" {
 		t.Skip("needs demo/node-tools.sh")

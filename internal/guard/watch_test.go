@@ -52,6 +52,7 @@ func want(t *testing.T, n *Notes, w ...string) {
 }
 
 func TestOneMessagePerProblem(t *testing.T) {
+	t.Parallel()
 	n, now := emptyNotes(), time.Now()
 	tick := func(v *Review) { now = now.Add(time.Minute); n.learn(now, "prod", v) }
 	tick(gone())
@@ -91,6 +92,7 @@ func TestOneMessagePerProblem(t *testing.T) {
 }
 
 func TestQuickCheckForgetsNothing(t *testing.T) {
+	t.Parallel()
 	n, now := emptyNotes(), time.Now()
 	v := gone()
 	v.full = true
@@ -111,6 +113,7 @@ func TestQuickCheckForgetsNothing(t *testing.T) {
 }
 
 func TestFailedChecks(t *testing.T) {
+	t.Parallel()
 	n, now := emptyNotes(), time.Now()
 	n.failed(now, "prod", errors.New("no answer"))
 	n.failed(now, "prod", errors.New("no answer"))
@@ -127,6 +130,7 @@ func TestFailedChecks(t *testing.T) {
 }
 
 func TestAttacks(t *testing.T) {
+	t.Parallel()
 	n, now := emptyNotes(), time.Now()
 	hit := func(action, guard, ns string) alert {
 		return alert{NamespaceName: ns, PolicyName: "diamondkube-" + guard + "-deployment-checkout-api", Action: action, ProcessName: "/bin/busybox", Resource: "/bin/sh -c password=hush"}
@@ -175,6 +179,7 @@ func TestAttacks(t *testing.T) {
 }
 
 func TestOldAttacksAreNoNews(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 29, 0, 54, 49, 0, time.UTC)
 	got := after([]alert{{ProcessName: "old", UpdatedTime: "2026-12-29T00:54:40.5Z"}, {ProcessName: "new", UpdatedTime: "2026-12-29T00:54:49.7Z"}, {ProcessName: "no time"}}, start)
 	if len(got) != 2 || got[0].ProcessName != "new" || got[1].ProcessName != "no time" {
@@ -183,6 +188,7 @@ func TestOldAttacksAreNoNews(t *testing.T) {
 }
 
 func TestDue(t *testing.T) {
+	t.Parallel()
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +227,7 @@ func (f *fake) Send(_ context.Context, m mail.Message) error {
 }
 
 func TestDeliver(t *testing.T) {
+	t.Parallel()
 	good, bad := &fake{name: "Slack"}, &fake{name: "Email", err: errors.New("down")}
 	at := filepath.Join(t.TempDir(), "notes.json")
 	start := func() *Watcher {
@@ -258,6 +265,7 @@ func TestDeliver(t *testing.T) {
 }
 
 func TestWatcherMetrics(t *testing.T) {
+	t.Parallel()
 	w := &Watcher{notes: emptyNotes()}
 	get := func(p string) (int, string) {
 		r := httptest.NewRecorder()
@@ -287,6 +295,7 @@ func TestWatcherMetrics(t *testing.T) {
 
 // The watcher has the rights that the README explains, and no more.
 func TestWatcherManifest(t *testing.T) {
+	t.Parallel()
 	parts, err := watcherParts("example.org/x@sha256:1", "prod --test", WatcherWish{Daily: "08:00", Zone: "Europe/Paris"})
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +350,7 @@ func findings(t *testing.T, pod map[string]any) (out []string) {
 }
 
 func TestKnownPlacesLetTheWatcherIn(t *testing.T) {
+	t.Parallel()
 	content := "@sha256:" + strings.Repeat("a", 64)
 	exact := watcherImage + ":4f85f3b47f25" + content
 	for image, ok := range map[string]bool{exact: true, watcherImage + ":v0.1.0" + content: true, watcherImage + ":v0.2.0-rc.1" + content: true,
@@ -353,6 +363,7 @@ func TestKnownPlacesLetTheWatcherIn(t *testing.T) {
 }
 
 func TestPick(t *testing.T) {
+	t.Parallel()
 	spaces := map[string]map[string]string{WatcherSpace: {"kubernetes.io/metadata.name": WatcherSpace}, "mon": {"team": "ops"}}
 	any := &metav1.LabelSelector{}
 	for _, x := range []struct {
@@ -376,6 +387,7 @@ func TestPick(t *testing.T) {
 }
 
 func TestImageTag(t *testing.T) {
+	t.Parallel()
 	const c = "4f85f3b47f25c03269f84af775641f3bb25bf47c"
 	set := func(kv ...string) *debug.BuildInfo {
 		i := &debug.BuildInfo{}

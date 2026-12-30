@@ -62,7 +62,7 @@ The minutes come from the run of 29 December 2026. Six jobs run several times, e
 
 | Job | Minutes | What it does |
 |---|---|---|
-| `unit` | 3 | Formatting, `go vet`, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
+| `unit` | 3 | Formatting, `go vet`, `golangci-lint` (errcheck, staticcheck, unused), ESLint on the browser code, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
 | `systems` | 5 | The fast tests on computers that people really use: Linux on ARM, a Mac and Windows. Then it opens the program there, with the pretend cluster of the browser demo |
 | `demo` | 6 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |

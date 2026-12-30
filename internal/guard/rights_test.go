@@ -20,6 +20,7 @@ func objectRef(group, resource, sub, ns, name string) string {
 }
 
 func TestRightsFromAnAuditLog(t *testing.T) {
+	t.Parallel()
 	rule := func(verbs, groups, resources string) rbacv1.PolicyRule {
 		return rbacv1.PolicyRule{Verbs: strings.Split(verbs, ","), APIGroups: strings.Split(groups, ","), Resources: strings.Split(resources, ",")}
 	}
@@ -121,6 +122,7 @@ func appOf(ns, name, account string) Workload {
 }
 
 func TestAtRest(t *testing.T) {
+	t.Parallel()
 	line := func(resource, kind, prefix string, n int) string {
 		return fmt.Sprintf("apiserver_storage_transformation_operations_total{resource=%q,status=\"OK\",transformation_type=%q,transformer_prefix=%q} %d\n", resource, kind, prefix, n)
 	}

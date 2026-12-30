@@ -35,11 +35,12 @@ func netApp(ns, name, ip string, port int32) podNet {
 }
 
 func TestReachFollowsNetworkRules(t *testing.T) {
+	t.Parallel()
 	web, api, db := netApp("front", "web", "10.0.0.1", 80), netApp("back", "api", "10.0.0.2", 8080), netApp("back", "db", "10.0.0.3", 5432)
 	only := func(name, key string, v any) map[string]any {
 		return map[string]any{name: []any{map[string]any{key: v}}}
 	}
-	toApi := map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "api"}}, "policyTypes": []any{"Ingress"},
+	toAPI := map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "api"}}, "policyTypes": []any{"Ingress"},
 		"ingress": []any{map[string]any{"from": []any{fromSpaces([]string{"front"})}, "ports": []any{map[string]any{"port": "web", "protocol": "TCP"}}}}}
 	out := func(rules ...any) map[string]any {
 		return map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules}
@@ -55,10 +56,10 @@ func TestReachFollowsNetworkRules(t *testing.T) {
 		{"nothing goes out", []*unstructured.Unstructured{denyAll("front", true)}, web, api, ""},
 		{"only its own namespace", []*unstructured.Unstructured{sameNamespace("back")}, web, api, ""},
 		{"from the same namespace", []*unstructured.Unstructured{sameNamespace("back")}, db, api, "any port"},
-		{"one door, by the port's name", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toApi)}, web, api, "8080"},
-		{"not the app next to the door", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toApi)}, web, db, ""},
-		{"not from elsewhere", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toApi)}, netApp("other", "x", "10.0.0.9", 1), api, ""},
-		{"both sides must agree", []*unstructured.Unstructured{denyAll("front", true), denyAll("back", true), networkPolicy("back", "door", toApi)}, web, api, ""},
+		{"one door, by the port's name", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toAPI)}, web, api, "8080"},
+		{"not the app next to the door", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toAPI)}, web, db, ""},
+		{"not from elsewhere", []*unstructured.Unstructured{denyAll("back", true), networkPolicy("back", "door", toAPI)}, netApp("other", "x", "10.0.0.9", 1), api, ""},
+		{"both sides must agree", []*unstructured.Unstructured{denyAll("front", true), denyAll("back", true), networkPolicy("back", "door", toAPI)}, web, api, ""},
 		{"a port that only a rule mentions", []*unstructured.Unstructured{denyAll("front", false), networkPolicy("front", "out", out(only("ports", "port", int64(9000))))}, web, api, "9000"},
 		{"an address range with a hole", []*unstructured.Unstructured{networkPolicy("front", "out", out(map[string]any{"to": []any{block("10.0.0.0/8", "10.0.0.2/32")}}))}, web, api, ""},
 		{"the rest of that range", []*unstructured.Unstructured{networkPolicy("front", "out", out(map[string]any{"to": []any{block("10.0.0.0/8", "10.0.0.2/32")}}))}, web, db, "any port"},
@@ -92,6 +93,7 @@ func TestReachFollowsNetworkRules(t *testing.T) {
 }
 
 func TestPowers(t *testing.T) {
+	t.Parallel()
 	rule := func(group, resource string, verbs ...string) rbacv1.PolicyRule {
 		return rbacv1.PolicyRule{APIGroups: []string{group}, Resources: []string{resource}, Verbs: verbs}
 	}
@@ -146,6 +148,7 @@ func TestPowers(t *testing.T) {
 
 // These messages come from a real cluster.
 func TestWhyRefused(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		said, by string
 		titles   []string
@@ -183,6 +186,7 @@ func TestWhyRefused(t *testing.T) {
 }
 
 func TestSecretsOf(t *testing.T) {
+	t.Parallel()
 	w := Workload{Pod: map[string]any{"spec": map[string]any{
 		"volumes": []any{map[string]any{"name": "a", "secret": map[string]any{"secretName": "one"}},
 			map[string]any{"name": "b", "projected": map[string]any{"sources": []any{map[string]any{"secret": map[string]any{"name": "two"}}, map[string]any{"configMap": map[string]any{"name": "no"}}}}}},

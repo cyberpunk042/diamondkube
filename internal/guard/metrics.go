@@ -10,8 +10,6 @@ import (
 	"time"
 )
 
-const metricsPort = 9464
-
 // measure writes down what Prometheus may read.
 func (w *Watcher) measure() {
 	n, b := w.notes, &strings.Builder{}

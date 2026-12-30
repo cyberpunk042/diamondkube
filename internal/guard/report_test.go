@@ -13,6 +13,7 @@ import (
 // What we try and what we count must be the same thing. And each pod may only be dangerous in one way,
 // or a refusal would prove something else.
 func TestDangers(t *testing.T) {
+	t.Parallel()
 	spec := func(m map[string]any) (s corev1.PodSpec) {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(m, &s); err != nil {
 			t.Fatal(err)
@@ -39,6 +40,7 @@ func TestDangers(t *testing.T) {
 }
 
 func TestJudgeDanger(t *testing.T) {
+	t.Parallel()
 	d := dangers[0]
 	at := func(ns string, refused, untested bool) Attempt {
 		return Attempt{Control: d.id, Namespace: ns, Refused: refused, Untested: untested}
@@ -67,6 +69,7 @@ func TestJudgeDanger(t *testing.T) {
 }
 
 func TestHolders(t *testing.T) {
+	t.Parallel()
 	bind := func(name, role string, own bool, l ...rbacv1.Subject) rbacv1.ClusterRoleBinding {
 		b := rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: name}, RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: role}, Subjects: l}
 		if own {
@@ -92,6 +95,7 @@ func TestHolders(t *testing.T) {
 
 // The report must never promise more than we know, and names from the cluster stay names.
 func TestReportPage(t *testing.T) {
+	t.Parallel()
 	d := &Diamond{Level: LevelZeroTrust}
 	for _, f := range facets {
 		x := f.Facet

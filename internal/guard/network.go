@@ -732,7 +732,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		open, exits, own := n.linkRules(ns, byID, opened, r.Separate, r.Deny, byApp[ns] && r.Separate)
 		r.Open, r.Exits, ps = append(r.Open, open...), append(r.Exits, exits...), append(ps, own...)
-		if r.Deny && !r.Outside && !(byApp[ns] && r.Separate) {
+		if r.Deny && !r.Outside && (!byApp[ns] || !r.Separate) {
 			exits, own := n.siteRules(ns, ws, c.Sites)
 			r.Exits, ps = append(r.Exits, exits...), append(ps, own...)
 		}

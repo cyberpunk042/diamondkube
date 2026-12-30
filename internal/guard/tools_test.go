@@ -26,6 +26,7 @@ func object(t *testing.T, text string) unstructured.Unstructured {
 }
 
 func TestRecognisesTools(t *testing.T) {
+	t.Parallel()
 	for image, want := range map[string]string{
 		"quay.io/jetstack/cert-manager-controller:v1.20.0": certManager,
 		"hashicorp/vault:2.2.2":                            vault,
@@ -60,6 +61,7 @@ func exitsOf(n *Network, ns string) string {
 }
 
 func TestCertManagerNeeds(t *testing.T) {
+	t.Parallel()
 	cm := toolApp("certs", "cert-manager", "quay.io/jetstack/cert-manager-controller:v1")
 	at := []string{"spec"}
 
@@ -97,6 +99,7 @@ func TestCertManagerNeeds(t *testing.T) {
 }
 
 func TestVaultNeeds(t *testing.T) {
+	t.Parallel()
 	injector := toolApp("vault", "vault-agent-injector", "hashicorp/vault-k8s:1", map[string]any{"name": "AGENT_INJECT_VAULT_ADDR", "value": "http://vault.vault.svc:8200"})
 	wallet := toolApp("pay", "wallet", "shop/wallet")
 	wallet.Annotations = map[string]string{"vault.hashicorp.com/agent-inject": "true"}
@@ -120,6 +123,7 @@ func TestVaultNeeds(t *testing.T) {
 }
 
 func TestSecretStoreNeeds(t *testing.T) {
+	t.Parallel()
 	at := []string{"spec", "provider"}
 	n := toolNetwork(toolApp("eso", "eso", "ghcr.io/external-secrets/external-secrets:v1"))
 	n.configured(externalStore, at, object(t, `{kind: SecretStore, metadata: {name: v}, spec: {provider: {vault: {server: "http://vault.vault.svc:8200"}}}}`))
@@ -133,6 +137,7 @@ func TestSecretStoreNeeds(t *testing.T) {
 }
 
 func TestMetrics(t *testing.T) {
+	t.Parallel()
 	web := toolApp("web", "web", "shop/web")
 	for name, x := range map[string]struct {
 		collectors []string

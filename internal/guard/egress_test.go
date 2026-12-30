@@ -17,6 +17,7 @@ func egressNetwork() *Network {
 
 // Only who may connect to a website reaches the gateway, and only for that website. Nothing opens an address.
 func TestEgressGateway(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{NetworkDeny, NetworkApp} {
 		c := Choices{Network: mode, Outside: []string{"web"}, Sites: map[string][]string{
 			"payments/Deployment/api": {"api.example.com", "db.example.com:5432", "203.0.113.7:5432"}}}
@@ -61,6 +62,7 @@ func TestEgressGateway(t *testing.T) {
 }
 
 func TestEgressForANamespace(t *testing.T) {
+	t.Parallel()
 	c := Choices{Network: NetworkDeny, Sites: map[string][]string{"payments": {"api.example.com"}, "web/Deployment/web": {"api.example.com", "api.example.com:8443"}}}
 	_, ps := networkFor(meshApps(), c, egressNetwork())
 	got := fmt.Sprint(specOf(ps, "AuthorizationPolicy", egressSpace, "diamondkube-to-api.example.com")["rules"])
@@ -82,6 +84,7 @@ func TestEgressForANamespace(t *testing.T) {
 
 // What can't work isn't opened, and the reason is there to read.
 func TestEgressSaysWhyNot(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		change func(*Network, *Choices)
 		ns     string
@@ -109,6 +112,7 @@ func TestEgressSaysWhyNot(t *testing.T) {
 }
 
 func TestWaitsForTheEgressGateway(t *testing.T) {
+	t.Parallel()
 	o := &unstructured.Unstructured{Object: map[string]any{"kind": "ServiceEntry", "metadata": map[string]any{"name": "x"}, "status": map[string]any{
 		"conditions": []any{map[string]any{"type": "istio.io/WaypointBound", "status": "True"}}}}}
 	if notTaken(o) == "" {

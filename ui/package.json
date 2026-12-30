@@ -10,11 +10,14 @@
     "e2e-apps": "node e2e-apps.js",
     "e2e-learn": "node e2e-learn.js",
     "e2e-infra": "node e2e-infra.js",
-    "e2e-demo": "node e2e-demo.js"
+    "e2e-demo": "node e2e-demo.js",
+    "lint": "eslint --config ./eslint.config.mjs *.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "playwright-core": "^1.66.1",
     "tailwindcss": "^3.4.19"
   }

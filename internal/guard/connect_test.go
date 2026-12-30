@@ -17,6 +17,7 @@ func linkOf(ps []*unstructured.Unstructured, kind, ns, side string) map[string]a
 }
 
 func TestLinkValidate(t *testing.T) {
+	t.Parallel()
 	for l, ok := range map[Link]bool{
 		{From: "a/Deployment/x", To: "b/Deployment/y", Port: 1}: true,
 		{From: "a", To: "b/Deployment/y", Port: 1}:              true,
@@ -36,6 +37,7 @@ func TestLinkValidate(t *testing.T) {
 // A connection opens both sides, at every level of the network rules, and nothing where a side isn't
 // closed: there, a rule that allows would be the first one, and refuse the rest.
 func TestLinksAtEveryLevel(t *testing.T) {
+	t.Parallel()
 	ws, n := shopFacts()
 	n.spaces = []string{"a", "b"}
 	links := []Link{{From: "a/Deployment/quiet", To: "b/Deployment/admin", Port: 9000}, {From: "a", To: "b/Deployment/admin", Port: 9001}, {From: Anyone, To: "a/Deployment/db", Port: 5432}}
@@ -73,6 +75,7 @@ func TestLinksAtEveryLevel(t *testing.T) {
 
 // Someone else's rules keep a namespace out of our hands, and a missing app opens nothing.
 func TestLinksStayOut(t *testing.T) {
+	t.Parallel()
 	ws, n := shopFacts()
 	n.foreign["b"] = "It has rules of its own."
 	_, ps := networkFor(ws, Choices{Network: NetworkDeny, Links: []Link{{From: "a/Deployment/quiet", To: "b/Deployment/admin", Port: 9000}, {From: "a/Deployment/gone", To: "a/Deployment/db", Port: 1}}}, n)
@@ -87,6 +90,7 @@ func TestLinksStayOut(t *testing.T) {
 // A caller in the mesh proves who it is. One outside it can't, so only the port is opened, and without
 // encryption.
 func TestLinksAcrossTheMesh(t *testing.T) {
+	t.Parallel()
 	in, out, anyone, space := Link{From: "web/Deployment/web", To: "payments/Deployment/api", Port: 7000}, Link{From: "old/Deployment/old", To: "payments/Deployment/api", Port: 7001},
 		Link{From: Anyone, To: "payments/Deployment/api", Port: 7002}, Link{From: "web", To: "payments/Deployment/api", Port: 7003}
 	for _, mode := range []string{MeshLimit, MeshApp} {
@@ -116,6 +120,7 @@ func TestLinksAcrossTheMesh(t *testing.T) {
 }
 
 func TestLinkStates(t *testing.T) {
+	t.Parallel()
 	n, ws := meshNetwork(), meshApps()
 	node := meshApps()[1]
 	node.Name, node.Pod = "node", map[string]any{"spec": map[string]any{"hostNetwork": true, "containers": []any{map[string]any{"name": "a", "image": "x"}}}}
@@ -146,6 +151,7 @@ func TestLinkStates(t *testing.T) {
 
 // Outside the "App by app" level, a single app can still get a place outside the cluster.
 func TestSitesForOneApp(t *testing.T) {
+	t.Parallel()
 	ws, n := shopFacts()
 	_, ps := networkFor(ws, Choices{Network: NetworkDeny, Sites: map[string][]string{"a/Deployment/web": {"203.0.113.7:5432"}}}, n)
 	s := linkOf(ps, "NetworkPolicy", "a", "sites-")
@@ -155,6 +161,7 @@ func TestSitesForOneApp(t *testing.T) {
 }
 
 func TestListens(t *testing.T) {
+	t.Parallel()
 	w := Workload{Pod: map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"ports": []any{
 		map[string]any{"containerPort": int64(9000)}, map[string]any{"containerPort": int64(53), "protocol": "UDP"}, map[string]any{"containerPort": int64(80), "protocol": "TCP"}}}}}}}
 	if got := listens(w); len(got) != 2 || got[0] != 80 || got[1] != 9000 {

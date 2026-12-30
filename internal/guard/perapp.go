@@ -48,10 +48,10 @@ var spaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var appName = regexp.MustCompile(`^[a-z0-9-]+/[A-Za-z]+/[a-z0-9.-]+$`)
 
 func (l Link) validate() error {
-	if !(appName.MatchString(l.From) || l.From == Anyone || spaceName.MatchString(l.From)) || !appName.MatchString(l.To) || l.Port < 1 || l.Port > 65535 || l.From == l.To {
-		return fmt.Errorf("a connection goes from an app such as frontend/Deployment/shop, a namespace, or everyone (*) to an app, with a port. This one doesn't: %q to %q, port %d", l.From, l.To, l.Port)
+	if (appName.MatchString(l.From) || l.From == Anyone || spaceName.MatchString(l.From)) && appName.MatchString(l.To) && l.Port >= 1 && l.Port <= 65535 && l.From != l.To {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("a connection goes from an app such as frontend/Deployment/shop, a namespace, or everyone (*) to an app, with a port. This one doesn't: %q to %q, port %d", l.From, l.To, l.Port)
 }
 
 // tidyLinks sorts the connections and drops double ones, so that the same choices always give the same plan.

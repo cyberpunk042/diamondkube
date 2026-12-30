@@ -22,6 +22,7 @@ func testNetwork() *Network {
 }
 
 func TestMentions(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string]string{
 		"http://db.shop:5432":                    "shop/db",
 		"db.shop.svc.cluster.local":              "shop/db",
@@ -49,6 +50,7 @@ func TestMentions(t *testing.T) {
 }
 
 func TestNetworkPlan(t *testing.T) {
+	t.Parallel()
 	ws := []Workload{{Namespace: "pay", Name: "a"}, {Namespace: "shop", Name: "b"}, {Namespace: "shop", Name: "c"}}
 	n := testNetwork()
 	n.use("shop", "web", "pay", "mentioned")
@@ -82,6 +84,7 @@ func TestNetworkPlan(t *testing.T) {
 
 // Policies add up, so ours must never touch a namespace that has rules of its own.
 func TestNetworkHoldsBack(t *testing.T) {
+	t.Parallel()
 	ws := []Workload{{Namespace: "pay"}, {Namespace: "shop"}}
 	check := func(name string, ch Choices, edit func(*Network), separate, cloud bool) {
 		n := testNetwork()
@@ -108,6 +111,7 @@ func TestNetworkHoldsBack(t *testing.T) {
 }
 
 func TestRegistryStaysOpenToKyverno(t *testing.T) {
+	t.Parallel()
 	n := testNetwork()
 	api := n.services["shop/api"]
 	api.Spec.ClusterIP = "10.43.0.50"

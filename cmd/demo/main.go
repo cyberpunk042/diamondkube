@@ -5,12 +5,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/cyberpunk042/diamondkube/internal/play"
 )
@@ -38,5 +43,16 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println("The pretend cluster runs. Try: kubectl --kubeconfig", *file, "get pods -A")
-	log.Fatal(http.Serve(l, c)) //nolint:gosec // only this computer can reach it
+	srv := &http.Server{Handler: c, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute} //nolint:gosec // only this computer can reach it
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shut)
+	}()
+	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
 }

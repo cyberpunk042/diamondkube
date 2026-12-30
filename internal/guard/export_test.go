@@ -25,6 +25,7 @@ func exportRecord() *Record {
 }
 
 func TestExport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -108,6 +109,7 @@ func TestExport(t *testing.T) {
 }
 
 func TestExportStaysInItsFolder(t *testing.T) {
+	t.Parallel()
 	r := exportRecord()
 	r.Policies[1]["metadata"].(map[string]any)["name"] = "../../evil"
 	if _, err := exportFiles(r, "", nil, nil, nil); err == nil {

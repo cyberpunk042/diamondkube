@@ -42,6 +42,7 @@ func shopFacts() ([]Workload, *Network) {
 }
 
 func TestFindCallers(t *testing.T) {
+	t.Parallel()
 	_, n := shopFacts()
 	for k, want := range map[string][]string{
 		"a/db":         {"a/Deployment/reader", "a/Deployment/worker"}, // not itself, nor everyone whose image is called db
@@ -60,6 +61,7 @@ func TestFindCallers(t *testing.T) {
 }
 
 func TestAppByApp(t *testing.T) {
+	t.Parallel()
 	ws, n := shopFacts()
 	c := Choices{Network: NetworkApp, Links: []Link{{From: "a/Deployment/quiet", To: "b/Deployment/admin", Port: 9000, Seen: true}}}
 	out, ps := networkFor(ws, c, n)
@@ -168,6 +170,7 @@ func TestAppByApp(t *testing.T) {
 }
 
 func TestBroad(t *testing.T) {
+	t.Parallel()
 	apps := func(ns string) bool { return ns == "a" || ns == "b" }
 	for _, x := range []struct{ spec, want string }{
 		{`{"ingress":[{"from":[{"podSelector":{}}]}]}`, "in"},
@@ -197,6 +200,7 @@ func TestBroad(t *testing.T) {
 }
 
 func TestSockets(t *testing.T) {
+	t.Parallel()
 	const text = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1 1
    1: 0A01A8C0:D2F0 0100000A:1538 01 00000000:00000000 02:00000A1B 00000000     0        0 2 2

@@ -28,6 +28,7 @@ import (
 )
 
 func TestKEV(t *testing.T) {
+	t.Parallel()
 	k := builtInKEV()
 	if e := k.List["CVE-2021-44228"]; len(k.List) < 1500 || e.Added != "2021-12-10" || !e.Ransom || !strings.Contains(e.Name, "Log4j") {
 		t.Fatalf("the built-in list isn't right: %d entries, %+v", len(k.List), e)
@@ -86,6 +87,7 @@ const rapidReset = `  - {vulnerabilityID: CVE-2023-44487, resource: nghttp2-libs
 `
 
 func TestReports(t *testing.T) {
+	t.Parallel()
 	x := trivySays(t, "index.docker.io", "library/nginx", "1.25.1", "sha256:aa", "2026-12-01T00:00:00Z", rapidReset+
 		`  - {vulnerabilityID: CVE-2023-44487, resource: nginx, installedVersion: 1.25.1, fixedVersion: 1.25.3, severity: HIGH}
   - {vulnerabilityID: CVE-2020-0001, resource: a, installedVersion: "1", fixedVersion: "2", severity: CRITICAL}
@@ -135,6 +137,7 @@ spec:
 }
 
 func TestSortRisks(t *testing.T) {
+	t.Parallel()
 	hole := func(fixed string) []AppImage { return []AppImage{{Holes: []Hole{{ID: "x", Fixed: fixed}}}} }
 	l := []AppRisk{
 		{Name: "fine", Scanned: true}, {Name: "serious", Scanned: true, Serious: 9}, {Name: "unscanned"},
@@ -151,6 +154,7 @@ func TestSortRisks(t *testing.T) {
 }
 
 func TestVersionSteps(t *testing.T) {
+	t.Parallel()
 	tags := strings.Fields("1.25.1 1.25.4 1.25.5-alpine 1.25.5-alpine3.19 1.25.5 1.26.0 1.27.3 1.27.4-rc1 2.0.0 latest 1.25 1 1.25.99-perl v1.30.0 1.25.6-20240101 1.27.3-alpine")
 	for tag, want := range map[string]string{
 		"1.25.1": "1.25.5 1.27.3", "1.25.5": "1.27.3", "1.27.3": "", "1.25.1-alpine": "1.25.5-alpine 1.27.3-alpine", "1.25.1-alpine3.17": "1.25.5-alpine3.19",
@@ -168,6 +172,7 @@ func TestVersionSteps(t *testing.T) {
 }
 
 func TestNewer(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
@@ -227,6 +232,7 @@ func TestNewer(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	t.Parallel()
 	day1 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	bad := []Hole{{ID: "CVE-1"}}
 	now := func(l ...*scan) *scans {
@@ -301,6 +307,7 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestExploitedPlan(t *testing.T) {
+	t.Parallel()
 	pod := func(image string) map[string]any {
 		return map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "a", "image": image}}}}
 	}
@@ -345,6 +352,7 @@ func TestExploitedPlan(t *testing.T) {
 }
 
 func TestWatcherTellsAboutHoles(t *testing.T) {
+	t.Parallel()
 	n := &Notes{Problems: map[string]*trouble{}, Attacks: map[string]*attack{}, Summary: time.Now()}
 	now := time.Now()
 	look := func(scanned map[string]bool, apps ...string) (titles []string) {
@@ -387,6 +395,7 @@ func TestWatcherTellsAboutHoles(t *testing.T) {
 
 // Our own rules must not stop the scanner. Its chart runs the scans as root, and ours doesn't.
 func TestScanJobs(t *testing.T) {
+	t.Parallel()
 	deps := []appsv1.Deployment{{ObjectMeta: metav1.ObjectMeta{Name: "trivy-operator", Namespace: "scan"}, Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{
 		Spec: corev1.PodSpec{ServiceAccountName: "trivy-operator", Containers: []corev1.Container{{Image: "mirror.gcr.io/aquasec/trivy-operator:0.37.0@sha256:" + strings.Repeat("a", 64)}}}}}}}
 	for context, want := range map[string]string{"": "no-root", `{"runAsNonRoot":true,"runAsUser":10000}`: ""} {
@@ -406,6 +415,7 @@ func TestScanJobs(t *testing.T) {
 
 // CI installs the scanner with exactly what we tell people to run.
 func TestScannerCommand(t *testing.T) {
+	t.Parallel()
 	for l := range strings.Lines(installScanner().Command) {
 		t.Log("COMMAND " + strings.TrimSpace(l))
 	}

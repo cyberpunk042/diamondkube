@@ -42,6 +42,7 @@ func ciliumPlan(t *testing.T, n *Network, c Choices) (*Plan, map[string]string) 
 }
 
 func TestCiliumDeny(t *testing.T) {
+	t.Parallel()
 	n := ciliumNetwork()
 	n.use("agents", "collector", "web", "web mentions it.")
 	p, specs := ciliumPlan(t, n, Choices{Network: NetworkDeny, Sites: map[string][]string{"web": {"db.example.com:5432", "api.example.com", "api.example.com", "*.example.org"}, "payments": {}}})
@@ -107,6 +108,7 @@ func TestCiliumDeny(t *testing.T) {
 }
 
 func TestCiliumCloud(t *testing.T) {
+	t.Parallel()
 	n := ciliumNetwork()
 	_, specs := ciliumPlan(t, n, Choices{Network: NetworkCloud})
 	s := specs["CiliumNetworkPolicy/web/"+cloudPolicy]
@@ -116,6 +118,7 @@ func TestCiliumCloud(t *testing.T) {
 }
 
 func TestCiliumNames(t *testing.T) {
+	t.Parallel()
 	n := ciliumNetwork()
 	c := Choices{Profile: Production, Strictness: Enforce, Network: NetworkDeny, Sites: map[string][]string{"web": {"api.example.com"}}}
 	refused := func(why string) {
@@ -149,6 +152,7 @@ func TestCiliumNames(t *testing.T) {
 }
 
 func TestCiliumSettings(t *testing.T) {
+	t.Parallel()
 	for k, v := range map[string]string{"enable-policy": "never", "policy-audit-mode": "true", "enable-k8s-networkpolicy": "false"} {
 		x := &cilium{}
 		if x.settings(map[string]string{k: v}); !strings.Contains(x.off, "Cilium") {
@@ -179,6 +183,7 @@ func TestCiliumSettings(t *testing.T) {
 }
 
 func TestNamedPorts(t *testing.T) {
+	t.Parallel()
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "a", Labels: map[string]string{"app": "x"}},
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Ports: []corev1.ContainerPort{{Name: "in", ContainerPort: 7}}}}}}
 	other := pod

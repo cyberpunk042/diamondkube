@@ -11,6 +11,7 @@ import (
 )
 
 func TestCalico(t *testing.T) {
+	t.Parallel()
 	ws := []Workload{toolApp("shop", "web", "shop/web:1"), toolApp("wide", "agent", "x/agent:1"), toolApp("cert-manager", "cert-manager", "quay.io/jetstack/cert-manager-controller:v1")}
 	n := newNetwork()
 	n.dns, n.future = []string{"kube-system/kube-dns"}, true
@@ -71,6 +72,7 @@ func TestCalico(t *testing.T) {
 
 // Calico refuses a selector of more than 1024 bytes. No open namespace may get lost because of that.
 func TestCalicoFitsItsSelectors(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		open int
 		fits bool

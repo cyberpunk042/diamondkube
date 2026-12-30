@@ -26,6 +26,7 @@ func linkerdNetwork() *Network {
 }
 
 func TestLinkerdRules(t *testing.T) {
+	t.Parallel()
 	n := linkerdNetwork()
 	n.use("payments", "api", "web", "web mentions it.")
 	by, ps := mesh(t, meshApps(), n, Choices{Mesh: MeshLimit})
@@ -74,6 +75,7 @@ func TestLinkerdRules(t *testing.T) {
 
 // A caller that can't prove who it is needs a door, but only on the port that it uses.
 func TestLinkerdDoors(t *testing.T) {
+	t.Parallel()
 	name := appPolicyName(meshApps()[0])
 	for _, from := range []string{"", "old"} {
 		n := linkerdNetwork()
@@ -121,6 +123,7 @@ func TestLinkerdDoors(t *testing.T) {
 
 // A Server replaces the list of ports where the app speaks first. Losing that would break MySQL.
 func TestLinkerdProtocols(t *testing.T) {
+	t.Parallel()
 	db := meshApps()[0]
 	for _, x := range []struct {
 		app, space, service string
@@ -145,6 +148,7 @@ func TestLinkerdProtocols(t *testing.T) {
 }
 
 func TestLinkerdLinksAndRest(t *testing.T) {
+	t.Parallel()
 	n, ws := linkerdNetwork(), meshApps()
 	links := []Link{{From: "web/Deployment/web", To: ws[0].id(), Port: 9001}, {From: "old/Deployment/old", To: ws[0].id(), Port: 9002}, {From: Anyone, To: ws[0].id(), Port: 9003}}
 	by, ps := mesh(t, ws, n, Choices{Mesh: MeshApp, Links: links})
@@ -186,6 +190,7 @@ func TestLinkerdLinksAndRest(t *testing.T) {
 }
 
 func TestLinkerdForeignRules(t *testing.T) {
+	t.Parallel()
 	o := func(kind, target string, labels map[string]string) unstructured.Unstructured {
 		x := unstructured.Unstructured{Object: map[string]any{"kind": kind, "spec": map[string]any{"targetRef": map[string]any{"kind": target}}}}
 		x.SetNamespace("shop")
@@ -209,6 +214,7 @@ func TestLinkerdForeignRules(t *testing.T) {
 
 // Whoever followed our commands gets no answer without our rules, so they have to stay until that's undone.
 func TestUndoKeepsLinkerdAnswering(t *testing.T) {
+	t.Parallel()
 	server := func(ns string) *unstructured.Unstructured {
 		return linkerdObject(serverGVR, "Server", ns, "x", map[string]any{})
 	}
@@ -237,6 +243,7 @@ func TestUndoKeepsLinkerdAnswering(t *testing.T) {
 }
 
 func TestOutOfLinkerd(t *testing.T) {
+	t.Parallel()
 	ns := func(name, inject string) corev1.Namespace {
 		return corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{linkerdInject: inject}}}
 	}
@@ -256,6 +263,7 @@ func TestOutOfLinkerd(t *testing.T) {
 
 // Every call between apps in the mesh arrives at one port, and every proxy needs its control plane.
 func TestLinkerdNetworkRules(t *testing.T) {
+	t.Parallel()
 	n := linkerdNetwork()
 	n.linkerd.viz = "linkerd-viz"
 	n.use("payments", "api", "web", "web mentions it.")

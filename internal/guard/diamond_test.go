@@ -11,6 +11,7 @@ import (
 )
 
 func TestStandards(t *testing.T) {
+	t.Parallel()
 	app := func(name string, edit func(spec, c map[string]any)) Workload {
 		return Workload{Name: name, Pod: pod(edit)}
 	}
@@ -40,6 +41,7 @@ func TestStandards(t *testing.T) {
 }
 
 func TestDenied(t *testing.T) {
+	t.Parallel()
 	const denyAll = `{podSelector: {}, policyTypes: [Ingress, Egress]}`
 	for _, x := range []struct {
 		name, specs string
@@ -71,6 +73,7 @@ func TestDenied(t *testing.T) {
 }
 
 func TestFacetsAreComplete(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, f := range facets {
 		if seen[f.ID] || f.Title == "" || f.Why == "" || f.Limit < LevelBaseline || f.Goals[0] == "" || f.Goals[1] == "" || f.Goals[2] == "" {

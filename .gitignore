@@ -3,3 +3,6 @@ node_modules/
 /shots/
 /dist/
 /.terraform/
+# Coordination files for parallel sessions. Local only; they are not
+# part of the repository's documentation.
+SESSION-*.md

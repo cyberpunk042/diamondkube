@@ -55,6 +55,12 @@ type Server struct {
 // New returns the HTTP handler. Every API call needs the token, and the exact host.
 func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 	s := &Server{cluster: c, kubeconfig: kubeconfig, token: token, host: host, file: file}
+	return s.routes()
+}
+
+// routes registers every route, then guards it. It takes only the server, so
+// tests can build the same handler without a cluster.
+func (s *Server) routes() http.Handler {
 	files, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err) // the files are built in, so this can't happen
@@ -72,8 +78,9 @@ func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/reach-of", s.api(func(r *http.Request) (any, error) { return s.cluster.ReachOf(r.Context(), r.URL.Query().Get("app")) }))
 	mux.HandleFunc("GET /api/rights", s.api(func(r *http.Request) (any, error) { return s.cluster.Rights(r.Context()) }))
 	mux.HandleFunc("POST /api/rights-audit", s.within(10*time.Minute, func(r *http.Request) (any, error) {
-		v, err := s.cluster.CompareAudit(r.Context(), r.Body)
-		if errors.Is(err, guard.ErrNoLog) {
+		v, err := s.cluster.CompareAudit(r.Context(), cappedBody(r, auditLimit))
+		var tooBig *http.MaxBytesError
+		if errors.Is(err, guard.ErrNoLog) || errors.As(err, &tooBig) {
 			err = badInput{err}
 		}
 		return v, err
@@ -139,13 +146,24 @@ func (s *Server) stopLearning(r *http.Request) (any, error) {
 	var in struct {
 		Forget bool `json:"forget"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := decode(r, &in); err != nil {
 		return nil, badInput{err}
 	}
 	if err := s.cluster.StopLearning(r.Context(), in.Forget); err != nil {
 		return nil, err
 	}
 	return s.learned(r)
+}
+
+// auditLimit bounds one audit log. A day of one can be tens of megabytes; the cap
+// only stops a runaway upload, and CompareAudit reads the log line by line.
+const auditLimit = 256 << 20
+
+// cappedBody bounds a request body so a runaway upload can't be read without end.
+// As with decode, a nil ResponseWriter means the read errors at the cap without
+// closing the connection early: this server only listens on this computer.
+func cappedBody(r *http.Request, limit int64) io.ReadCloser {
+	return http.MaxBytesReader(nil, r.Body, limit)
 }
 
 // guard stops other websites from using this server through the person's browser.
@@ -254,7 +272,7 @@ func (badInput) Is(target error) bool { return target == errInput }
 func (s *Server) plan(r *http.Request) (any, error) {
 	var c guard.Choices
 	if err := decode(r, &c); err != nil {
-		return nil, err
+		return nil, badInput{err}
 	}
 	if err := c.Validate(); err != nil {
 		return nil, badInput{err}
@@ -428,7 +446,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeFixes(r *http.Request) (any, error) {
 	var c guard.Choices
 	if err := decode(r, &c); err != nil {
-		return nil, err
+		return nil, badInput{err}
 	}
 	fixes, err := s.cluster.Fixes(r.Context(), c, &s.runs)
 	if err != nil {
@@ -579,7 +597,7 @@ func (s *Server) export(r *http.Request) (any, error) {
 		Write bool `json:"write"`
 	}
 	if err := decode(r, &in); err != nil {
-		return nil, err
+		return nil, badInput{err}
 	}
 	saved, err := guard.LoadRecord(s.file)
 	if err != nil {

@@ -58,6 +58,7 @@ func apply(t *testing.T, c *Cluster, ctx context.Context, ch Choices) (*Plan, []
 
 // The main promise: what the preview says is what the real cluster does.
 func TestPreviewMatchesCluster(t *testing.T) {
+	t.Parallel()
 	c, ctx := testCluster(t)
 	for _, ch := range []Choices{
 		{Profile: Production, Strictness: Enforce},
@@ -87,6 +88,7 @@ func TestPreviewMatchesCluster(t *testing.T) {
 }
 
 func TestProve(t *testing.T) {
+	t.Parallel()
 	c, ctx := testCluster(t)
 	apply(t, c, ctx, Choices{Profile: Production, Strictness: Enforce})
 	ps, err := c.Prove(ctx)
@@ -116,6 +118,7 @@ func TestProve(t *testing.T) {
 }
 
 func TestUndoAndSafety(t *testing.T) {
+	t.Parallel()
 	c, ctx := testCluster(t)
 	names := func() string {
 		s, err := c.managed(ctx)

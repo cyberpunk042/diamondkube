@@ -38,6 +38,7 @@ func waysNetwork() (*Network, []Workload) {
 }
 
 func TestWaysIn(t *testing.T) {
+	t.Parallel()
 	n, ws := waysNetwork()
 	for _, x := range []struct {
 		door, host string
@@ -90,6 +91,7 @@ func TestWaysIn(t *testing.T) {
 }
 
 func TestWayRefusesNonsense(t *testing.T) {
+	t.Parallel()
 	good := Way{Door: "ingress/traefik", Host: "*.shop.example.com", To: "shop/Deployment/web", Port: 80}
 	if err := good.validate(); err != nil {
 		t.Fatal(err)
@@ -113,6 +115,7 @@ func TestWayRefusesNonsense(t *testing.T) {
 
 // The rules must fit a way in from the start, and let only what lets visitors in reach the app.
 func TestOnlyTheDoorReachesTheApp(t *testing.T) {
+	t.Parallel()
 	for door, want := range map[string]string{"ingress/traefik": `"kubernetes.io/metadata.name":{"operator":"In"`, "ingress/odd": ""} {
 		n, ws := waysNetwork()
 		n.findTools(ws)
@@ -137,6 +140,7 @@ func TestOnlyTheDoorReachesTheApp(t *testing.T) {
 }
 
 func TestFindsWhatLetsVisitorsIn(t *testing.T) {
+	t.Parallel()
 	pod := func(ns, image, gate string, host bool) corev1.Pod {
 		p := corev1.Pod{Spec: corev1.PodSpec{HostNetwork: host, Containers: []corev1.Container{{Image: image}}}}
 		p.Namespace, p.Labels = ns, map[string]string{}
@@ -161,6 +165,7 @@ func TestFindsWhatLetsVisitorsIn(t *testing.T) {
 
 // The tools that took over from ingress-nginx differ in which pods meet the visitors, and how you find them.
 func TestKnowsEachToolThatLetsVisitorsIn(t *testing.T) {
+	t.Parallel()
 	pod := func(ns string, l map[string]string, images ...string) corev1.Pod {
 		p := corev1.Pod{}
 		p.Namespace, p.Labels = ns, l
@@ -197,6 +202,7 @@ func TestKnowsEachToolThatLetsVisitorsIn(t *testing.T) {
 // Traefik's service can be one for inside only, behind a tunnel or your own load balancer. Visitors still
 // have to reach it once it has a route. Its metrics are nobody's business.
 func TestOpensWhatLetsVisitorsIn(t *testing.T) {
+	t.Parallel()
 	for _, routed := range []bool{false, true} {
 		n, ws := waysNetwork()
 		p := corev1.Pod{}

@@ -86,7 +86,7 @@ func start() (*play.Cluster, http.Handler, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	go func() { _ = http.Serve(l, c) }() //nolint:gosec // nobody else can reach it
+	go func() { _ = http.Serve(l, c) }() //nolint:gosec // nobody else can reach it; the browser page is the whole lifetime
 	file := home + "/kubeconfig"
 	if err := os.WriteFile(file, play.Kubeconfig("http://"+l.Addr().String()), 0o600); err != nil {
 		return nil, nil, err

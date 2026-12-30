@@ -123,8 +123,22 @@ func run(args []string) error {
 	}
 	token, host := rand.Text(), l.Addr().String()
 	fmt.Printf("Cluster: %s\nOpen:    http://%s/#%s\n\nThis link gives access to your cluster. Don't share it. Press Ctrl+C to stop.\n", c.Context, host, token)
-	srv := &http.Server{Handler: web.New(c, o.kubeconfig, token, host, file), ReadHeaderTimeout: 10 * time.Second}
-	return srv.Serve(l)
+	// No ReadTimeout or WriteTimeout: apply streams for up to 20 minutes and ask
+	// for up to 10, and a write deadline would cut a long answer off mid-stream.
+	// IdleTimeout only closes connections nobody is using.
+	srv := &http.Server{Handler: web.New(c, o.kubeconfig, token, host, file), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown) // let a change that is running finish, instead of cutting it off
+	}()
+	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // export writes the saved setup to a folder, and says what it did to each file.
@@ -453,8 +467,13 @@ func watch(args []string) error {
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: w, ReadHeaderTimeout: 10 * time.Second}
-		defer srv.Close()
+		srv := &http.Server{Handler: w, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		go func() {
+			<-ctx.Done()
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shutdown)
+		}()
 		go func() { _ = srv.Serve(l) }()
 	}
 	w.Log("Watching " + w.Name)

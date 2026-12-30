@@ -129,7 +129,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		return nil, nil, err
 	}
 	if !k.Ready || !c.policyAPI() {
-		return nil, nil, errors.New("Kyverno isn't ready. See step 2")
+		return nil, nil, errors.New("kyverno isn't ready. See step 2")
 	}
 	if len(p.Choices.SignedPlaces) > 0 && !c.serves(imagePolicyGVR) {
 		return nil, nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
@@ -215,6 +215,8 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
 		// A namespace that we have no rules for any more may be going away, or gone.
+		// A forbidden error there is not a reason to stop: only other
+		// errors in a namespace that isn't going away are.
 		if err := c.put(ctx, x); err != nil && (staying[x.GetNamespace()] || !(apierrors.IsForbidden(err) || spaceGone(err))) {
 			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
@@ -443,7 +445,7 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("Kyverno didn't load %s within a minute", slow)
+			return fmt.Errorf("kyverno didn't load %s within a minute", slow)
 		case <-time.After(300 * time.Millisecond):
 		}
 	}

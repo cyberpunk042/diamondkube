@@ -43,6 +43,7 @@
 //   - cluster.go: Connect, apps, installed tools, and the checks of step 2
 //   - network.go: [Facts], and who needs whom, read from settings, services and webhooks
 //   - tools.go: well-known tools, and connections of theirs that no setting shows
+//   - nirmata.go: the Nirmata Service Agent, recognised in step 2, never driven
 //   - ways.go: gateways and Ingress controllers, and ways in for visitors
 //   - learn.go: listens to the network for days, see package traffic
 //   - reach.go: which app could reach what, and how dangerous each one is

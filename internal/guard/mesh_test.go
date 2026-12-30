@@ -54,6 +54,7 @@ func mesh(t *testing.T, ws []Workload, n *Network, c Choices) (map[string]Namesp
 }
 
 func TestMeshRules(t *testing.T) {
+	t.Parallel()
 	n := meshNetwork()
 	n.use("payments", "api", "web", "web mentions it.")
 	by, ps := mesh(t, meshApps(), n, Choices{Mesh: MeshLimit})
@@ -85,6 +86,7 @@ func TestMeshRules(t *testing.T) {
 
 // A caller that can't prove who it is needs a door, but only on the port that it uses.
 func TestMeshDoors(t *testing.T) {
+	t.Parallel()
 	for _, from := range []string{"", "old"} {
 		n := meshNetwork()
 		n.services["payments/api"] = service("payments", "api", corev1.ServicePort{Port: 80, Protocol: "TCP", TargetPort: intstr.FromString("http")})
@@ -122,6 +124,7 @@ func TestMeshDoors(t *testing.T) {
 }
 
 func TestMeshLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		name           string
 		change         func(*Network, *Choices)
@@ -166,6 +169,7 @@ func TestMeshLeavesOthersAlone(t *testing.T) {
 
 // In ambient mode, calls arrive at port 15008, and health checks from one special address.
 func TestNetworkFitsAmbient(t *testing.T) {
+	t.Parallel()
 	n := meshNetwork()
 	n.use("payments", "api", "web", "web mentions it.")
 	rs, ps := networkFor(meshApps(), Choices{Network: NetworkDeny}, n)
@@ -200,6 +204,7 @@ func TestNetworkFitsAmbient(t *testing.T) {
 }
 
 func TestMeshRoutes(t *testing.T) {
+	t.Parallel()
 	r := virtualService(unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"namespace": "web", "name": "v"}, "spec": map[string]any{
 		"hosts": []any{"shop.example.com", "web"}, "gateways": []any{"door", "mesh", "edge/main"},
 		"http": []any{map[string]any{"route": []any{map[string]any{"destination": map[string]any{"host": "api.payments.svc.cluster.local"}}},
@@ -236,6 +241,7 @@ func TestMeshRoutes(t *testing.T) {
 }
 
 func TestWhoIsInTheMesh(t *testing.T) {
+	t.Parallel()
 	ns := func(name string, l map[string]string) corev1.Namespace {
 		return corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: l}}
 	}
@@ -256,6 +262,7 @@ func TestWhoIsInTheMesh(t *testing.T) {
 
 // Istio's sidecar isn't in the app's own definition, but Kyverno sees it.
 func TestSidecarCountsInThePreview(t *testing.T) {
+	t.Parallel()
 	ws := []Workload{{Namespace: "web", Kind: "Deployment", Name: "web", Selector: map[string]string{"app": "web"}, Pod: map[string]any{"spec": compliantPod()}}}
 	root := int64(0)
 	sidecar := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Labels: map[string]string{"app": "web"}}, Spec: corev1.PodSpec{
@@ -282,6 +289,7 @@ func TestSidecarCountsInThePreview(t *testing.T) {
 
 // App by app, an app only accepts the accounts that need it.
 func TestMeshAppByApp(t *testing.T) {
+	t.Parallel()
 	n, ws := meshNetwork(), meshApps()
 	cron := ws[1]
 	cron.Name, cron.Selector, cron.Labels = "cron", map[string]string{"app": "cron"}, map[string]string{"app": "cron"}

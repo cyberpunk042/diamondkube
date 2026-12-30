@@ -206,17 +206,6 @@ func (m *linkerd) limits(o unstructured.Unstructured) {
 	}
 }
 
-// meshOut returns the namespaces that aren't in the mesh, whichever mesh this is.
-func (n *Network) meshOut() map[string]string {
-	switch {
-	case n.istio != nil:
-		return n.istio.out
-	case n.linkerd != nil:
-		return n.linkerd.out
-	}
-	return nil
-}
-
 // meshName is the mesh that we can work with, or "".
 func (n *Network) meshName() string {
 	switch {

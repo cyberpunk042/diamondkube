@@ -481,7 +481,7 @@ func (c *Cluster) ciliumTook(ctx context.Context, ps []*unstructured.Unstructure
 			return err
 		}
 		if why := refusedByCilium(o); why != "" {
-			return fmt.Errorf("Cilium can't use the rule %s: %s", p.GetName(), why)
+			return fmt.Errorf("cilium can't use the rule %s: %s", p.GetName(), why)
 		}
 	}
 	return nil

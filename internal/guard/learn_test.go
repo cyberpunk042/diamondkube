@@ -24,6 +24,7 @@ func shopApp(kind, name string, ports ...int32) Workload {
 }
 
 func TestLearned(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	ws := []Workload{shopApp("Deployment", "web"), shopApp("Deployment", "api", 8080), shopApp("Deployment", "ledger", 7070, 7071), shopApp("Deployment", "quiet"),
 		shopApp("CronJob", "nightly"), shopApp("CronJob", "yearly"), shopApp("Deployment", "traefik")}
@@ -121,6 +122,7 @@ func TestLearned(t *testing.T) {
 }
 
 func TestAppAt(t *testing.T) {
+	t.Parallel()
 	ws := []Workload{shopApp("Deployment", "api"), shopApp("Deployment", "api-old"), {Namespace: "shop", Kind: "Deployment", Name: "api-blue", Selector: map[string]string{"app": "api", "color": "blue"}}}
 	for _, x := range []struct {
 		s    traffic.Side
@@ -141,6 +143,7 @@ func TestAppAt(t *testing.T) {
 
 // The learner may write its own notes, and nothing else.
 func TestLearnerRights(t *testing.T) {
+	t.Parallel()
 	ps, err := learnerParts("example.com/x@sha256:0", "hubble-relay.kube-system.svc:80")
 	if err != nil {
 		t.Fatal(err)

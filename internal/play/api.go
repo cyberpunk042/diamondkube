@@ -122,12 +122,12 @@ func (c *Cluster) route(p []string, r *http.Request) (a asked, ok bool) {
 // discover says which kinds of objects there are.
 func (c *Cluster) discover(p []string) (any, error) {
 	path := "/" + strings.Join(p, "/")
-	switch {
-	case path == "/version":
+	switch path {
+	case "/version":
 		return object{"major": "1", "minor": "37", "gitVersion": version, "platform": "linux/amd64"}, nil
-	case path == "/healthz" || path == "/readyz" || path == "/livez":
+	case "/healthz", "/readyz", "/livez":
 		return []byte("ok"), nil
-	case path == "/api":
+	case "/api":
 		return metav1.APIVersions{TypeMeta: metav1.TypeMeta{Kind: "APIVersions"}, Versions: []string{"v1"}}, nil
 	}
 	if path == "/openapi/v2" { // kubectl only asks this for several objects in one file

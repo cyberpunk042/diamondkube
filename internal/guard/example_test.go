@@ -45,7 +45,8 @@ func ExamplePlan_digest() {
 		return p.Digest
 	}
 	web := guard.Workload{Namespace: "shop", Kind: "Deployment", Name: "web", Pod: map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "web", "image": "web:1"}}}}}
-	fmt.Println("nothing changed:", digest(web) == digest(web))
+	web2 := guard.Workload{Namespace: "shop", Kind: "Deployment", Name: "web", Pod: map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "web", "image": "web:1"}}}}}
+	fmt.Println("nothing changed:", digest(web) == digest(web2))
 	fmt.Println("one more app:", digest(web) == digest(web, guard.Workload{Namespace: "shop", Kind: "Deployment", Name: "api", Pod: web.Pod}))
 	// Output:
 	// nothing changed: true

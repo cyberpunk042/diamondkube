@@ -3,6 +3,7 @@ package guard
 import "testing"
 
 func TestHeardBy(t *testing.T) {
+	t.Parallel()
 	const receivers = `
 receivers:
 - name: "null"

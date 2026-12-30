@@ -63,6 +63,12 @@ Well-known tools need connections that no setting shows. cert-manager must reach
 
 **To support another tool,** add an entry to `tools`. Often a name, its images and one sentence are enough.
 
+### nirmata.go
+
+[`internal/guard/nirmata.go`](../../internal/guard/nirmata.go)
+
+The Nirmata Service Agent watches Kyverno's reports, asks a language model for a fix, and opens a pull request with it. DiamondKube can't drive one — it needs an account at Nirmata (or your own language model and Git credentials) — but `remediator()` recognises one in step 2, and `agentRunning()` says whether its pods run. Its namespace is left alone.
+
 ### ways.go
 
 [`internal/guard/ways.go`](../../internal/guard/ways.go)

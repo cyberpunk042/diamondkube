@@ -396,7 +396,7 @@ func (c *Cluster) systemWorks(ctx context.Context, before map[string]bool) error
 	}
 	for _, k := range slices.Sorted(maps.Keys(before)) {
 		if ok, exists := now[k]; before[k] && exists && !ok {
-			return fmt.Errorf("Kubernetes no longer gets an answer from the part behind %s", k)
+			return fmt.Errorf("kubernetes no longer gets an answer from the part behind %s", k)
 		}
 	}
 	return c.namesWork(ctx)

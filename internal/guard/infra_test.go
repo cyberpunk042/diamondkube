@@ -51,6 +51,7 @@ func dataShop() ([]Workload, *Network) {
 }
 
 func TestStoresAreFound(t *testing.T) {
+	t.Parallel()
 	ws, n := dataShop()
 	if len(ws) != 8 {
 		t.Fatalf("the two copies are one database: %v", len(ws))
@@ -85,6 +86,7 @@ func TestStoresAreFound(t *testing.T) {
 }
 
 func TestDatabaseRules(t *testing.T) {
+	t.Parallel()
 	ws, n := dataShop()
 	n.appTalks["shop/Cluster/orders"] = "It uses Kubernetes."
 	_, ps := networkFor(ws, Choices{Network: NetworkApp}, n)
@@ -133,6 +135,7 @@ func TestDatabaseRules(t *testing.T) {
 }
 
 func TestStoreImages(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{
 		"postgres:18": "PostgreSQL", "docker.io/bitnami/postgresql:17": "PostgreSQL", "ghcr.io/zalando/spilo-17:4.0-p3": "PostgreSQL", "mcr.microsoft.com/mssql/server:2025-latest": "SQL Server", "acme/server": "",
 		"quay.io/strimzi/kafka:1.0.0-kafka-4.2.0": "Kafka", "quay.io/prometheuscommunity/postgres-exporter": "", "oliver006/redis_exporter": "", "registry.example.com:5000/mirror/mongo@sha256:" + strings.Repeat("a", 64): "MongoDB",
@@ -152,6 +155,7 @@ func TestStoreImages(t *testing.T) {
 }
 
 func TestRunners(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		group  string
 		labels map[string]string
@@ -176,6 +180,7 @@ func TestRunners(t *testing.T) {
 }
 
 func TestStrimziKeepsItsOwnRules(t *testing.T) {
+	t.Parallel()
 	rule := func(change func(o map[string]any)) string {
 		o := map[string]any{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": map[string]any{"name": "k-network-policy-kafka", "namespace": "shop",
 			"ownerReferences": []any{map[string]any{"apiVersion": "kafka.strimzi.io/v1", "kind": "Kafka", "name": "k", "uid": "1"}}},
@@ -211,6 +216,7 @@ func TestStrimziKeepsItsOwnRules(t *testing.T) {
 }
 
 func TestInfrastructureOutside(t *testing.T) {
+	t.Parallel()
 	n := newNetwork()
 	n.services["shop/db"] = corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "shop"}, Spec: corev1.ServiceSpec{ClusterIP: "10.96.0.9", ClusterIPs: []string{"10.96.0.9"}}}
 	n.sites(`{"value":"postgres://shop:p%40ss@pg.example.org/shop"} jdbc:mysql://my.example.org:3307/x mongodb+srv://u:secret@one.abc.mongodb.net/x amqps://q.example.org redis://db.shop:6379 kafka://a.example.org,b.example.org:9095
@@ -227,6 +233,7 @@ func TestInfrastructureOutside(t *testing.T) {
 }
 
 func TestPieces(t *testing.T) {
+	t.Parallel()
 	app := func(name, img string) Workload {
 		l := map[string]string{"app": name}
 		return Workload{Namespace: "shop", Kind: "Deployment", Name: name, Selector: l, Labels: l, Pod: image(img)}
@@ -260,6 +267,7 @@ func TestPieces(t *testing.T) {
 
 // Only the operator's own settings say that a database makes backups. Cut off from their place, they'd fail unnoticed.
 func TestDatabaseWithBackups(t *testing.T) {
+	t.Parallel()
 	for spec, want := range map[string]bool{"instances": false, "backup": true, "plugins": true, "externalClusters": true} {
 		o := unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "orders"}, "spec": map[string]any{spec: []any{"x"}}}}
 		if got := copiesOutside(o); (got != "") != want {
@@ -286,6 +294,7 @@ func TestDatabaseWithBackups(t *testing.T) {
 
 // Settings that no app seems to read count for all of them, so a word in a sentence must not look like a service.
 func TestSentencesAreNoAddresses(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string]bool{
 		`description: "Blocks found already in the buffer cache, so that a read was not necessary"`: false,
 		`(hits in the buffer cache, not the operating system's file system cache)`:                  false,

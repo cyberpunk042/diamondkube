@@ -37,6 +37,7 @@ func unzip(t *testing.T, b []byte) (files map[string]string, runs []string) {
 
 // A downloaded setup, unpacked, must count as an earlier export. Otherwise the next one would refuse to touch it.
 func TestZipIsAnExport(t *testing.T) {
+	t.Parallel()
 	files, err := exportFiles(exportRecord(), "#!/bin/sh\n", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +83,7 @@ func TestZipIsAnExport(t *testing.T) {
 }
 
 func TestZipFixes(t *testing.T) {
+	t.Parallel()
 	b, err := ZipFixes("fixes", []Fix{
 		{Kind: "Deployment", Namespace: "shop", Name: "web", File: "web.yaml", Patch: "spec: {}\n"},
 		{Kind: "Job", Namespace: "shop", Name: "once", File: "once.yaml", Patch: "spec: {}\n"},

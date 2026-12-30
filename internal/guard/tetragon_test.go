@@ -30,6 +30,7 @@ func tracingPlan(t *testing.T, c Choices, seen Seen, ws ...Workload) (*Plan, []*
 
 // Every node loads the policies of all apps, and can only refuse calls in a few of them.
 func TestTetragonSharesPolicies(t *testing.T) {
+	t.Parallel()
 	var ws []Workload
 	for i := range 50 {
 		ws = append(ws, labelled("shop", fmt.Sprintf("app%d", i), map[string]string{"app": fmt.Sprintf("app%d", i)}))
@@ -89,6 +90,7 @@ func objects(ps []*unstructured.Unstructured) (out []any) {
 }
 
 func TestTetragonKnowsItsLimit(t *testing.T) {
+	t.Parallel()
 	var ws []Workload
 	for i := range maxRefusing + 3 {
 		ws = append(ws, labelled(fmt.Sprintf("team%02d", i), "web", map[string]string{"app": "web"}))
@@ -115,6 +117,7 @@ func TestTetragonKnowsItsLimit(t *testing.T) {
 
 // Nothing in a policy that only watches may be able to stop anything.
 func TestTetragonOnlyWatches(t *testing.T) {
+	t.Parallel()
 	_, ps := tracingPlan(t, Choices{Runtime: RuntimeWatch}, nil, labelled("shop", "web", map[string]string{"app": "web"}))
 	if len(ps) != 2 {
 		t.Fatalf("%d policies", len(ps))
@@ -137,6 +140,7 @@ const tetragonLog = `{"process_exec":{"process":{"binary":"/bin/sh"}}, "time":"2
 {"cut off`
 
 func TestReadsTetragonsEvents(t *testing.T) {
+	t.Parallel()
 	l, err := readTetragon([]byte(tetragonLog), func(id string) Workload {
 		if id == "4004e44cc003c7f93b5d5f941eacb188143a576653ea1bdd61fc730e35cdc951" {
 			return Workload{Namespace: "pay", Kind: "Deployment", Name: "api"}
@@ -165,6 +169,7 @@ func TestReadsTetragonsEvents(t *testing.T) {
 }
 
 func TestTetragonWritesItsLog(t *testing.T) {
+	t.Parallel()
 	const kprobe = `{"event_set":["PROCESS_KPROBE"]}`
 	for _, x := range []struct {
 		allow, deny, file string
@@ -184,6 +189,7 @@ func TestTetragonWritesItsLog(t *testing.T) {
 
 // The cluster takes a policy that Tetragon can't load. That must never look like protection.
 func TestTetragonSaysWhatItLoaded(t *testing.T) {
+	t.Parallel()
 	policy := func(name string) *unstructured.Unstructured {
 		o := &unstructured.Unstructured{Object: map[string]any{}}
 		o.SetNamespace("shop")
@@ -212,6 +218,7 @@ func TestTetragonSaysWhatItLoaded(t *testing.T) {
 }
 
 func TestCheckComparesTetragonsApps(t *testing.T) {
+	t.Parallel()
 	web, db := labelled("shop", "web", map[string]string{"app": "web"}), labelled("shop", "db", map[string]string{"app": "db"})
 	c := Choices{Runtime: RuntimeBlock}
 	_, ps := tracingPlan(t, c, nil, web)

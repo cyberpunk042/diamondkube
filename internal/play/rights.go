@@ -27,7 +27,7 @@ func (c *Cluster) mayNot(a asked, found bool, r *http.Request) error {
 	if c.may(who, verb, a.Group, what, a.ns) {
 		return nil
 	}
-	return apierrors.NewForbidden(a.GroupResource(), a.name, fmt.Errorf("User %q cannot %s resource %q in API group %q", who, verb, what, a.Group))
+	return apierrors.NewForbidden(a.GroupResource(), a.name, fmt.Errorf("user %q cannot %s resource %q in API group %q", who, verb, what, a.Group))
 }
 
 // may tells whether an account has a permission, from the roles that it's bound to.

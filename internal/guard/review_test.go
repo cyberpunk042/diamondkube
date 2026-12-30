@@ -13,6 +13,7 @@ import (
 )
 
 func TestLoosens(t *testing.T) {
+	t.Parallel()
 	for text, want := range map[string][2]bool{
 		`{ingress: [{}]}`: {true, false},
 		`{policyTypes: [Ingress], ingress: [{from: [{namespaceSelector: {}}]}]}`:                                                 {true, false},
@@ -54,6 +55,7 @@ func testRecord(t *testing.T, ws []Workload, c Choices) (*Record, *Plan) {
 }
 
 func TestRecordFile(t *testing.T) {
+	t.Parallel()
 	w := Workload{Namespace: "shop", Kind: "Deployment", Name: "web", Selector: map[string]string{"app": "web"}, Pod: map[string]any{"spec": compliantPod()}}
 	r, _ := testRecord(t, []Workload{w}, Choices{Profile: Production, Strictness: Enforce, Runtime: RuntimeBlock, Network: NetworkSeparate, Images: ImagesKnown})
 	path := filepath.Join(t.TempDir(), "diamondkube.yaml")
@@ -101,6 +103,7 @@ func TestRecordFile(t *testing.T) {
 }
 
 func TestReviewApps(t *testing.T) {
+	t.Parallel()
 	app := func(ns, name string, change func(spec, container map[string]any)) Workload {
 		spec := compliantPod()
 		c := spec["containers"].([]any)[0].(map[string]any)
@@ -147,6 +150,7 @@ func TestReviewApps(t *testing.T) {
 }
 
 func TestDiff(t *testing.T) {
+	t.Parallel()
 	a := map[string]any{"n": int64(1), "l": []any{"x"}, "gone": true}
 	b := map[string]any{"n": float64(1), "l": []any{"x", "y"}, "new": "v"}
 	got := strings.Join(diff("spec", a, b), "\n")
@@ -166,6 +170,7 @@ func TestDiff(t *testing.T) {
 }
 
 func TestOwnNamespaceIsNoNews(t *testing.T) {
+	t.Parallel()
 	p := &Plan{policies: []*unstructured.Unstructured{denyAll(WatcherSpace, true)}}
 	for _, x := range []struct {
 		ws   []Workload

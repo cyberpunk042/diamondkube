@@ -81,6 +81,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`assist_test.go`](../../internal/assist/assist_test.go) | Secrets stay here, nothing goes out unseen, and a model that obeys an attacker can't get a command or a link onto the screen |
 | [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
+| [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502 |
 
 ## Examples
 
@@ -146,6 +147,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`export_cluster_test.go`](../../internal/guard/export_cluster_test.go) | Removes everything, and brings it back from the exported files alone |
 | [`watch_cluster_test.go`](../../internal/guard/watch_cluster_test.go) | A deleted rule and a blocked shell each give exactly one message, also after a restart |
 | [`nodes_cluster_test.go`](../../internal/guard/nodes_cluster_test.go) | Stops nodes with Docker while apps call each other and attacks go on. No door opens, and no app stops |
+| [`nirmata_cluster_test.go`](../../internal/guard/nirmata_cluster_test.go) | Step 2 recognises a Nirmata Service Agent by its Remediator kind, and stays quiet without one |
 | [`size_cluster_test.go`](../../internal/guard/size_cluster_test.go) | 2,000 apps on 200 pretend nodes: how long everything takes, and that closing and opening all of it works |
 
 ## The code itself

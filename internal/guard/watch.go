@@ -585,7 +585,7 @@ func (w *Watcher) deliver(ctx context.Context) {
 			}
 			err := s.Send(ctx, *m)
 			p := (*mail.Problem)(nil)
-			if err != nil && !(errors.As(err, &p) && p.Useless) {
+			if err != nil && (!errors.As(err, &p) || !p.Useless) {
 				x.next = min(max(2*x.next, 15*time.Second), 10*time.Minute)
 				pause := x.next
 				if p != nil {

@@ -1,0 +1,51 @@
+version: "2"
+
+# Lints that find real bugs, not style. The codebase is plain Go on
+# purpose: no generated code is checked, and the doc-comment rules are
+# enforced separately by docs_test.go.
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    errcheck:
+      # Closing a response body, a stream, or a temp file is best-effort
+      # cleanup: a Close error there can't change the answer already sent.
+      # This is the convention golangci-lint itself ships with.
+      # errcheck matches exclude-functions against the full type, so the
+      # generic stream and the two libraries need their whole paths.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*net.Conn).Close
+        - (*os.Root).Close
+        - (*github.com/anthropics/anthropic-sdk-go/v2/packages/ssestream.Stream[github.com/anthropics/anthropic-sdk-go/v2.BetaRawMessageStreamEventUnion]).Close
+        - (*github.com/gorilla/websocket.Conn).Close
+        - (*google.golang.org/grpc.ClientConn).Close
+        - os.Remove
+        - fmt.Fprint
+        - fmt.Fprintf
+        - (*os.File).Close
+    staticcheck:
+      checks:
+        - all
+        - '-ST1005'
+        - '-QF1001'
+        - '-QF1002'
+  exclusions:
+    # ui/node_modules is not our code: some dependencies bundle Go source
+    # (for example flatted), which the Go tool ignores but a ./... lint
+    # would otherwise check. Skip it, and the sibling worktrees.
+    paths:
+      - ui/node_modules
+      - .worktrees
+    # The pretended cluster and the browser demo intentionally return
+    # errors they never surface; the comments on those lines say why.
+    rules:
+      - path: internal/play/.*
+        text: "Error return values of .*.ReadFile.* are not checked"
+      - path: cmd/demo/.*
+        text: "Error return values of .*.Serve.* are not checked"

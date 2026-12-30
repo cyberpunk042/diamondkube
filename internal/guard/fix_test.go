@@ -12,6 +12,7 @@ import (
 )
 
 func TestWrittenTo(t *testing.T) {
+	t.Parallel()
 	// The image has files in these folders.
 	old := func(dir string) bool {
 		for _, f := range []string{"/app/app.py", "/etc/nginx/nginx.conf", "/var/lib/dpkg/status", "/usr/bin/python"} {
@@ -50,6 +51,7 @@ func TestWrittenTo(t *testing.T) {
 }
 
 func TestListensLow(t *testing.T) {
+	t.Parallel()
 	line := func(port, state string) string {
 		return "  sl  local_address rem_address   st\n   0: 00000000:" + port + " 00000000:0000 " + state + " 00000000:00000000\n"
 	}
@@ -74,6 +76,7 @@ func brokenBy(t *testing.T, w Workload) []Finding {
 }
 
 func TestWriteFix(t *testing.T) {
+	t.Parallel()
 	const day = 24 * time.Hour
 	digest := "sha256:" + strings.Repeat("a", 64)
 	watched := func(l looked) evidence {
@@ -180,6 +183,7 @@ func sameSet(a, b []string) bool {
 }
 
 func TestSaveFixes(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "fixes")
 	x := []Fix{{File: "a.yaml", Patch: "# one\na: 1\n"}, {File: "none.yaml"}}
 	save := func(want string) {
