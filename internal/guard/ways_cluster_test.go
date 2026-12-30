@@ -73,9 +73,7 @@ func TestWaysOnTheCluster(t *testing.T) {
 	}
 	open := func(address, host string) bool { return strings.Contains(visit(address, host), "open-for-business") }
 	const direct, host = "shop.ways-shop.svc.cluster.local", "shop.example.com"
-	if !open(direct, host) {
-		t.Fatal("before, everyone should reach the shop: " + visit(direct, host))
-	}
+	eventually(t, "before, everyone reaches the shop", func() (bool, string) { return open(direct, host), visit(direct, host) })
 
 	reader := readOnly(t, c)
 	for _, d := range doors {

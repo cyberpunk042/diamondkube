@@ -132,9 +132,7 @@ func TestArgoOnTheCluster(t *testing.T) {
 		}
 		return out == "yes"
 	}
-	if !reaches("kyverno", "outsider", stranger, "9000") {
-		t.Fatal("before, everyone should get in")
-	}
+	eventually(t, "before, everyone gets in", func() (bool, string) { return reaches("kyverno", "outsider", stranger, "9000"), "no answer" })
 	if reaches("argocd", "stranger", "argocd-redis", "6379") {
 		t.Fatal("Argo CD's own rule should keep others away from Redis")
 	}

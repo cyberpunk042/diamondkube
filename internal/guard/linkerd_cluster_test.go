@@ -179,9 +179,9 @@ func TestLinkerdOnTheCluster(t *testing.T) {
 		return strings.Contains(r.out, " 404 ") || strings.Contains(r.out, " 200 ") || strings.Contains(r.out, "welcome")
 	}
 	ip := func(app string) string { _, ip := in("payments", app); return ip }
-	if !asks("mesh-other", "other", "checkout-api.payments", "8080") || !asks("mesh-plain", "old", ip("mesh-ledger"), "9001") || !asks("payments", "mesh-ledger", "mesh-db", "3306") {
-		t.Fatal("before our rules, everyone can call everyone")
-	}
+	eventually(t, "before our rules, everyone can call everyone", func() (bool, string) {
+		return asks("mesh-other", "other", "checkout-api.payments", "8080") && asks("mesh-plain", "old", ip("mesh-ledger"), "9001") && asks("payments", "mesh-ledger", "mesh-db", "3306"), "no answer"
+	})
 	calls := func() {
 		t.Helper()
 		for _, x := range [][4]string{{"frontend", "storefront", "checkout-api.payments", "8080"}, {"mesh-plain", "old", "mesh-ledger.payments", "80"}, {"payments", "mesh-ledger", "mesh-db", "3306"}} {
