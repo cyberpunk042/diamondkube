@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - run: test -z "$(gofmt -l .)"
+      - run: go mod tidy -diff && go mod verify
       - run: go vet ./... && go vet -tags cluster ./...
       - name: Static analysis with golangci-lint
         uses: golangci/golangci-lint-action@8f25b365ccfb0031033010d663245469e2b1e7f7 # v10.0.0
@@ -43,6 +44,11 @@ jobs:
       # stops matching them, which is how it used to rot silently.
       - name: The lint config really covers the page's scripts
         run: ./ui/node_modules/.bin/eslint --print-config internal/web/static/app.js | grep -q '"no-undef"'
+      # Scripts are part of the product: the release tries them on real systems.
+      - name: Shell scripts, no unchecked word splitting
+        run: |
+          if ! command -v shellcheck > /dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; fi
+          shellcheck demo/*.sh release/*.sh internal/guard/kev.sh
       - name: The documentation's diagrams match their source, and its links work
         run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 

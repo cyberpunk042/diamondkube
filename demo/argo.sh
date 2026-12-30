@@ -7,7 +7,9 @@ manifest=$(curl -fsSL --retry 5 --retry-delay 3 https://raw.githubusercontent.co
 # Docker Hub, which Google copies too. So we take that one, and give it the name that Argo CD asks for.
 node=${KIND_NODE:-diamondkube-control-plane}
 if docker inspect "$node" > /dev/null 2>&1; then
-  for image in $(sed -n 's/^ *image: //p' <<< "$manifest" | sort -u); do
+  images=$(sed -n 's/^ *image: //p' <<< "$manifest" | sort -u)
+  while IFS= read -r image; do
+    [ -n "$image" ] || continue
     for try in 1 2 3 4 5 6; do
       docker exec "$node" crictl pull "$image" && break
       copy=${image/#public.ecr.aws\/docker\//mirror.gcr.io/}
@@ -15,7 +17,7 @@ if docker inspect "$node" > /dev/null 2>&1; then
       if [ "$try" = 6 ]; then exit 1; fi
       sleep 10
     done
-  done
+  done <<< "$images"
   manifest=${manifest//imagePullPolicy: Always/imagePullPolicy: IfNotPresent} # they're here now, so it needn't ask again
 fi
 kubectl create namespace argocd

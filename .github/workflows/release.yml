@@ -52,7 +52,9 @@ jobs:
           - {os: ubuntu-24.04, file: linux_amd64.tar.gz}
           - {os: ubuntu-24.04-arm, file: linux_arm64.tar.gz}
           - {os: macos-15, file: darwin_arm64.tar.gz}
+          - {os: macos-13, file: darwin_amd64.tar.gz}
           - {os: windows-2025, file: windows_amd64.zip}
+          - {os: windows-11-arm, file: windows_arm64.zip}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

@@ -15,7 +15,7 @@ soon() { for _ in $(seq 100); do "$@" && return; sleep 0.2; done; return 1; }
 
 "$program" version | tee version.txt
 [ -z "$version" ] || grep -q "^DiamondKube $version " version.txt || fail "it should be $version"
-./demo$exe -kubeconfig config > demo.txt 2>&1 &
+./demo"$exe" -kubeconfig config > demo.txt 2>&1 &
 running+=($!)
 soon test -s config || fail "the pretend cluster didn't start"
 

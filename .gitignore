@@ -3,6 +3,13 @@ node_modules/
 /shots/
 /dist/
 /.terraform/
+# Local values and state. The cloud docs invite terraform.tfvars, and
+# committing one could carry a credential-adjacent setting.
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+**/.terraform/
 # Coordination files for parallel sessions. Local only; they are not
 # part of the repository's documentation.
 SESSION-*.md
