@@ -139,6 +139,9 @@ func Senders(get func(name string) (string, error)) ([]Sender, error) {
 		return nil, errors.New("resend-key has characters that a key can't have")
 	}
 	if at := v["resend-url"]; at != "" {
+		// The key is sent as a bearer token to this address, so it is
+		// operator-chosen trust: only an https address outside this
+		// computer's own network (or plain http to a private one).
 		if err := safe(at); err != nil {
 			return nil, fmt.Errorf("resend-url: %w", err)
 		}

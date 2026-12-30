@@ -31,6 +31,9 @@ jobs:
       # play 74.3%, alert 84.6%, assist 89.1%, traffic 88.6%). Ratchets, not
       # targets: a drop below means a test was lost. cmd/demo and
       # internal/traffic/hubble are excluded: generated or browser-only code.
+      # The guard floor measures the non-cluster build only: behaviours that
+      # need a real cluster run in the cluster jobs below and are not counted
+      # here — their coverage is out-of-band, not missing.
       - name: Tests, with coverage floors
         run: |
           go test -race -count=1 -coverprofile=coverage.out ./...

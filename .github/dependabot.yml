@@ -1,0 +1,15 @@
+# Updates for the pinned action references in the workflows.
+# Go dependencies are pinned deliberately and only govulncheck
+# forces a bump (see ci.yml); no gomod ecosystem entry.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+    groups:
+      actions:
+        patterns:
+          - "*"

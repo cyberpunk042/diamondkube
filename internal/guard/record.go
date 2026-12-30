@@ -159,7 +159,7 @@ func (r *Record) Save(path string) error {
 	}
 	defer os.Remove(t.Name())
 	_, err = t.WriteString(recordHeader + string(b))
-	if err = errors.Join(err, t.Chmod(0o644), t.Close()); err != nil {
+	if err = errors.Join(err, t.Chmod(0o600), t.Close()); err != nil { // the saved setup can name a cluster; only the owner reads it
 		return err
 	}
 	return os.Rename(t.Name(), path)

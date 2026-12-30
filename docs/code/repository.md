@@ -125,6 +125,8 @@ The folders in `deploy/cloud` make a small, throwaway EKS, GKE or AKS cluster fo
 
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every push. Each job makes a cluster of its own with real tools, and throws it away. [The page about the pipeline](pipelines.md) explains every job, how the image is published, and what to do when a job fails.
 
+[`.github/dependabot.yml`](../../.github/dependabot.yml) opens a weekly pull request when a pinned GitHub Action has a newer version. It is the only ecosystem it tracks: Go dependencies stay pinned, and `govulncheck` is what forces a bump.
+
 ## Files at the top
 
 | File | What it is |

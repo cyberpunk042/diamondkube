@@ -114,7 +114,7 @@ diamondkube watch -test
 diamondkube watch
 ```
 
-For email, set `DIAMONDKUBE_RESEND_KEY`, `DIAMONDKUBE_EMAIL_FROM` and `DIAMONDKUBE_EMAIL_TO` instead.
+For email, set `DIAMONDKUBE_RESEND_KEY`, `DIAMONDKUBE_EMAIL_FROM` and `DIAMONDKUBE_EMAIL_TO` instead. The default sending address is `https://api.resend.com/emails`. `DIAMONDKUBE_RESEND_URL` replaces it, for a Resend-compatible service of your own: the key is sent as a bearer token to that address, so it must be one you trust. Plain `http://` is only accepted on your own network.
 
 ### Its image
 
