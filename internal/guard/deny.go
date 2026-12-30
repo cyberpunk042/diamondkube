@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -66,16 +67,13 @@ var (
 	ending  = regexp.MustCompile(`^[a-z]{2,}$`)
 )
 
-// sites finds web addresses outside the cluster in some text. It leaves out the usual port, 443.
+// sites finds addresses outside the cluster in some text: of websites, and of databases that someone else runs.
+// It leaves out the usual port, 443.
 func (n *Network) sites(text, ns string) {
+	var found []string
 	for _, m := range website.FindAllStringSubmatch(text, -1) {
 		host := strings.ToLower(strings.TrimRight(m[1], ".-"))
-		parts := strings.Split(host, ".")
-		last := parts[len(parts)-1]
-		if len(parts) < 2 || !ending.MatchString(last) { // a name in the cluster, or a plain address
-			continue
-		}
-		if _, inside := n.services[parts[1]+"/"+parts[0]]; inside || slices.Contains([]string{"local", "svc", "internal", "localhost", "test", "example"}, last) {
+		if !n.isOutside(host, false) {
 			continue
 		}
 		if at := m[2]; at != "" && at != ":443" {
@@ -83,10 +81,31 @@ func (n *Network) sites(text, ns string) {
 		} else if at == "" && strings.HasPrefix(m[0], "http:") {
 			host += ":80"
 		}
-		if !slices.Contains(n.outside[ns], host) {
-			n.outside[ns] = append(n.outside[ns], host)
+		found = append(found, host)
+	}
+	for _, a := range n.awayIn(text) {
+		found = append(found, a.site)
+	}
+	for _, s := range found {
+		if !slices.Contains(n.outside[ns], s) {
+			n.outside[ns] = append(n.outside[ns], s)
 		}
 	}
+}
+
+// isOutside tells whether a name or address is one outside the cluster. A database can also be at a plain
+// address, or at a name that only a company's own network knows.
+func (n *Network) isOutside(host string, data bool) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return data && !ip.IsLoopback() && !ip.IsUnspecified() && !slices.ContainsFunc(slices.Collect(maps.Values(n.services)), func(s corev1.Service) bool { return s.Spec.ClusterIP == host })
+	}
+	parts := strings.Split(host, ".")
+	last := parts[len(parts)-1]
+	if len(parts) < 2 || !ending.MatchString(last) { // a name in the cluster
+		return false
+	}
+	_, inside := n.services[parts[1]+"/"+parts[0]]
+	return !inside && !slices.Contains([]string{"local", "svc", "localhost", "test", "example"}, last) && (last != "internal" || data && !strings.HasSuffix(host, "docker.internal"))
 }
 
 // denyFacts reads what only "deny by default" needs.

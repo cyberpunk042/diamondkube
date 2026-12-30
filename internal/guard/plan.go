@@ -212,9 +212,10 @@ type Plan struct {
 	Network []NamespaceNetwork `json:"network"`
 	Mesh    []NamespaceMesh    `json:"mesh"`
 	System  []SystemSpace      `json:"system"`
-	Links   []LinkState        `json:"links"` // the connections you opened, and how they work out
-	Ways    []WayState         `json:"ways"`  // the ways in for visitors, and how they work out
-	Doors   []Door             `json:"doors"` // what can let visitors in
+	Pieces  []Piece            `json:"pieces"` // of infrastructure, and who uses them
+	Links   []LinkState        `json:"links"`  // the connections you opened, and how they work out
+	Ways    []WayState         `json:"ways"`   // the ways in for visitors, and how they work out
+	Doors   []Door             `json:"doors"`  // what can let visitors in
 	// Kubernetes lists the addresses that our network rules allow for it. It's empty if they follow it by themselves.
 	Kubernetes []string `json:"kubernetes,omitempty"`
 	// Exceptions are those that are valid now. Expired ones no longer count.
@@ -446,7 +447,10 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	} else {
 		p.Mesh = []NamespaceMesh{}
 	}
-	p.Links = p.linkStates(ws, f.Network)
+	p.Links, p.Pieces = p.linkStates(ws, f.Network), []Piece{}
+	if f.Network != nil {
+		p.Pieces = append(p.Pieces, f.Network.pieces...)
+	}
 	p.Ways, p.Doors = []WayState{}, []Door{}
 	if f.Network != nil { // last, so that nobody can come in before the rules are there
 		ps, p.Ways = f.Network.waysFor(c.Ways, ws)

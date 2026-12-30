@@ -432,6 +432,10 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 			case cloudPolicy:
 				return ns + ": nobody asks for the cloud's credentials", spaces[ns]
 			}
+			if x, ok := strings.CutPrefix(name, familyPrefix); ok {
+				x = strings.TrimSuffix(strings.TrimSuffix(x, "-in"), "-out")
+				return ns + ": the copies of the database " + x + " can reach each other", spaces[ns]
+			}
 			if x, ok := strings.CutPrefix(name, systemPrefix); ok {
 				return ns + ": " + x + " can reach what it needs", true
 			}

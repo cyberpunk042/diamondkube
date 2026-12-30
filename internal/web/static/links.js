@@ -69,6 +69,33 @@ function links() {
       ${sites.map(([k, s]) => `<li class="py-2.5 flex flex-wrap items-center justify-between gap-2"><span class="text-sm text-slate-100 min-w-0 break-all">${esc(appOf(k))} → ${esc(s)}${lostWhy(k, s) ? ` <span class="text-amber-200">This doesn’t work now. ${esc(lostWhy(k, s))}</span>` : ''}</span><button data-do="site" data-ns="${esc(k)}" data-site="${esc(s)}" class="btn-soft !py-1.5">Close it</button></li>`).join('')}</ul>` : ''}</div>` + learned() + seen();
 }
 
+// What the apps stand on: where each piece runs, who uses it, and who else might.
+function infrastructure() {
+  const p = state.plan, c = state.choices, byApp = c.network === 'App' || c.mesh === 'App';
+  if (!p.pieces?.length || !linkable()) return '';
+  const use = (x, id, on) => `<button data-do="pieceUse" data-from="${esc(id)}" data-to="${esc(x.id)}" aria-label="${on ? 'Stop allowing' : 'Allow'} ${esc(appOf(id))} to use ${esc(x.name)}" class="btn-soft !py-1.5 max-w-full break-all">${on ? '✕' : '+'} ${esc(appOf(id))}</button>`;
+  const who = (x, none) => x.users.length ? `<ul class="mt-2 text-sm text-slate-300 list-disc pl-5">${x.users.map(u => `<li><span class="text-slate-100">${esc(appOf(u.app))} uses it.</span> <span class="text-slate-400">${esc(u.why)}</span></li>`).join('')}</ul>` : none;
+  const notes = x => x.notes.map(n => `<p class="text-sm text-slate-400 mt-2">${esc(n)}</p>`).join('');
+  const inside = x => {
+    const mine = [...new Set((c.links || []).filter(l => l.to === x.id && !x.users.some(u => u.app === l.from)).map(l => l.from))], maybe = byApp ? x.maybe.filter(id => !mine.includes(id)) : [];
+    return `${x.public ? `<p class="text-sm text-amber-200 mt-2">The service ${esc(x.public)} opens it to the outside, so our rules leave it open too. If nobody out there needs it, make that service a ClusterIP.</p>` : ''}
+      ${who(x, mine.length ? '' : `<p class="text-sm ${byApp ? 'text-amber-200' : 'text-slate-400'} mt-2">We couldn’t see which app uses it.${byApp ? ' Until you say so, every app would be cut off from it.' : ''}</p>`)}${notes(x)}
+      ${mine.length ? `<p class="text-sm text-slate-300 mt-3">You allowed these:</p><div class="flex flex-wrap gap-2 mt-2">${mine.map(id => use(x, id, true)).join('')}</div>` : ''}
+      ${maybe.length ? `<p class="text-sm text-slate-300 mt-3">These apps read a Secret, so one of them could use it too. Pick those that do:</p><div class="flex flex-wrap gap-2 mt-2">${maybe.map(id => use(x, id, false)).join('')}</div>` : ''}
+      <button data-do="pieceFor" data-to="${esc(x.id)}" class="btn-soft mt-3">Open it for another app</button>`;
+  };
+  const outside = x => `${who(x, '<p class="text-sm text-slate-400 mt-2">A config map mentions it, and we couldn’t see which app reads that.</p>')}
+    ${denies() && x.users.length ? p.byName || /^[\d.:]+$/.test(x.id) ? `<p class="text-sm text-slate-300 mt-3">Let only these connect to it:</p><div class="flex flex-wrap gap-2 mt-2">${x.users.map(u => `<button data-do="site" data-ns="${esc(u.app)}" data-site="${esc(x.id)}" class="btn-soft !py-1.5 max-w-full break-all">${sitesAt(u.app).includes(x.id) ? '✕' : '+'} ${esc(appOf(u.app))}</button>`).join('')}</div>`
+      : `<p class="text-sm text-amber-200 mt-3">It would be cut off. ${esc(p.byNameWhy || '')} So open its address instead: pick “A place outside the cluster” under “Open a connection”.</p>` : ''}`;
+  const row = x => `<li class="py-4"><div class="flex flex-wrap items-center gap-2"><span class="font-mono text-sm text-cyan-300 break-all">${esc(x.where === 'outside' ? x.name : appOf(x.id))}</span>${chip('grey', x.product)}${x.runner ? chip('grey', 'Run by ' + x.runner) : ''}${x.public && x.ports.length ? chip('red', 'Open outside the cluster') : ''}</div>${x.where === 'outside' ? outside(x) : inside(x)}</li>`;
+  const data = p.pieces.filter(x => x.ports.length), here = data.filter(x => x.where !== 'outside'), away = data.filter(x => x.where === 'outside'), tools = p.pieces.filter(x => !x.ports.length);
+  return `<div class="panel p-5 mb-5" id="infrastructure"><h3 class="font-semibold">Your infrastructure</h3>
+    <p class="text-sm text-slate-400 mt-1">What your apps stand on. We recognise it by its images, and by addresses in your apps’ settings. An address in a Secret stays hidden from us: we never read those, and only see which app reads which one.</p>
+    ${here.length ? `<h4 class="label mt-5">Databases, queues and storage in the cluster</h4><ul class="divide-y divide-slate-800">${here.map(row).join('')}</ul>` : ''}
+    ${away.length ? `<h4 class="label mt-5">Outside the cluster</h4><ul class="divide-y divide-slate-800">${away.map(row).join('')}</ul>` : ''}
+    ${tools.length ? `<h4 class="label mt-5">Tools</h4><p class="text-sm text-slate-400 mt-1">These keep what they need. “Connections” below shows what stays open for them.</p><ul class="mt-2 text-sm text-slate-300 list-disc pl-5">${Object.entries(Object.groupBy(tools, x => x.kind)).map(([k, l]) => `<li><span class="text-slate-100">${esc(k)}:</span> <span class="text-slate-400">${esc([...new Set(l.map(x => x.product))].join(', '))}</span></li>`).join('')}</ul>` : ''}</div>`;
+}
+
 // Why a website that you allowed doesn't work now, or ''.
 const lostWhy = (k, s) => state.plan.network.flatMap(n => n.lost || []).find(l => l.for === k && l.site === s)?.why || '';
 
@@ -98,6 +125,15 @@ function setLinks(l, what = 'links') {
 }
 
 const LINK_ACTIONS = {
+  pieceUse: d => {
+    const x = state.plan.pieces.find(x => x.id === d.to), mine = state.choices.links || [], theirs = l => l.from === d.from && l.to === d.to;
+    setLinks(mine.some(theirs) ? mine.filter(l => !theirs(l)) : [...mine, ...x.ports.map(port => ({ from: d.from, to: d.to, port }))]);
+  },
+  pieceFor: d => {
+    live.to = d.to; live.from = ''; live.port = String(state.plan.pieces.find(x => x.id === d.to).ports[0]); render();
+    const from = document.querySelector('[name="link-from"]');
+    from.scrollIntoView({ block: 'center' }); from.focus();
+  },
   look: () => run('Looking at open connections…', async () => { live.found = await call('live', {}); }),
   link: d => {
     const l = { from: d.from, to: d.to, port: +d.port, ...d.seen && { seen: true } }, mine = state.choices.links || [];

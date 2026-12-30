@@ -700,8 +700,8 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 			r.Already = true
 		case m.encryption[ns] != "":
 			r.EncryptWhy = m.encryption[ns]
-		case n.shared[""] != "" || n.shared[ns] != "":
-			r.EncryptWhy = n.shared[""] + n.shared[ns] + " We can't tell whether that's in the mesh."
+		case n.shared[""] != "" || n.shared[ns] != "" || n.run[ns] != "":
+			r.EncryptWhy = n.shared[""] + cmp.Or(n.shared[ns], n.run[ns]) + " We can't tell whether that's in the mesh."
 		case metrics != nil && slices.ContainsFunc(metrics.From, func(s string) bool { return m.out[s] != "" }):
 			r.EncryptWhy = metrics.Why + " What collects them isn't in the mesh, so it would be refused."
 		}
@@ -768,7 +768,7 @@ func meshFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstruct
 		}
 
 		// A connection that you opened also gets in where someone else requires encryption: you asked for it.
-		mine := linksInto(ns, c.Links, byID)
+		mine := linksInto(ns, n.opened(c.Links), byID)
 		for _, l := range mine {
 			if !m.proves(l, byID) {
 				i := slices.IndexFunc(ws, func(w Workload) bool { return w.id() == l.To })

@@ -48,6 +48,7 @@ const (
 // nodeTool is a tool that works on the nodes themselves.
 type nodeTool struct {
 	name string
+	kind string // of infrastructure
 	// main recognises it. One that ends in "/" or "-" is the start of all its images.
 	main []string
 	// may lists the most it can be allowed. It only gets what it breaks today, or needs later.
@@ -62,29 +63,29 @@ var (
 	onNodes   = []string{"no-privileged", "no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}
 	onlyReads = []string{"no-host-files", "no-root", "no-privilege-gain", "read-only-files"}
 	nodeTools = []nodeTool{
-		{name: "Longhorn", main: []string{"longhornio/", "mirrored-longhornio-"}, may: onDisks,
+		{name: "Longhorn", kind: storage, main: []string{"longhornio/", "mirrored-longhornio-"}, may: onDisks,
 			why:   "Longhorn manages the disks of your nodes and mounts your volumes.",
 			later: map[string][]string{"longhorn-service-account": onDisks}},
-		{name: "Rook", main: []string{"rook/ceph", "ceph/ceph", "cephcsi/cephcsi"}, may: onNodes, why: "Rook runs Ceph on the disks of your nodes and mounts your volumes."},
-		{name: "OpenEBS", main: []string{"openebs/"}, may: onNodes, why: "OpenEBS manages the disks of your nodes and mounts your volumes."},
-		{name: "Tigera Operator", main: []string{"tigera/operator", "calico/operator"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It installs Calico, so it has to work before there is a network."},
-		{name: "Calico", main: []string{"calico/", "mirrored-calico-"}, may: onNodes, why: "Calico is your cluster's network, and sets it up on each node."},
-		{name: "Tetragon", main: []string{"cilium/tetragon", "cilium/tetragon-", "cilium/hubble-export-stdout"}, may: onNodes, why: "Tetragon watches and limits running apps from inside each node."},
-		{name: "Cilium", main: []string{"cilium/"}, may: onNodes, why: "Cilium is your cluster's network, and sets it up on each node."},
-		{name: "Antrea", main: []string{"antrea/"}, may: onNodes, why: "Antrea is your cluster's network, and sets it up on each node."},
-		{name: "Flannel", main: []string{"flannel-io/flannel"}, may: onNodes, why: "Flannel is your cluster's network, and sets it up on each node."},
-		{name: "MetalLB", main: []string{"metallb/speaker"}, may: []string{"no-host-access", "no-root", "no-privilege-gain", "read-only-files"}, why: "MetalLB answers for your public addresses on the node's own network."},
-		{name: "Istio", main: []string{"/install-cni", "/ztunnel"}, may: onNodes, why: "This part of Istio directs the traffic of every app on its node."},
-		{name: "Linkerd", main: []string{"linkerd/cni-plugin"}, may: onNodes, why: "This part of Linkerd sets up the network on each node."},
-		{name: "Falco", main: []string{"falcosecurity/"}, may: onNodes, why: "Falco watches everything that happens on a node."},
-		{name: "Tracee", main: []string{"aquasec/tracee"}, may: onNodes, why: "Tracee watches everything that happens on a node."},
-		{name: "NeuVector", main: []string{"neuvector/"}, may: onNodes, why: "NeuVector watches and limits running apps on each node."},
-		{name: "Node exporter", main: []string{"prometheus/node-exporter"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It measures the node itself."},
-		{name: "Datadog", main: []string{"datadog/agent", "datadog/system-probe"}, may: onNodes, why: "The Datadog agent measures the node itself."},
-		{name: "Velero", main: []string{"velero/velero"}, may: onDisks, why: "Velero copies the files of your volumes from the node."},
+		{name: "Rook", kind: storage, main: []string{"rook/ceph", "ceph/ceph", "cephcsi/cephcsi"}, may: onNodes, why: "Rook runs Ceph on the disks of your nodes and mounts your volumes."},
+		{name: "OpenEBS", kind: storage, main: []string{"openebs/"}, may: onNodes, why: "OpenEBS manages the disks of your nodes and mounts your volumes."},
+		{name: "Tigera Operator", kind: networking, main: []string{"tigera/operator", "calico/operator"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It installs Calico, so it has to work before there is a network."},
+		{name: "Calico", kind: networking, main: []string{"calico/", "mirrored-calico-"}, may: onNodes, why: "Calico is your cluster's network, and sets it up on each node."},
+		{name: "Tetragon", kind: security, main: []string{"cilium/tetragon", "cilium/tetragon-", "cilium/hubble-export-stdout"}, may: onNodes, why: "Tetragon watches and limits running apps from inside each node."},
+		{name: "Cilium", kind: networking, main: []string{"cilium/"}, may: onNodes, why: "Cilium is your cluster's network, and sets it up on each node."},
+		{name: "Antrea", kind: networking, main: []string{"antrea/"}, may: onNodes, why: "Antrea is your cluster's network, and sets it up on each node."},
+		{name: "Flannel", kind: networking, main: []string{"flannel-io/flannel"}, may: onNodes, why: "Flannel is your cluster's network, and sets it up on each node."},
+		{name: "MetalLB", kind: networking, main: []string{"metallb/speaker"}, may: []string{"no-host-access", "no-root", "no-privilege-gain", "read-only-files"}, why: "MetalLB answers for your public addresses on the node's own network."},
+		{name: "Istio", kind: networking, main: []string{"/install-cni", "/ztunnel"}, may: onNodes, why: "This part of Istio directs the traffic of every app on its node."},
+		{name: "Linkerd", kind: networking, main: []string{"linkerd/cni-plugin"}, may: onNodes, why: "This part of Linkerd sets up the network on each node."},
+		{name: "Falco", kind: security, main: []string{"falcosecurity/"}, may: onNodes, why: "Falco watches everything that happens on a node."},
+		{name: "Tracee", kind: security, main: []string{"aquasec/tracee"}, may: onNodes, why: "Tracee watches everything that happens on a node."},
+		{name: "NeuVector", kind: security, main: []string{"neuvector/"}, may: onNodes, why: "NeuVector watches and limits running apps on each node."},
+		{name: "Node exporter", kind: observing, main: []string{"prometheus/node-exporter"}, may: []string{"no-host-access", "no-host-files", "no-root", "no-privilege-gain", "read-only-files"}, why: "It measures the node itself."},
+		{name: "Datadog", kind: observing, main: []string{"datadog/agent", "datadog/system-probe"}, may: onNodes, why: "The Datadog agent measures the node itself."},
+		{name: "Velero", kind: storage, main: []string{"velero/velero"}, may: onDisks, why: "Velero copies the files of your volumes from the node."},
 		{name: "NVIDIA", main: []string{"nvidia/gpu-operator", "nvidia/k8s-device-plugin", "nvidia/driver", "nvidia/container-toolkit", "nvidia/k8s/container-toolkit", "nvidia/k8s/dcgm-exporter", "nvidia/cloud-native/"}, may: onNodes, why: "It sets up the graphics cards of your nodes."},
 		{name: "Kured", main: []string{"kubereboot/kured"}, may: onNodes, why: "Kured restarts nodes after an update."},
-		{name: "Log collector", main: []string{"grafana/promtail", "fluent/fluent-bit", "fluent/fluentd", "fluent/fluentd-kubernetes-daemonset", "beats/filebeat", "timberio/vector"},
+		{name: "Log collector", kind: observing, main: []string{"grafana/promtail", "fluent/fluent-bit", "fluent/fluentd", "fluent/fluentd-kubernetes-daemonset", "beats/filebeat", "timberio/vector"},
 			may: onlyReads, why: "It reads the logs of all apps from the node's files."},
 	}
 )

@@ -61,7 +61,7 @@ func TestFindCallers(t *testing.T) {
 
 func TestAppByApp(t *testing.T) {
 	ws, n := shopFacts()
-	c := Choices{Network: NetworkApp, Links: []Link{{"a/Deployment/quiet", "b/Deployment/admin", 9000, true}}}
+	c := Choices{Network: NetworkApp, Links: []Link{{From: "a/Deployment/quiet", To: "b/Deployment/admin", Port: 9000, Seen: true}}}
 	out, ps := networkFor(ws, c, n)
 	var ordinary []networkingv1.NetworkPolicy
 	for _, o := range ps {
@@ -160,7 +160,7 @@ func TestAppByApp(t *testing.T) {
 			t.Errorf("%+v", r)
 		}
 	}
-	for _, l := range []Link{{}, {"a/Deployment/x", "a/Deployment/x", 1, false}, {"a/Deployment/x", "a/Deployment/y", 0, false}, {"a/Deployment/x\n", "b/Deployment/y", 1, false}} {
+	for _, l := range []Link{{}, {From: "a/Deployment/x", To: "a/Deployment/x", Port: 1}, {From: "a/Deployment/x", To: "a/Deployment/y"}, {From: "a/Deployment/x\n", To: "b/Deployment/y", Port: 1}} {
 		if l.validate() == nil {
 			t.Errorf("%+v is accepted", l)
 		}

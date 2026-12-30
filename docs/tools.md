@@ -23,6 +23,7 @@ DiamondKube doesn't protect anything by itself. It works with the tools that are
 | Hear the network | [Cilium with Hubble Relay, Calico with Whisker](learning.md) | | Hubble Relay that asks for a certificate |
 | Find vulnerabilities | [Trivy Operator, Kubescape](vulnerabilities.md) | | Scanners outside the cluster, such as your registry's |
 | Sign images | [cosign with a key, or GitHub Actions](signatures.md) | | Notary, certificates, cloud key services |
+| Keep data | [CloudNativePG, RabbitMQ's operator, Strimzi](infrastructure.md#operators), and ordinary databases, caches and queues | Databases [outside the cluster](infrastructure.md), by their address | Closing what other operators run |
 | Tell people | [Slack, Resend, Prometheus with Alertmanager, Grafana](watching.md) | | |
 | Keep it in Git | [Argo CD](git.md#with-argo-cd), and any tool that applies a folder | Flux: apps that it manages are recognised | Objects for Flux in the export |
 

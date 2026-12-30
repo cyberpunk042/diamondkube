@@ -38,6 +38,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`cilium.sh`](../../demo/cilium.sh) | Installs Cilium with Hubble Relay |
 | [`calico.sh`](../../demo/calico.sh) | Installs Calico with Goldmane and Whisker |
 | [`linkerd.sh`](../../demo/linkerd.sh) | Installs Linkerd, and puts the shop into the mesh |
+| [`databases.sh`](../../demo/databases.sh) | Runs PostgreSQL, RabbitMQ and Kafka, each by its operator, and an ordinary Redis, with an app that uses each one |
 | [`istio.sh`](../../demo/istio.sh) | Installs Istio in ambient or sidecar mode, and puts the shop into the mesh |
 | [`doors.sh`](../../demo/doors.sh) | Installs what lets visitors in: Traefik, Envoy Gateway, Contour, Kong, or a gateway of Istio |
 | [`tools.sh`](../../demo/tools.sh) | Installs cert-manager and Vault, and an app that uses both |
@@ -59,6 +60,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 |---|---|
 | [`e2e.js`](../../ui/e2e.js) | All seven steps of the wizard |
 | [`e2e-apps.js`](../../ui/e2e-apps.js) | "App by app": it finds a connection that no setting mentions, allows it, and tries to connect from everywhere |
+| [`e2e-infra.js`](../../ui/e2e-infra.js) | "Your infrastructure": who uses each database, and one click that lets another app in |
 | [`e2e-learn.js`](../../ui/e2e-learn.js) | Learns from real traffic, closes everything else, and hears what's refused after that |
 | [`e2e-holes.js`](../../ui/e2e-holes.js) | From a known hole to a cluster that refuses it, with a newer image at the end |
 | [`e2e-watch.js`](../../ui/e2e-watch.js) | Starts the watcher, deletes a rule and opens shells. A stand-in for Slack counts the messages |
@@ -117,6 +119,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`how-it-works.md`](../how-it-works.md) | What happens in your cluster when you apply |
 | [`apps.md`](../apps.md) | Protecting apps while they run, exceptions, and fixes |
 | [`network.md`](../network.md) | All levels of the network, visitors, websites and single connections |
+| [`infrastructure.md`](../infrastructure.md) | Databases, queues and tools, in the cluster and outside |
 | [`identity.md`](../identity.md) | Istio, and who is calling |
 | [`signatures.md`](../signatures.md) | Signed images |
 | [`vulnerabilities.md`](../vulnerabilities.md) | Known holes, and refusing those that attackers use |

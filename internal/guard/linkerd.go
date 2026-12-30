@@ -375,8 +375,8 @@ func linkerdFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstr
 			r.EncryptWhy, r.Join = m.out[ns], joinLinkerd(ns)
 		case m.rules[ns] != "":
 			r.EncryptWhy = m.rules[ns]
-		case n.shared[""] != "" || n.shared[ns] != "":
-			r.EncryptWhy = n.shared[""] + n.shared[ns] + " We can't tell whether that's in the mesh."
+		case n.shared[""] != "" || n.shared[ns] != "" || n.run[ns] != "":
+			r.EncryptWhy = n.shared[""] + cmp.Or(n.shared[ns], n.run[ns]) + " We can't tell whether that's in the mesh."
 		case metrics != nil && slices.ContainsFunc(metrics.From, func(s string) bool { return m.out[s] != "" }):
 			r.EncryptWhy = metrics.Why + " What collects them isn't in the mesh, so it would be refused."
 		}
@@ -484,7 +484,7 @@ func (m *linkerd) gatesOf(ns string, ws []Workload, c Choices, n *Network, r *Na
 		}
 	}
 	// A connection that you opened also gets in where the pods require encryption: you asked for it.
-	for _, l := range linksInto(ns, c.Links, byID) {
+	for _, l := range linksInto(ns, n.opened(c.Links), byID) {
 		to := byID[l.To]
 		if !mine(to) {
 			continue

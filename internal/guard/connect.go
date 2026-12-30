@@ -69,7 +69,11 @@ func (l Link) ruleName(prefix string) string {
 	return prefix + hex.EncodeToString(sum[:6])
 }
 
+// because says why a connection is open.
 func (l Link) because() string {
+	if l.why != "" {
+		return l.why
+	}
 	if l.Seen {
 		return "We saw this connection."
 	}

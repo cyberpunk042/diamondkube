@@ -16,7 +16,7 @@ By default, every app in Kubernetes can connect to every other one, and to the w
 | ③ | `legacy-worker` to `checkout-api` | [You opened it](#open-a-connection), because it's in no setting |
 | ④ | `checkout-api` to one website | You allowed its name, through [an egress gateway](#an-egress-gateway) or [Cilium](#with-cilium) |
 
-**Find what you need:** [the four choices](#the-four-choices) · [deny by default](#deny-by-default) · [app by app](#app-by-app) · [open a connection](#open-a-connection) · [visitors](#a-way-in-for-visitors) · [websites](#an-egress-gateway) · [Calico](#with-calico) · [Cilium](#with-cilium) · [Istio](#with-istio) · [cert-manager, Vault and other tools](#tools-such-as-cert-manager-and-vault)
+**Find what you need:** [the four choices](#the-four-choices) · [deny by default](#deny-by-default) · [app by app](#app-by-app) · [open a connection](#open-a-connection) · [visitors](#a-way-in-for-visitors) · [websites](#an-egress-gateway) · [Calico](#with-calico) · [Cilium](#with-cilium) · [Istio](#with-istio) · [cert-manager, Vault and other tools](#tools-such-as-cert-manager-and-vault) · [databases and queues](infrastructure.md)
 
 ## The four choices
 
@@ -43,7 +43,7 @@ A connection from outside a namespace stays open if the wizard finds evidence fo
 The wizard leaves a namespace alone, and says why, in these cases:
 
 - **It already has network policies**, including Cilium's and Calico's. Kubernetes adds policies together, so ours could loosen yours.
-- **Something collects metrics from it that we can't find or tell apart**, an operator runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
+- **Something collects metrics from it that we can't find or tell apart**, an [operator that we don't know](infrastructure.md#operators) runs one of its apps, or an app uses a port on its node. Then we can't tell exactly who needs to connect. Cloud keys are still protected.
 - **The cluster has parts of a service mesh, but nothing that controls them**, or it has both Istio and Linkerd. A service mesh can carry connections over its own port, which our rules would block. Cloud keys are still protected. [With Istio](#with-istio) or [Linkerd](#with-linkerd) alone, the rules fit the mesh.
 - **A Google Cloud service account is linked to it.** Then its apps need the cloud address, so only that part stays off.
 

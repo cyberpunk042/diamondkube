@@ -932,6 +932,26 @@ func judgeNetwork(ctx context.Context, v *view, f *Facet) error {
 			out = append(out, ns)
 		}
 	}
+	var bare, public []string // databases that anyone can connect to
+	for _, w := range v.ws {
+		if keepsData(w) == nil || clusterSpace(w.Namespace) {
+			continue
+		}
+		if slices.Contains(in, w.Namespace) {
+			bare = append(bare, storeOf(w).name+" ("+appInWords(w.id())+")")
+		}
+		if s, err := v.c.outward(ctx, w); err != nil {
+			return err
+		} else if s != "" {
+			public = append(public, storeOf(w).name+" ("+appInWords(w.id())+", by the service "+s+")")
+		}
+	}
+	if len(bare) > 0 {
+		f.say(Gap, "Every app in the cluster can connect to these databases, as far as the network goes: %s.", few3(bare))
+	}
+	if len(public) > 0 {
+		f.say(Gap, "These databases are open outside the cluster: %s.", few3(public))
+	}
 	say := func(open []string, good, gap string) {
 		if len(open) == 0 {
 			f.say(Good, "%s", good)

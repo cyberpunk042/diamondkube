@@ -39,6 +39,8 @@ type Link struct {
 	To   string `json:"to"`
 	Port int32  `json:"port"`
 	Seen bool   `json:"seen,omitempty"`
+
+	why string // if a database needs it, and nobody opened it
 }
 
 var spaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -317,10 +319,7 @@ func (n *Network) appRules(ns string, ws []Workload, byApp map[string]bool, link
 			}
 		}
 		for _, l := range links {
-			why := "You allowed it."
-			if l.Seen {
-				why = "We saw this connection."
-			}
+			why := l.because()
 			ports := []any{port(int64(l.Port), "TCP")}
 			if to, ok := byID[l.To]; ok && l.From == w.id() && len(to.Selector) > 0 {
 				a.Calls = append(a.Calls, Exit{fmt.Sprintf("%s in %s, port %d", to.Name, to.Namespace, l.Port), why})
@@ -346,8 +345,16 @@ func (n *Network) appRules(ns string, ws []Workload, byApp map[string]bool, link
 			}
 		}
 		out = append(out, a)
-		ps = append(ps, networkPolicy(ns, appPolicyName(w), map[string]any{
-			"podSelector": map[string]any{"matchLabels": anyMap(w.Selector)}, "policyTypes": []any{"Ingress", "Egress"}, "ingress": in, "egress": eg}))
+		spec := map[string]any{"podSelector": map[string]any{"matchLabels": anyMap(w.Selector)}, "policyTypes": []any{"Ingress", "Egress"}, "ingress": in, "egress": eg}
+		if slices.Contains(n.guarded[ns][strimziName], w.Labels[strimziName]) { // its own rule about who may connect is stricter
+			spec["policyTypes"] = []any{"Egress"}
+			delete(spec, "ingress")
+		}
+		ps = append(ps, networkPolicy(ns, appPolicyName(w), spec))
+	}
+	family, names := n.familyRules(ns, ws)
+	for i, spec := range family {
+		ps = append(ps, networkPolicy(ns, names[i], spec))
 	}
 	return out, ps
 }
@@ -514,14 +521,14 @@ func (c *Cluster) LiveConnections(ctx context.Context) (*Live, error) {
 				switch {
 				case open[s.local.Port()]:
 					if known && x.port == nil && x.app != me {
-						out.Links = append(out.Links, Link{x.app, me, int32(s.local.Port()), true})
+						out.Links = append(out.Links, Link{From: x.app, To: me, Port: int32(s.local.Port()), Seen: true})
 					}
 				case known && x.app != me:
 					number := int32(s.remote.Port())
 					if to := x.port[s.remote.Port()]; to != 0 {
 						number = to
 					}
-					out.Links = append(out.Links, Link{me, x.app, number, true})
+					out.Links = append(out.Links, Link{From: me, To: x.app, Port: number, Seen: true})
 				case !known && !inside[other]:
 					if to := s.remote.String(); !slices.Contains(out.Outside[me], to) {
 						out.Outside[me] = append(out.Outside[me], to)
@@ -558,6 +565,9 @@ func explainer(n *Network, ws []Workload, pods []corev1.Pod) func(Link) bool {
 	}
 	return func(l Link) bool {
 		to := byID[l.To]
+		if slices.ContainsFunc(n.given, func(x Link) bool { return x.From == l.From && x.To == l.To && (l.Port == 0 || x.Port == l.Port) }) {
+			return true
+		}
 		for k, by := range n.callers {
 			s := n.services[k]
 			if by[l.From] == "" || s.Namespace != to.Namespace || len(s.Spec.Selector) == 0 || !labels.SelectorFromSet(s.Spec.Selector).Matches(labels.Set(to.Labels)) {

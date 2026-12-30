@@ -62,6 +62,7 @@
 //   - egress.go: websites by name through Istio, without Cilium
 //   - system.go: closing the cluster's own namespaces
 //   - mesh.go: Istio's rules about who is calling
+//   - infra.go: databases, queues and tools, in the cluster and outside, and who uses them
 //   - linkerd.go: the same for Linkerd
 //   - linkerd_review.go: whether Linkerd's rules still work, and how strict they are
 //   - fix.go: patches for apps that break a rule

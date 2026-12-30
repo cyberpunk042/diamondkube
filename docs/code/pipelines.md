@@ -80,6 +80,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `cilium` | 10 | Websites by name, changes that never open a closed cluster, and the wizard |
 | `calico` | 12 | A trial that refuses nothing, then one rule for the whole cluster, and the wizard |
 | `linkerd` | 12 | The same questions for Linkerd, with its own kind of rules |
+| `databases` | 15 | Real PostgreSQL, RabbitMQ and Kafka: closed app by app, and still able to replace a lost copy |
 | `istio` | 20 and 14 | Once in ambient mode and once with sidecars: only encrypted calls from known callers, with Istio's own namespace closed as well |
 | `egress` | 6 | One website for one app, through Istio's gateway |
 | `visitors` | 5 to 8 | Six runs: Traefik, Envoy Gateway, Contour, Kong, and Istio's gateway in both modes. Visitors get in, and nobody gets around the gateway |
@@ -124,6 +125,10 @@ Everything else is the same in both. The watcher starts from the wizard and send
 ### linkerd: the other mesh
 
 Linkerd has rules of another kind, so it gets a job of its own. The shop joins the mesh, the wizard turns its rules on at each level, and the job checks what every caller gets. It includes a database that speaks first, as MySQL does, because that's what a wrong rule breaks.
+
+### databases: what an operator does weeks later
+
+A database that's closed too far works at first. It fails when a copy is lost, and the new one can't get the data. So the job closes everything and then takes a copy away from each database: PostgreSQL loses one with its disk, RabbitMQ a node, and Kafka its broker. The operators have to repair that behind the rules, while a stranger still gets no answer.
 
 ### istio: two ways to build the mesh
 
@@ -187,6 +192,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `cilium` | `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
 | `calico` | `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
 | `linkerd` | `TestLinkerdOnTheCluster` | |
+| `databases` | `TestDatabasesOnTheCluster` | `e2e-infra` |
 | `istio` | `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
 | `egress` | `TestEgressOnTheCluster` | |
 | `visitors` | `TestWaysOnTheCluster` | |

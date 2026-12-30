@@ -21,6 +21,7 @@ import (
 // tool is an app that many clusters have, and what it needs that its own settings don't show.
 type tool struct {
 	name     string
+	kind     string   // of infrastructure. "" for our own watcher
 	images   []string // how the repository of its image ends
 	outside  string   // why it always needs addresses outside the cluster
 	everyApp string   // why it connects to every app
@@ -37,28 +38,28 @@ const (
 )
 
 var tools = []tool{
-	{name: certManager, images: []string{"cert-manager-controller", "cert-manager-webhook", "cert-manager-cainjector", "cert-manager-startupapicheck"}},
-	{name: vault, images: []string{"hashicorp/vault", "hashicorp/vault-enterprise", "hashicorp/vault-k8s", "hashicorp/vault-csi-provider", "openbao/openbao"},
+	{name: certManager, kind: secrets, images: []string{"cert-manager-controller", "cert-manager-webhook", "cert-manager-cainjector", "cert-manager-startupapicheck"}},
+	{name: vault, kind: secrets, images: []string{"hashicorp/vault", "hashicorp/vault-enterprise", "hashicorp/vault-k8s", "hashicorp/vault-csi-provider", "openbao/openbao"},
 		ask: "Vault keeps its own settings inside itself, where we can't look. If it creates passwords for a database, or checks logins somewhere else, it would be cut off from that."},
-	{name: vaultOperator, images: []string{"hashicorp/vault-secrets-operator"}},
-	{name: externalStore, images: []string{"external-secrets/external-secrets"}},
-	{name: "ExternalDNS", images: []string{"external-dns/external-dns", "bitnami/external-dns"}, outside: "ExternalDNS updates your DNS provider."},
-	{name: argoCD, images: []string{"argoproj/argocd"}, outside: "Argo CD reads your Git repositories."},
-	{name: "Flux", images: []string{"fluxcd/source-controller", "fluxcd/kustomize-controller", "fluxcd/helm-controller", "fluxcd/notification-controller"}, outside: "Flux reads your Git repositories."},
-	{name: "Trivy Operator", images: []string{"trivy-operator"}, outside: "Trivy downloads its list of known vulnerabilities, and the images it scans."},
-	{name: "Velero", images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},
+	{name: vaultOperator, kind: secrets, images: []string{"hashicorp/vault-secrets-operator"}},
+	{name: externalStore, kind: secrets, images: []string{"external-secrets/external-secrets"}},
+	{name: "ExternalDNS", kind: gateways, images: []string{"external-dns/external-dns", "bitnami/external-dns"}, outside: "ExternalDNS updates your DNS provider."},
+	{name: argoCD, kind: delivery, images: []string{"argoproj/argocd"}, outside: "Argo CD reads your Git repositories."},
+	{name: "Flux", kind: delivery, images: []string{"fluxcd/source-controller", "fluxcd/kustomize-controller", "fluxcd/helm-controller", "fluxcd/notification-controller"}, outside: "Flux reads your Git repositories."},
+	{name: "Trivy Operator", kind: security, images: []string{"trivy-operator"}, outside: "Trivy downloads its list of known vulnerabilities, and the images it scans."},
+	{name: "Velero", kind: storage, images: []string{"velero/velero"}, outside: "Velero keeps its backups outside the cluster."},
 	{name: "DiamondKube", images: []string{"diamondkube"}, outside: "Its watcher sends you messages."},
-	{name: "Sealed Secrets", images: []string{"sealed-secrets-controller"}},
-	{name: prometheus, images: []string{"prometheus/prometheus", "prometheus/alertmanager", "prometheus-operator/prometheus-operator", "kube-state-metrics/kube-state-metrics"},
+	{name: "Sealed Secrets", kind: secrets, images: []string{"sealed-secrets-controller"}},
+	{name: prometheus, kind: observing, images: []string{"prometheus/prometheus", "prometheus/alertmanager", "prometheus-operator/prometheus-operator", "kube-state-metrics/kube-state-metrics"},
 		everyApp: "Prometheus collects metrics from your apps.", outside: "Prometheus also collects them from your nodes, and Alertmanager sends you messages.", nodes: true},
-	{name: "Grafana", images: []string{"grafana/grafana"}},
-	{name: "ingress-nginx", images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "Contour", images: []string{"projectcontour/contour"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "Kong", images: []string{"kong", "kong/kong-gateway", "kong/kubernetes-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "HAProxy", images: []string{"haproxytech/kubernetes-ingress"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "NGINX", images: []string{"nginx/nginx-ingress", "nginx/nginx-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "Envoy Gateway", images: []string{"envoyproxy/gateway"}, everyApp: "It sends visitors to your apps, also to those you add later."},
-	{name: "Traefik", images: []string{"traefik", "mirrored-library-traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Grafana", kind: observing, images: []string{"grafana/grafana"}},
+	{name: "ingress-nginx", kind: gateways, images: []string{"ingress-nginx/controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Contour", kind: gateways, images: []string{"projectcontour/contour"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Kong", kind: gateways, images: []string{"kong", "kong/kong-gateway", "kong/kubernetes-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "HAProxy", kind: gateways, images: []string{"haproxytech/kubernetes-ingress"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "NGINX", kind: gateways, images: []string{"nginx/nginx-ingress", "nginx/nginx-ingress-controller"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Envoy Gateway", kind: gateways, images: []string{"envoyproxy/gateway"}, everyApp: "It sends visitors to your apps, also to those you add later."},
+	{name: "Traefik", kind: gateways, images: []string{"traefik", "mirrored-library-traefik"}, everyApp: "It sends visitors to your apps, also to those you add later."},
 }
 
 // Programs that collect metrics from other apps.

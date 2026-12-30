@@ -61,7 +61,7 @@ func TestArgoIsClosedAroundItsOwnRules(t *testing.T) {
 	n.services["argocd/argocd-redis"] = service("argocd", "argocd-redis", corev1.ServicePort{Port: 6379, Protocol: "TCP", TargetPort: intstr.FromInt32(6379)})
 	n.spaces = nil
 	n.findTools(ws)
-	n.guarded["argocd"] = []string{"argocd-redis", "argocd-repo-server", "argocd-redis"}
+	n.guarded["argocd"] = map[string][]string{partName: {"argocd-redis", "argocd-repo-server", "argocd-redis"}}
 	spaces, ps := networkFor(ws, Choices{Network: NetworkDeny}, n)
 	if len(spaces) != 1 || !spaces[0].Deny || !spaces[0].Separate {
 		t.Fatalf("it stays open: %+v", spaces)

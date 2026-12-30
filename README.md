@@ -63,6 +63,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Trivy Operator](https://github.com/aquasecurity/trivy-operator), [Kubescape](https://kubescape.io) | Find [vulnerabilities](docs/vulnerabilities.md) |
 | Prometheus, Grafana, Slack, Resend | [Tell you about it](docs/watching.md#hear-about-it) |
 | [Argo CD](docs/git.md#with-argo-cd) | Keeps the rules like your repository |
+| PostgreSQL, MySQL, MongoDB, Redis, Kafka, RabbitMQ and others, in the cluster or outside | [Only the apps that use one get in](docs/infrastructure.md) |
 | cert-manager, Vault, Longhorn and others | Get [the exceptions](docs/apps.md#tools-that-need-more) and [connections](docs/network.md#tools-such-as-cert-manager-and-vault) that they need, and no more |
 
 [All the tools it knows](docs/tools.md), how well, and which ones it doesn't.
@@ -85,6 +86,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Signed images](docs/signatures.md) | Only images that you signed, from places that you know |
 | [Known vulnerabilities](docs/vulnerabilities.md) | Which ones matter first, and refusing those images |
 | [The network](docs/network.md) | Deny by default, opening connections, gateways, Calico, Cilium |
+| [Your infrastructure](docs/infrastructure.md) | Databases, queues and tools: what runs where, and who may use it |
 | [Learn from real traffic](docs/learning.md) | Hear who connects to whom for some days, before you close anything |
 | [Who is calling?](docs/identity.md) | Istio or Linkerd: encryption and identities |
 | [Is it still protected?](docs/watching.md) | The check, the watcher and its messages |

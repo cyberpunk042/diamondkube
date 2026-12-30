@@ -250,6 +250,24 @@ Istio's rules: only encrypted calls, and only from callers that you know. An add
 - The rules for the node's health checks must fit too. Without `allowHealthChecks()`, Kubernetes would restart healthy apps.
 - `addSidecars()` adds Istio's own container to each app in the preview. Kyverno sees that one as well, and may refuse it.
 
+## Infrastructure
+
+### infra.go
+
+[`internal/guard/infra.go`](../../internal/guard/infra.go)
+
+What the apps stand on: databases, queues, storage and tools, in the cluster and outside. `Piece` answers three questions: what is it, where does it run, and who uses it? The rules follow from that, and not from the product.
+
+`pieceOf()` recognises a piece by its image, with the table `stores` in this file and those of [`tools.go`](../../internal/guard/tools.go) and [`exceptions.go`](../../internal/guard/exceptions.go). `awayIn()` finds those outside, by the addresses in some text. `findPieces()` puts them together with who uses them.
+
+**Good to know**
+
+- A connection that no address shows becomes a `Link` with a reason, in `Network.given`. So it goes through the same code as one that a person opened.
+- `gather()` makes one app of all the pods that an operator makes for one database. Their names change whenever one is replaced.
+- `familyRules()` lets those pods talk to each other, also a job that only runs for a minute to copy the data.
+- `allCopies()` makes a service point to all copies. The label of the one that writes moves to another pod when that takes over.
+- The table `runners` only has operators that the job `databases` runs for real. Add one there first.
+
 ## Next to other tools
 
 ### argo.go

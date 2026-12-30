@@ -87,22 +87,22 @@ type use struct {
 
 // Network is what the cluster shows about who connects to whom.
 type Network struct {
-	services  map[string]corev1.Service    // by namespace/name
-	uses      map[string][]use             // by namespace/name of the service
-	foreign   map[string]string            // namespaces with network rules of their own. "" is the whole cluster
-	standard  map[string]bool              // the ones in foreign that are ordinary Kubernetes rules
-	guarded   map[string][]string          // parts of Argo CD that brought rules of their own about who may connect
-	doors     []Door                       // what can let visitors in
-	classes   map[string]string            // the tool behind each kind of Ingress, if we know it. "" is the usual one
-	gates     map[string]string            // the tool behind each gateway, by namespace/name, or the gateway itself if it has pods of its own
-	asked     []asker                      // who connects through the egress gateway
-	waypoint  bool                         // Istio can make an egress gateway
-	trial     bool                         // the rules are only tried out
-	fronts    map[string][]string          // where a known controller's pods run. None if a rule can't name them
-	frontPods map[string][]corev1.Pod      // and one pod of each kind there
-	labels    map[string]map[string]string // of each namespace, if a gateway may ask for them
-	shared    map[string]string            // namespaces that something we can't pin down connects to
-	cloud     map[string]string            // namespaces that need the cloud's credentials. "" is the whole cluster
+	services  map[string]corev1.Service      // by namespace/name
+	uses      map[string][]use               // by namespace/name of the service
+	foreign   map[string]string              // namespaces with network rules of their own. "" is the whole cluster
+	standard  map[string]bool                // the ones in foreign that are ordinary Kubernetes rules
+	guarded   map[string]map[string][]string // parts of Argo CD and Kafka that brought rules of their own about who may connect: by namespace, the label that names them and its values
+	doors     []Door                         // what can let visitors in
+	classes   map[string]string              // the tool behind each kind of Ingress, if we know it. "" is the usual one
+	gates     map[string]string              // the tool behind each gateway, by namespace/name, or the gateway itself if it has pods of its own
+	asked     []asker                        // who connects through the egress gateway
+	waypoint  bool                           // Istio can make an egress gateway
+	trial     bool                           // the rules are only tried out
+	fronts    map[string][]string            // where a known controller's pods run. None if a rule can't name them
+	frontPods map[string][]corev1.Pod        // and one pod of each kind there
+	labels    map[string]map[string]string   // of each namespace, if a gateway may ask for them
+	shared    map[string]string              // namespaces that something we can't pin down connects to
+	cloud     map[string]string              // namespaces that need the cloud's credentials. "" is the whole cluster
 
 	tools       map[string]toolFacts
 	collectors  []string           // namespaces that collect metrics. "" is a node
@@ -124,6 +124,10 @@ type Network struct {
 	portNames map[string]map[string]int32  // what the pods behind a service call their ports
 	talks     map[string]string            // namespaces that use Kubernetes
 	appTalks  map[string]string            // the same for single apps, as namespace/kind/name
+	pieces    []Piece                      // of infrastructure, and who uses them
+	given     []Link                       // connections that a database needs, and that no address shows
+	run       map[string]string            // namespaces where an operator that we know runs a database
+	unknown   map[string]string            // and those where we couldn't find that operator
 	callers   map[string]map[string]string // by service, the apps that call it, and why we think so
 	wide      map[string]string            // namespaces that work with the whole cluster
 	mesh      string                       // why a mesh stops us
@@ -137,7 +141,7 @@ type Network struct {
 }
 
 func newNetwork() *Network {
-	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string][]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string]map[string][]string{}, run: map[string]string{}, unknown: map[string]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
@@ -307,10 +311,10 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		return nil, fmt.Errorf("list services: %w", err)
 	}
 	for _, s := range svcs.Items {
-		n.services[s.Namespace+"/"+s.Name] = s
+		n.services[s.Namespace+"/"+s.Name] = allCopies(s)
 	}
 	for _, s := range svcs.Items {
-		if s.Spec.Type == corev1.ServiceTypeLoadBalancer || s.Spec.Type == corev1.ServiceTypeNodePort || len(s.Spec.ExternalIPs) > 0 {
+		if opensOutside(s) {
 			n.use(s.Namespace, s.Name, "", "It's open outside the cluster.")
 		}
 		if s.Annotations["prometheus.io/scrape"] == "true" {
@@ -325,7 +329,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		if ours(&o) {
 			n.active = true
 		} else if part := argoPart(o); part != "" {
-			n.guarded[o.GetNamespace()] = append(n.guarded[o.GetNamespace()], part)
+			n.guard(o.GetNamespace(), partName, part)
+		} else if part := strimziPart(o); part != "" {
+			n.guard(o.GetNamespace(), strimziName, part)
 		} else if !calicoOwn(o) && !forNodes {
 			n.foreign[o.GetNamespace()] = "It already has network rules, such as " + o.GetName() + ". Adding ours could loosen them."
 			n.standard[o.GetNamespace()] = o.GetAPIVersion() == networkGVR.GroupVersion().String()
@@ -513,7 +519,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 	}
 
 	for _, w := range ws {
-		if w.Operator != "" && !isScan(w) && !quietOperator(w) { // nobody connects to a scan
+		if w.Operator != "" && w.runner == nil && !isScan(w) && !quietOperator(w) { // nobody connects to a scan
 			n.shared[w.Namespace] = w.Name + " is run by an operator (" + w.Operator + "), which may connect from another namespace."
 		}
 		b, err := json.Marshal(w.Pod)
@@ -563,6 +569,7 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		}
 	}
 	n.findCallers(ws, cms.Items)
+	n.findPieces(ws, cms.Items)
 	return n, nil
 }
 
@@ -611,7 +618,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	}
 	slices.Sort(spaces)
 	spaces = slices.Compact(spaces)
-	byID := map[string]Workload{}
+	byID, opened := map[string]Workload{}, n.opened(c.Links)
 	for _, w := range ws {
 		byID[w.id()] = w
 	}
@@ -705,11 +712,11 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				}
 				if byApp[ns] {
 					var own []*unstructured.Unstructured
-					r.Apps, own = n.appRules(ns, ws, byApp, c.Links, c.Sites)
+					r.Apps, own = n.appRules(ns, ws, byApp, opened, c.Sites)
 					ps = append(ps, own...)
 				} else {
 					ps = append(ps, besides(ns, n.guarded[ns]))
-					if len(n.guarded[ns]) > 0 {
+					if len(n.guarded[ns][partName]) > 0 {
 						r.Open = append(r.Open, Opening{Service: "Its parts", From: []string{"whoever Argo CD's own rules let in"}, Why: "It brings strict ones along, so those stay as they are."})
 					}
 				}
@@ -718,7 +725,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				r.AppsWhy = cmp.Or(r.SeparateWhy, r.DenyWhy, n.notByApp(ns, ws))
 			}
 		}
-		open, exits, own := n.linkRules(ns, byID, c.Links, r.Separate, r.Deny, byApp[ns] && r.Separate)
+		open, exits, own := n.linkRules(ns, byID, opened, r.Separate, r.Deny, byApp[ns] && r.Separate)
 		r.Open, r.Exits, ps = append(r.Open, open...), append(r.Exits, exits...), append(ps, own...)
 		if r.Deny && !r.Outside && !(byApp[ns] && r.Separate) {
 			exits, own := n.siteRules(ns, ws, c.Sites)

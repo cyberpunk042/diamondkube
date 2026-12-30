@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -52,17 +53,34 @@ func argoPart(o unstructured.Unstructured) string {
 }
 
 // besides is like sameNamespace, but leaves out the parts that have stricter rules of their own.
-func besides(ns string, parts []string) *unstructured.Unstructured {
+func besides(ns string, parts map[string][]string) *unstructured.Unstructured {
 	o := sameNamespace(ns)
 	if len(parts) == 0 {
 		return o
 	}
-	var names []any
-	for _, p := range slices.Compact(slices.Sorted(slices.Values(parts))) {
-		names = append(names, p)
+	var not []any
+	for _, k := range slices.Sorted(maps.Keys(parts)) {
+		not = append(not, except(k, parts[k]))
 	}
-	o.Object["spec"].(map[string]any)["podSelector"] = map[string]any{"matchExpressions": []any{map[string]any{"key": partName, "operator": "NotIn", "values": names}}}
+	o.Object["spec"].(map[string]any)["podSelector"] = map[string]any{"matchExpressions": not}
 	return o
+}
+
+// except is the part of a rule that leaves out the pods with one of these labels.
+func except(label string, values []string) map[string]any {
+	var names []any
+	for _, v := range slices.Compact(slices.Sorted(slices.Values(values))) {
+		names = append(names, v)
+	}
+	return map[string]any{"key": label, "operator": "NotIn", "values": names}
+}
+
+// guard notes that a part of a tool has a rule of its own.
+func (n *Network) guard(ns, label, part string) {
+	if n.guarded[ns] == nil {
+		n.guarded[ns] = map[string][]string{}
+	}
+	n.guarded[ns][label] = append(n.guarded[ns][label], part)
 }
 
 // closes tells whether a rule refuses something by itself. Argo CD must add those last.

@@ -505,6 +505,37 @@ jobs:
           kubectl logs -n linkerd deployment/linkerd-destination -c policy --tail=40 || true
           kubectl logs -n payments deployment/mesh-ledger -c linkerd-proxy --tail=40 || true
 
+  # Real databases and queues, run by their operators: closed, and still able to replace a lost copy
+  databases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube}
+      - name: Install Kyverno, the demo shop, and the databases
+        run: |
+          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          demo/databases.sh
+      - name: Give each app its own rule, and take a copy away from each database
+        run: DIAMONDKUBE_TEST_DATABASES=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 28m -v -run TestDatabasesOnTheCluster ./internal/guard/
+      - name: Look at the infrastructure in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-infra
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-databases, path: shots, if-no-files-found: ignore}
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,networkpolicies -A
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60
+          kubectl get clusters.postgresql.cnpg.io,rabbitmqclusters,kafkas,kafkatopics -A -o yaml | tail -200 || true
+          for x in cnpg-system/cnpg-controller-manager rabbitmq-system/rabbitmq-cluster-operator events/strimzi-cluster-operator; do kubectl logs -n "${x%/*}" "deployment/${x#*/}" --tail=30 || true; done
+
   # A cluster whose network is Cilium: websites by name, and Kubernetes by what it is
   cilium:
     runs-on: ubuntu-24.04
@@ -835,7 +866,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

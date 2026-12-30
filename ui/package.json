@@ -8,7 +8,8 @@
     "e2e-holes": "node e2e-holes.js",
     "e2e-ask": "node e2e-ask.js",
     "e2e-apps": "node e2e-apps.js",
-    "e2e-learn": "node e2e-learn.js"
+    "e2e-learn": "node e2e-learn.js",
+    "e2e-infra": "node e2e-infra.js"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^6.0.1",

@@ -80,6 +80,9 @@ type Workload struct {
 	Labels      map[string]string `json:"-"`
 	// Added is what Istio puts into its pods as they start, by the list it goes in.
 	Added map[string][]any `json:"-"`
+
+	group  string  // of the custom object that manages it
+	runner *runner // the operator that runs this database, if we know how it works
 }
 
 // installer recognises tools that keep an app the way their own files say.
@@ -110,13 +113,16 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	}
 	add := func(m metav1.ObjectMeta, kind string, spec corev1.PodSpec, podLabels, notes map[string]string, sel *metav1.LabelSelector) error {
 		// A workload owned by another one is already covered by its owner.
-		owner, operator := metav1.GetControllerOf(&m), ""
+		owner, operator, group := metav1.GetControllerOf(&m), "", ""
 		if owner != nil {
-			switch group, _, _ := strings.Cut(owner.APIVersion, "/"); group {
+			switch group, _, _ = strings.Cut(owner.APIVersion, "/"); group {
 			case "apps", "batch", "v1":
 				return nil
 			}
 			operator = owner.Kind // we don't read custom objects, so nothing else covers it
+		}
+		if operator == "" && podLabels["application"] == "spilo" { // Zalando's operator usually doesn't say that it owns them
+			operator = "postgresql"
 		}
 		if leaving[m.Namespace] || slices.Contains(systemNamespaces, m.Namespace) || strings.HasPrefix(m.Namespace, testPrefix) || strings.HasPrefix(m.GenerateName, testPrefix) {
 			return nil
@@ -130,7 +136,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 		if sel != nil && len(sel.MatchLabels) > 0 && len(sel.MatchExpressions) == 0 {
 			podLabels = sel.MatchLabels
 		}
-		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m), Annotations: notes, Labels: all})
+		out = append(out, Workload{Namespace: m.Namespace, Kind: kind, Name: m.Name, Pod: map[string]any{"spec": s}, Selector: podLabels, Operator: operator, Tool: installer(m), Annotations: notes, Labels: all, group: group})
 		return nil
 	}
 	o := metav1.ListOptions{}
@@ -202,7 +208,7 @@ func (c *Cluster) Workloads(ctx context.Context) ([]Workload, error) {
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, scans...)
+	out = gather(append(out, scans...))
 	addSidecars(out, nss.Items, pods.Items)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -240,6 +246,7 @@ type Overview struct {
 	Scanner    string             `json:"scanner"` // finds known vulnerabilities. Empty if there's none
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
+	Pieces     []Piece            `json:"pieces"`  // of infrastructure
 	Places     []Place            `json:"places"`  // where the apps' images come from
 	Managed    int                `json:"managed"` // policies this wizard applied earlier
 }
@@ -315,7 +322,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &Overview{Context: c.Context, Version: v.GitVersion, Workloads: len(ws), Namespaces: []NamespaceSummary{}, Skipped: systemNamespaces, Places: placesOf(ws)}
+	o := &Overview{Context: c.Context, Version: v.GitVersion, Workloads: len(ws), Namespaces: []NamespaceSummary{}, Skipped: systemNamespaces, Places: placesOf(ws), Pieces: piecesIn(ws)}
 	nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)

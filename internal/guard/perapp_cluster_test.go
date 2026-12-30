@@ -64,7 +64,7 @@ func TestAppByAppOnTheCluster(t *testing.T) {
 		kubectl(t, "", "rollout", "status", "-n", "by-app", "deployment/"+d, "--timeout=60s")
 	}
 
-	link := Link{"by-app/Deployment/hidden", "by-app/Deployment/store", 7070, true}
+	link := Link{From: "by-app/Deployment/hidden", To: "by-app/Deployment/store", Port: 7070, Seen: true}
 	var live *Live
 	for range 10 {
 		var err error
