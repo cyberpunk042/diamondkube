@@ -25,7 +25,7 @@ one() {
     (cd internal/guard && DIAMONDKUBE_TEST_KUBECONFIG="$work/$1.config" "$work/guard.test" -test.run "^$1\$" -test.v -test.timeout 8m) > "$work/$1.log" 2>&1 || ok=
     grep -q -- "^--- PASS: $1 " "$work/$1.log" || ok= # one that was skipped proves nothing
   fi
-  kill "$cluster"
+  kill "$cluster" 2>/dev/null || true # it may already have ended on its own
   ! grep -q "DATA RACE" "$work/$1.log" "$work/$1.cluster" || ok=
   if [ $ok ]; then echo "ok    $1 ($((SECONDS - began)) s)"; else echo "FAIL  $1"; cat "$work/$1.log" "$work/$1.cluster"; return 1; fi
 }

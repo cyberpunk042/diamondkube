@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the audit policy, and a new key that encrypts the secrets, for demo/audited-kind.yaml.
 set -eu
-dir=/tmp/diamondkube-audited
+dir=${DIAMONDKUBE_AUDITED_DIR:-$(mktemp -d)}
 mkdir -p "$dir" && chmod 700 "$dir"
 cat > "$dir/policy.yaml" <<END
 apiVersion: audit.k8s.io/v1

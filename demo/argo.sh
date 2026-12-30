@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Installs the real Argo CD, as its makers publish it. For tests.
 set -euo pipefail
-manifest=$(curl -fsSL --retry 5 --retry-delay 3 https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# A manifest goes through a checksum before it reaches kubectl.
+curl -fsSL --retry 5 --retry-delay 3 -o "$tmp/install.yaml" https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml
+echo "d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04  $tmp/install.yaml" | sha256sum -c - >/dev/null
+manifest=$(cat "$tmp/install.yaml")
 # These come from three registries. If one refuses for a moment, Kubernetes waits longer and longer before it asks again.
 # Amazon's sometimes refuses for many minutes ("toomanyrequests"). What we need from there is a copy of an image from
 # Docker Hub, which Google copies too. So we take that one, and give it the name that Argo CD asks for.

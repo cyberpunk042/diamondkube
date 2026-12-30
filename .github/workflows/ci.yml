@@ -79,6 +79,8 @@ jobs:
         run: |
           if ! command -v shellcheck > /dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; fi
           shellcheck demo/*.sh release/*.sh cmd/demo/build.sh internal/guard/kev.sh
+          # Every downloaded manifest goes through a checksum first.
+          ! grep -nE 'curl .*\|\s*(kubectl|tar)' demo/*.sh
       - name: The documentation's diagrams match their source, and its links work
         run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 
