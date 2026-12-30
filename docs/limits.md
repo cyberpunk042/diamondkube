@@ -29,7 +29,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - [A setup from another cluster](clusters.md#use-the-same-setup-on-another-cluster) is matched by names only. DiamondKube can't tell whether two apps with the same name do the same.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`. The one exception is the network, if you close them on purpose. That was tested with kind and K3s, with the parts listed there, on one node each.
 - Whoever may scale Kyverno to zero, or uninstall it, switches off its rules. The check and the watcher tell you, but don't prevent it. [More about that](production.md#what-we-tried).
-- It hasn't been tried on a managed cloud cluster. [What we did try](production.md).
+- It hasn't been tried on a managed cloud cluster. [What we did try](production.md), and [what a managed cluster would ask of it](production.md#a-managed-cloud-cluster).
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
 
 ### Starting apps, and the fixes

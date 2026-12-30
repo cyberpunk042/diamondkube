@@ -72,8 +72,27 @@ A setup of this size doesn't fit in a config map as text. DiamondKube packs it, 
 
 ## What we haven't tried
 
-- **A managed cloud cluster,** such as EKS, GKE or AKS. Their control plane, network and upgrades differ from what we tested.
+- **A managed cloud cluster,** such as EKS, GKE or AKS. Their control plane, network and upgrades differ from what we tested. See [a managed cloud cluster](#a-managed-cloud-cluster) for what DiamondKube does and doesn't touch there, and what to check first.
 - **A cluster under real load for weeks.**
 - **More than 6,000 pods.** The pretend nodes also don't enforce any rule, so the network itself wasn't measured at that size.
 
 So try it on a copy of your cluster first, and begin with **Only report**.
+
+## A managed cloud cluster
+
+Nothing in DiamondKube needs root on a node or access to the control plane, and a managed cluster usually doesn't give either. What the code does there, read from it in December 2026:
+
+- **It never writes to a node.** Nodes are only listed, to learn pod ranges and find the ones that lack protection. Cordon, drain and taint are never used. That matters because on EKS and GKE the worker nodes are yours to change, but the control plane isn't — and DiamondKube doesn't touch it anyway.
+- **It finds Kyverno wherever it runs.** The wizard looks for Kyverno's admission controller by its labels, not by a namespace name, so a provider's own Kyverno (such as GKE's) is found too. Its policies are the same ones.
+- **It checks its own permissions before anything changes.** Step 2 runs a self-subject access review for every kind of object it would write: Kyverno policies, network policies, image policies, test pods. On a locked-down cloud account, step 2 says what's missing instead of the wizard failing mid-way. What it can't do without: create pods (the tests in step 6), and the policy kinds above.
+- **System namespaces stay as the provider left them.** `kube-system` and its friends are never covered by a policy, on any cluster. On EKS and GKE more of the cluster's own parts run there (the AWS Load Balancer Controller, GKE's own add-ons); they're skipped like the rest, and your apps' namespaces are what get closed.
+- **The Kubernetes address is found, not assumed.** The wizard reads it from the `kubernetes` service and its endpoint slices, the same way on every cluster. On a managed cluster that address often belongs to the provider's network rather than a pod range, so **name the range** under "Where Kubernetes answers" (step 4) with the provider's control-plane range — EKS documents one per cluster, GKE has a `pod-ranges`/master range per cluster too. The watcher tells you when Kubernetes answers somewhere your rules don't allow.
+- **Cloud credential paths aren't blocked.** EKS Pod Identity, GKE Workload Identity and AKS workload identity don't go through a network address your rules can name, so they keep working. That's noted in [the limits](limits.md), not fixed.
+
+What genuinely differs, and why it's still untested:
+
+- **The network layer.** Calico and Cilium on EKS/GKE/AKS often come from the provider, with their own chaining modes (AWS VPC chaining, GKE's Dataplane V1/eBPS, Azure's network policy engine). DiamondKube's rules are ordinary Kubernetes network policies, which those follow — but the enforcement path differs, so step 6's real-connection tests matter more there than anywhere.
+- **Upgrades replace nodes under you.** The drain test above covers a node coming back; a managed upgrade also replaces the control plane's own address sometimes. Naming the Kubernetes range is the fix, and the check warns when it moves.
+- **Admission webhooks the provider runs.** GKE and EKS run their own webhooks in the control plane. DiamondKube only adds Kyverno's, and never removes one it didn't make, so they coexist — but a provider webhook that refuses what Kyverno allows would show up as a confusing refusal in step 6.
+
+If you try it: begin on a **copy** of your cluster, run step 2 first and read what it says about permissions, name the Kubernetes range before turning the network on, and keep "Only report" until step 6's tests pass on the real network.
