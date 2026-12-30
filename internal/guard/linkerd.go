@@ -435,6 +435,20 @@ func (m *linkerd) gatesOf(ns string, ws []Workload, c Choices, n *Network, r *Na
 			}
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(n.services)) { // also those that only the namespace itself uses
+		x := callers{service: n.services[k]}
+		if x.service.Namespace != ns || len(x.service.Spec.Selector) == 0 {
+			continue
+		}
+		ports, _ := tcpPorts(x.service, ws)
+		for _, w := range ws {
+			for _, p := range ports {
+				if mine(w) && x.reaches(w) {
+					at(w, p)
+				}
+			}
+		}
+	}
 	for _, x := range n.callersOf(ns, ws, r.Apps, m.out) {
 		r.Open = append(r.Open, x.words)
 		told := false

@@ -157,7 +157,7 @@ func TestLinkerdLinksAndRest(t *testing.T) {
 		}
 	}
 	r := by["payments"]
-	for _, want := range []string{defaultPolicy + "=deny", `kubectl patch deployment api -n payments -p '{"spec":{"template":{"spec":{"containers":[{"name":"a","ports":[{"containerPort":9001},{"containerPort":9002},{"containerPort":9003}]}]}}}}'`} {
+	for _, want := range []string{defaultPolicy + "=deny", `kubectl patch deployment api -n payments -p '{"spec":{"template":{"spec":{"containers":[{"name":"a","ports":[{"containerPort":8080},{"containerPort":9001},{"containerPort":9002},{"containerPort":9003}]}]}}}}'`} {
 		if !strings.Contains(r.RestFix, want) {
 			t.Errorf("no %s in %s", want, r.RestFix)
 		}
@@ -169,6 +169,11 @@ func TestLinkerdLinksAndRest(t *testing.T) {
 	if by, _ = mesh(t, ws, n, Choices{Mesh: MeshApp, Links: links}); !strings.Contains(by["payments"].Rest, "refuses calls to these apps now and then") || strings.Contains(by["payments"].RestFix, "annotate") {
 		t.Error(by["payments"].Rest)
 	}
+	// The service's port counts too, although only the namespace itself uses it.
+	if by, _ = mesh(t, ws, n, Choices{Mesh: MeshApp}); !strings.Contains(by["payments"].RestFix, `"ports":[{"containerPort":8080}]`) {
+		t.Error(by["payments"].RestFix)
+	}
+	ws[0].Pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["ports"] = []any{map[string]any{"containerPort": int64(9000)}, map[string]any{"containerPort": int64(8080)}}
 	if by, _ = mesh(t, ws, n, Choices{Mesh: MeshApp}); by["payments"].Rest != "" {
 		t.Error(by["payments"].Rest)
 	}
