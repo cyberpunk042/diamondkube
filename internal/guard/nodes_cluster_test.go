@@ -151,6 +151,10 @@ func TestNodesComeAndGo(t *testing.T) {
 		return len(l) - 1 // without the service's own address
 	}
 	until("Kubernetes to notice", 2*time.Minute, func() bool { return at() == 2 })
+	// Before this, a deleted pod could be put on the same node again, and wait there forever.
+	until("the scheduler to avoid it", 2*time.Minute, func() bool {
+		return strings.Contains(run("kubectl", "get", "node", third, "-o", "jsonpath={.spec.taints[*].key}"), "node.kubernetes.io/unreachable")
+	})
 	// Its pods would only move after five minutes. Calico can't take any rule until one of them runs again.
 	run("kubectl", "delete", "pods", "-A", "--field-selector=spec.nodeName="+third, "--force", "--grace-period=0")
 	run("kubectl", "wait", "--for=condition=Available", "deployments", "-A", "--all", "--timeout=4m")

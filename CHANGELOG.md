@@ -2,8 +2,11 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
-## Next
+## v0.2.0
 
+30 December 2026. Take everything with you from the browser.
+
+- **Fixed: the watcher didn't start after `go install …@v0.1.0`,** if images may only come from known places. DiamondKube's own rule refused it. Turn your rules on again with this version, and then start the watcher.
 - **Download everything as a `.zip`** in the last step, without saving first. The fixes in step 4 can be downloaded too.
 - **Open a saved setup in the browser,** to start from its answers.
 - **Every command has a button to copy it,** and the preview has buttons that jump to its parts.
@@ -28,3 +31,4 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - It's young. Every change is tested on real clusters with the real tools, but it hasn't been tried on a managed cloud cluster. [What we tried](docs/production.md).
 - It needs Kyverno 1.20. All other tools are optional.
 - [What it can't do](docs/limits.md) is part of the documentation. Read it before you trust it with anything that matters.
+- After `go install`, the watcher is refused if images may only come from known places. Fixed in v0.2.0.

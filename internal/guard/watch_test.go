@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -340,8 +341,10 @@ func findings(t *testing.T, pod map[string]any) (out []string) {
 }
 
 func TestKnownPlacesLetTheWatcherIn(t *testing.T) {
-	exact := watcherImage + ":4f85f3b47f25@sha256:" + strings.Repeat("a", 64)
-	for image, ok := range map[string]bool{exact: true, watcherImage + ":4f85f3b47f25": false, "ghcr.io/cyberpunk042/other@sha256:" + strings.Repeat("a", 64): false, "evil.example/" + exact: false} {
+	content := "@sha256:" + strings.Repeat("a", 64)
+	exact := watcherImage + ":4f85f3b47f25" + content
+	for image, ok := range map[string]bool{exact: true, watcherImage + ":v0.1.0" + content: true, watcherImage + ":v0.2.0-rc.1" + content: true,
+		watcherImage + ":4f85f3b47f25": false, watcherImage + ":v0.1.0": false, watcherImage + ":latest" + content: false, "ghcr.io/cyberpunk042/other@sha256:" + strings.Repeat("a", 64): false, "evil.example/" + exact: false} {
 		why := knownImages(Choices{}, ImageFacts{}).check(map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "a", "image": image}}}})
 		if (why == "") != ok {
 			t.Errorf("%s: %q", image, why)
@@ -398,6 +401,8 @@ func TestImageTag(t *testing.T) {
 	} {
 		if got := imageTag(x.from); got != x.want {
 			t.Errorf("%q, want %q", got, x.want)
+		} else if image := watcherImage + ":" + got + "@sha256:" + strings.Repeat("a", 64); got != "" && !regexp.MustCompile("^"+watcherPattern+"$").MatchString(image) {
+			t.Errorf("our own rule would refuse %s", image)
 		}
 	}
 }

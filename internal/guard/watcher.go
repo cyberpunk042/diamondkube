@@ -122,7 +122,12 @@ func watcherRef(ctx context.Context) (string, error) {
 }
 
 // released is how a release names itself, also one that's only for trying.
-var released = regexp.MustCompile(`^v\d+\.\d+\.\d+(-rc\.\d+)?$`)
+const releasedPattern = `v\d+\.\d+\.\d+(-rc\.\d+)?`
+
+var released = regexp.MustCompile("^" + releasedPattern + "$")
+
+// watcherPattern is every way that imageTag can name the watcher's image, tied to its exact content.
+var watcherPattern = regexp.QuoteMeta(watcherImage) + `:([0-9a-f]{12}|` + releasedPattern + `)@sha256:[0-9a-f]{64}`
 
 // Version says which DiamondKube this is: a release, or the commit that it was built from.
 func Version() string {

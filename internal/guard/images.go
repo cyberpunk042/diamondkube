@@ -224,7 +224,7 @@ func knownImages(c Choices, f ImageFacts) Rule {
 	places = slices.Compact(places)
 	// The network test in step 6 uses one exact image, which can't change.
 	// The watcher only counts when it's tied to exact content.
-	pattern := strings.TrimSuffix(placesPattern(places), ")$") + "|" + regexp.QuoteMeta(proberImage) + "|" + regexp.QuoteMeta(watcherImage) + ":[0-9a-f]{12}@sha256:[0-9a-f]{64})$"
+	pattern := strings.TrimSuffix(placesPattern(places), ")$") + "|" + regexp.QuoteMeta(proberImage) + "|" + watcherPattern + ")$"
 	re := regexp.MustCompile(pattern)
 	return Rule{
 		ID: knownRule, Title: "Images come from places you know",
