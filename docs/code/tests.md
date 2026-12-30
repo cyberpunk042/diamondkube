@@ -73,6 +73,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
 | [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |
 | [`apply_test.go`](../../internal/guard/apply_test.go) | A webhook with no failure behaviour, and a malformed watcher manifest, are errors, never panics |
+| [`install_test.go`](../../internal/guard/install_test.go) | The Kyverno install command CI runs is pinned to the chart we tested |
 | [`alertmanager_test.go`](../../internal/guard/alertmanager_test.go) | Whether an alert would really reach someone |
 
 ### The smaller packages

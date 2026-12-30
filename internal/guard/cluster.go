@@ -417,7 +417,18 @@ type CheckItem struct {
 	Help   string `json:"help,omitempty"`
 }
 
-const installKyverno = "helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --namespace kyverno --create-namespace --wait"
+// kyvernoChartVersion is the chart that installs Kyverno v1.20.0, the
+// version the wizard is tested against. Pinning it keeps every cluster
+// job on the same code; a new chart is a deliberate change here, not a
+// surprise from whatever is newest today.
+const kyvernoChartVersion = "3.10.0"
+
+const installKyverno = "helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --version " + kyvernoChartVersion + " --namespace kyverno --create-namespace --wait"
+
+// kyvernoInstall is the command that the wizard shows and that CI runs.
+// It is a function, not a string built at init time, so CI can ask for
+// it through a test instead of scraping the source with sed.
+func kyvernoInstall() string { return installKyverno }
 
 // can asks Kubernetes whether you may do something everywhere, without trying it.
 func (c *Cluster) can(ctx context.Context, verb, group, resource string) (bool, error) {

@@ -47,7 +47,7 @@ flowchart LR
 ```
 
 1. **A cluster of its own.** Most jobs use kind. `kubearmor`, `tetragon` and `size` use K3s directly on the machine: the first two need the machine's real kernel, and the last one needs its speed.
-2. **Kyverno, installed with the command that the wizard shows.** The job reads that command out of the Go code. KubeArmor, Tetragon and the scanner are installed in the same way. If a command that we show to people stops working, CI fails.
+2. **Kyverno, installed with the command that the wizard shows.** Every job asks for it through `TestKyvernoCommand`, the same test that checks the chart is pinned. KubeArmor and Tetragon are installed in the same way. If a command that we show to people stops working, CI fails.
 3. **The tools themselves,** installed the way their makers describe. [The scripts](repository.md#scripts) are in `demo`.
 4. **Tests in Go.** [Each one](tests.md#real-clusters) applies a plan, attacks, and checks that the apps still work.
 5. **The page.** [A real Chrome](repository.md#clicking-through-it) clicks through it, and asks the cluster what's true after each step.
@@ -204,27 +204,27 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `systems` | All that need no cluster | |
 | `node-tools` | `TestPublishedToolsPass` | |
 | `demo` | 20 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
-| `kyverno` | All that need nothing but Kyverno | `e2e` |
-| `kubearmor` | `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
-| `tetragon` | `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
-| `apps` | `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
-| `cilium` | `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
-| `calico` | `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
-| `linkerd` | `TestLinkerdOnTheCluster` | |
-| `databases` | `TestDatabasesOnTheCluster` | `e2e-infra` |
-| `istio` | `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
-| `egress` | `TestEgressOnTheCluster` | |
-| `visitors` | `TestWaysOnTheCluster` | |
-| `learn` | | `e2e-learn` |
-| `tools` | `TestToolsKeepWorking` | |
-| `argo` | `TestArgoOnTheCluster` | |
-| `prometheus` | | `e2e-watch` |
-| `vulnerabilities` | `TestScannerCommand`, `TestExploited`, `TestScansGoOn` | `e2e-holes` |
-| `kubescape` | `TestExploited` | |
-| `ask` | `TestRightsOnTheCluster`, `TestAtRestOnTheCluster` | `e2e-ask` |
-| `nodes` | `TestNodesComeAndGo` | |
-| `size` | `TestSize` | |
-| `clusters` | None: it runs `diamondkube clusters`, and checks the answer | |
+| `kyverno` | `TestKyvernoCommand`, All that need nothing but Kyverno | `e2e` |
+| `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
+| `tetragon` | `TestKyvernoCommand`, `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
+| `apps` | `TestKyvernoCommand`, `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
+| `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
+| `calico` | `TestKyvernoCommand`, `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
+| `linkerd` | `TestKyvernoCommand`, `TestLinkerdOnTheCluster` | |
+| `databases` | `TestKyvernoCommand`, `TestDatabasesOnTheCluster` | `e2e-infra` |
+| `istio` | `TestKyvernoCommand`, `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
+| `egress` | `TestKyvernoCommand`, `TestEgressOnTheCluster` | |
+| `visitors` | `TestKyvernoCommand`, `TestWaysOnTheCluster` | |
+| `learn` | `TestKyvernoCommand` | `e2e-learn` |
+| `tools` | `TestKyvernoCommand`, `TestToolsKeepWorking` | |
+| `argo` | `TestKyvernoCommand`, `TestArgoOnTheCluster` | |
+| `prometheus` | `TestKyvernoCommand` | `e2e-watch` |
+| `vulnerabilities` | `TestKyvernoCommand`, `TestScannerCommand`, `TestExploited`, `TestScansGoOn` | `e2e-holes` |
+| `kubescape` | `TestKyvernoCommand`, `TestExploited` | |
+| `ask` | `TestKyvernoCommand`, `TestRightsOnTheCluster`, `TestAtRestOnTheCluster` | `e2e-ask` |
+| `nodes` | `TestKyvernoCommand`, `TestNodesComeAndGo` | |
+| `size` | `TestKyvernoCommand`, `TestSize` | |
+| `clusters` | `TestKyvernoCommand`, None: it runs `diamondkube clusters`, and checks the answer | |
 
 A name stands for every test that starts with it. `e2e` goes through the whole wizard, and the others through one part of the page. They're in [the folder `ui`](repository.md#clicking-through-it).
 
@@ -266,9 +266,9 @@ flowchart LR
 - **No secrets.** There's no password or key stored for the pipeline. A pull request from a stranger can't steal what isn't there.
 - **The checkout keeps no credentials,** so nothing that runs later can push to the repository.
 - **What's fixed to a version, and what isn't.** Most tools are, so a job only changes when we change it. There are exceptions:
-  - Kyverno and KubeArmor come in their newest version, because that's what people get from the command that we show them.
+  - KubeArmor comes in its newest version, because that's what people get from the command that we show them. Kyverno is the exception: it is pinned to the chart we tested, so a new Kyverno release is a deliberate change here, not a surprise in every job at once.
   - Kubescape and some of the tools that `node-tools` downloads are also the newest ones.
-  - So is `govulncheck`, which looks for known vulnerabilities.
+  - The kind nodes are pinned to `kindest/node:v1.37.0`, and `govulncheck` to v1.11.0.
 
   Because of these, a job can fail although nobody changed our code. That's wanted: we should hear about it before our users do.
 
@@ -292,7 +292,7 @@ export KUBECONFIG=$PWD/test-kubeconfig
 ```
 
 ```bash
-helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --namespace kyverno --create-namespace --wait && kubectl apply -f demo/shop.yaml
+helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.10.0 --namespace kyverno --create-namespace --wait && kubectl apply -f demo/shop.yaml
 ```
 
 ```bash

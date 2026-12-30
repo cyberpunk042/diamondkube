@@ -31,7 +31,7 @@ jobs:
       # cosign needs an old PGP package that has no fixed version. Any other finding fails.
       - name: No other known vulnerabilities
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           out=$("$(go env GOPATH)/bin/govulncheck" ./...) || [ $? = 3 ]
           echo "$out"
           found=$(sed -n 's/^Vulnerability #[0-9]*: //p' <<<"$out")
@@ -92,10 +92,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno with the command the wizard shows
         run: |
-          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          command=$(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p')
           test -n "$command"
           echo "$command"
           $command --timeout 5m
@@ -151,10 +151,10 @@ jobs:
         with: {go-version-file: go.mod}
       - run: sh demo/audited.sh
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: demo/audited-kind.yaml}
+        with: {cluster_name: diamondkube, config: demo/audited-kind.yaml, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno and the demo shop
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Compare permissions with the real audit log, and see whether secrets are encrypted
@@ -178,10 +178,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno and the demo shop
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Give each app its own rule, and try to connect from everywhere
@@ -207,10 +207,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, cert-manager and Vault
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           demo/tools.sh
       - name: Close them, and use them
         run: DIAMONDKUBE_TEST_TOOLS=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestToolsKeepWorking ./internal/guard/
@@ -244,11 +244,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, and what lets visitors in
         env: {THROUGH: "${{ matrix.through }}"}
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           case "$THROUGH" in
             ambient|sidecar) kubectl apply -f demo/shop.yaml; demo/istio.sh "$THROUGH"; demo/doors.sh istio ;;
             *) demo/doors.sh "$THROUGH" ;;
@@ -277,10 +277,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, start the demo shop, and put it into the mesh
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           demo/istio.sh ambient
       - name: Allow one website for one app, and try to reach the rest
@@ -303,10 +303,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno and Argo CD
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           demo/argo.sh
       - name: Close Argo CD, deploy with it, and let it keep our rules
         run: |
@@ -341,7 +341,7 @@ jobs:
           for _ in $(seq 60); do kubectl get nodes | grep -q ' Ready' && break; sleep 2; done
       - name: Install Kyverno with the command the wizard shows
         run: |
-          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          command=$(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p')
           test -n "$command"
           echo "$command"
           $command --timeout 5m
@@ -420,7 +420,7 @@ jobs:
           for _ in $(seq 60); do kubectl get nodes | grep -q ' Ready' && break; sleep 2; done
       - name: Install Kyverno with the command the wizard shows
         run: |
-          command=$(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go)
+          command=$(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p')
           test -n "$command"
           echo "$command"
           $command --timeout 5m
@@ -494,10 +494,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, start the demo shop, and put it into the mesh
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           demo/istio.sh ${{ matrix.mode }}
       - name: Turn the rules on, restart apps behind them, and attack them
@@ -528,10 +528,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, start the demo shop, and put it into the mesh
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           demo/linkerd.sh
       - name: Turn the rules on, restart apps behind them, and attack them
@@ -554,10 +554,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, the demo shop, and the databases
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           demo/databases.sh
       - name: Give each app its own rule, and take a copy away from each database
@@ -586,11 +586,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: demo/cilium-kind.yaml, wait: 0s}
+        with: {cluster_name: diamondkube, config: demo/cilium-kind.yaml, node_image: kindest/node:v1.37.0, wait: 0s}
       - run: demo/cilium.sh
       - name: Install Kyverno, and start the demo shop
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n payments deployment/checkout-api --timeout=2m
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
@@ -619,11 +619,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: demo/calico-kind.yaml, wait: 0s}
+        with: {cluster_name: diamondkube, config: demo/calico-kind.yaml, node_image: kindest/node:v1.37.0, wait: 0s}
       - run: demo/calico.sh
       - name: Install Kyverno, and start the demo shop
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n payments deployment/checkout-api --timeout=2m
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
@@ -658,10 +658,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: "demo/${{ matrix.network }}-kind.yaml", wait: 0s}
+        with: {cluster_name: diamondkube, config: "demo/${{ matrix.network }}-kind.yaml", node_image: kindest/node:v1.37.0, wait: 0s}
       - run: demo/${{ matrix.network }}.sh
       - name: Install Kyverno
-        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+        run: $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
       - name: Build the learner's image
         if: matrix.network == 'cilium'
         run: |
@@ -699,11 +699,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube, config: "${{ matrix.config }}", wait: "${{ matrix.wait }}"}
+        with: {cluster_name: diamondkube, config: "${{ matrix.config }}", node_image: kindest/node:v1.37.0, wait: "${{ matrix.wait }}"}
       - if: matrix.network == 'calico'
         run: demo/calico.sh
       - name: Install Kyverno
-        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+        run: $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
       - name: Stop nodes, upgrade, and attack all the while
         run: DIAMONDKUBE_TEST_NODES=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -run TestNodesComeAndGo -v -timeout 35m ./internal/guard
       - name: Show what went wrong
@@ -732,7 +732,7 @@ jobs:
           mkdir -p ~/.kube && sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config && chmod 600 ~/.kube/config
           until kubectl get nodes --no-headers | grep -w Ready; do sleep 2; done
       - name: Install Kyverno
-        run: $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+        run: $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
       - name: Add 2,000 pretend apps
         run: demo/size.sh
       - name: Close and open all of them, and take the time
@@ -753,14 +753,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: better}
+        with: {cluster_name: better, node_image: kindest/node:v1.37.0}
       - name: Two more clusters, and Kyverno's standard policies in one
         run: |
           kind create cluster --name weak --wait 120s
           kind create cluster --name away
           docker stop away-control-plane
           kubectl config use-context kind-better
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           helm install kyverno-policies oci://ghcr.io/kyverno/charts/kyverno-policies --version 3.10.0 -n kyverno --set validationFailureAction=Enforce --set 'vpolExclude.excludeNamespaces={local-path-storage}'
           for c in better weak; do kubectl --context "kind-$c" create deployment web --image=registry.k8s.io/pause:3.10; done
           sleep 15
@@ -791,10 +791,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, Prometheus and the demo shop
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           helm install mon oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version 96.11.1 -n monitoring --create-namespace --wait --timeout 8m \
             --set-json 'alertmanager.config.receivers=[{"name":"null"},{"name":"team","webhook_configs":[{"url":"http://nobody.monitoring.svc/"}]}]' \
             --set-string 'alertmanager.config.route.receiver=${{ matrix.route }}'
@@ -838,10 +838,10 @@ jobs:
           cosign verify "ghcr.io/aquasecurity/trivy@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp "^https://github.com/aquasecurity/" >/dev/null
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno, and the scanner with the command the app shows
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           go test -count=1 -v -run TestScannerCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p' > "$RUNNER_TEMP/scanner.sh"
           cat "$RUNNER_TEMP/scanner.sh"; test -s "$RUNNER_TEMP/scanner.sh"
           sh "$RUNNER_TEMP/scanner.sh"
@@ -890,10 +890,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
-        with: {cluster_name: diamondkube}
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno and Kubescape
         run: |
-          $(sed -n 's/^const installKyverno = "\(.*\)"$/\1/p' internal/guard/cluster.go) --timeout 5m
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           helm install kubescape kubescape-operator --repo https://kubescape.github.io/helm-charts/ -n kubescape --create-namespace --wait --timeout 8m \
             --set clusterName=ci --set capabilities.vulnerabilityScan=enable --set capabilities.continuousScan=disable
       - name: Refuse what attackers know
