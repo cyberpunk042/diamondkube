@@ -88,39 +88,44 @@ func TestWriteFix(t *testing.T) {
 		left     string // rules
 		contains []string
 		not      []string
+		text     string // one change must say this
 		levels   string // rule=level, in order
 	}{
 		{"root, watched for long", "Deployment", `{containers: [{name: a, image: "x:1"}]}`,
 			watched(looked{user: 0, ran: 3 * day, folders: []string{"/tmp", "/var/cache/app"}}), "",
-			[]string{"runAsUser: 10001", "mountPath: /var/cache/app", "mountPath: /tmp", "readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false"}, []string{"sysctls", "fsGroup", "image:"},
+			[]string{"runAsUser: 10001", "mountPath: /var/cache/app", "mountPath: /tmp", "readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false"}, []string{"sysctls", "fsGroup", "image:"}, "",
 			"no-root=check no-privilege-gain=ready read-only-files=ready"},
 		{"not watched", "CronJob", `{containers: [{name: a, image: "x:1", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false}}]}`,
-			evidence{}, "", []string{"jobTemplate:", "mountPath: /tmp"}, []string{"runAs"}, "read-only-files=check"},
+			evidence{}, "", []string{"jobTemplate:", "mountPath: /tmp"}, []string{"runAs"}, "", "read-only-files=check"},
+		{"a job that ran long enough", "Job", `{containers: [{name: a, image: "x:1", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false}}]}`,
+			evidence{containers: map[string]looked{"a": {ok: true, user: 1000, ran: time.Minute, why: "its last run finished 2 days after it started"}}, once: map[string]ranOnce{"a": {ran: 3 * day}}}, "", []string{"template:", "mountPath: /tmp"}, []string{"runAs", "come back"}, "wrote nothing else", "read-only-files=ready"},
+		{"a job that ran only a minute", "Job", `{containers: [{name: a, image: "x:1", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false}}]}`,
+			evidence{containers: map[string]looked{"a": {ok: true, user: 1000, ran: time.Minute, why: "its last run finished 2 minutes after it started"}}, once: map[string]ranOnce{"a": {ran: 2 * time.Minute}}}, "", []string{"template:", "mountPath: /tmp"}, nil, "run for only 1 minute", "read-only-files=check"},
 		{"writes next to its program", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false}}]}`,
-			watched(looked{user: 5, ran: 3 * day, stuck: []string{"/app/db"}}), "read-only-files", nil, nil, "read-only-files=yours"},
+			watched(looked{user: 5, ran: 3 * day, stuck: []string{"/app/db"}}), "read-only-files", nil, nil, "", "read-only-files=yours"},
 		{"root, and writes where only root can", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {allowPrivilegeEscalation: false}}]}`,
-			watched(looked{user: 0, ran: 3 * day, stuck: []string{"/etc/x"}}), "no-root read-only-files", nil, nil, "no-root=yours read-only-files=yours"},
+			watched(looked{user: 0, ran: 3 * day, stuck: []string{"/etc/x"}}), "no-root read-only-files", nil, nil, "", "no-root=yours read-only-files=yours"},
 		{"already an ordinary user", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			watched(looked{user: 1000}), "", []string{"runAsUser: 1000", "runAsNonRoot: true"}, []string{"volumes"}, "no-root=ready"},
+			watched(looked{user: 1000}), "", []string{"runAsUser: 1000", "runAsNonRoot: true"}, []string{"volumes"}, "", "no-root=ready"},
 		{"a user with only a name", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			evidence{containers: map[string]looked{"a": {user: -1}}, users: map[string]imageUser{"x:1": {true, "node"}}}, "no-root", nil, nil, "no-root=yours"},
+			evidence{containers: map[string]looked{"a": {user: -1}}, users: map[string]imageUser{"x:1": {true, "node"}}}, "no-root", nil, nil, "", "no-root=yours"},
 		{"a low port and stored files", "StatefulSet", `{securityContext: {sysctls: [{name: net.core.somaxconn, value: "9"}]}, containers: [{name: a, image: "x:1", securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}], volumes: [{name: d, persistentVolumeClaim: {claimName: d}}]}`,
-			watched(looked{user: 0, lowPort: true}), "", []string{"ip_unprivileged_port_start", "net.core.somaxconn", "fsGroup: 10001"}, nil, "no-root=check"},
+			watched(looked{user: 0, lowPort: true}), "", []string{"ip_unprivileged_port_start", "net.core.somaxconn", "fsGroup: 10001"}, nil, "", "no-root=check"},
 		{"full control", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {privileged: true, runAsNonRoot: true, readOnlyRootFilesystem: true}}]}`,
-			evidence{}, "no-privileged no-privilege-gain", nil, nil, "no-privileged=yours no-privilege-gain=yours"},
+			evidence{}, "no-privileged no-privilege-gain", nil, nil, "", "no-privileged=yours no-privilege-gain=yours"},
 		{"extra rights", "Deployment", `{containers: [{name: a, image: "x:1", securityContext: {capabilities: {add: [NET_ADMIN]}, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			evidence{}, "no-root", nil, nil, "no-root=yours"},
+			evidence{}, "no-root", nil, nil, "", "no-root=yours"},
 		{"latest, running", "Deployment", `{containers: [{name: a, image: "reg:5000/x", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			evidence{digests: map[string]string{"reg:5000/x": digest}, running: map[string]bool{"reg:5000/x": true}}, "", []string{"image: reg:5000/x@" + digest}, nil, "fixed-image-version=ready"},
+			evidence{digests: map[string]string{"reg:5000/x": digest}, running: map[string]bool{"reg:5000/x": true}}, "", []string{"image: reg:5000/x@" + digest}, nil, "", "fixed-image-version=ready"},
 		{"latest, not found", "Deployment", `{containers: [{name: a, image: "x:latest", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			evidence{}, "fixed-image-version", nil, nil, "fixed-image-version=yours"},
+			evidence{}, "fixed-image-version", nil, nil, "", "fixed-image-version=yours"},
 		{"the node's network and files", "CronJob", `{hostNetwork: true, containers: [{name: a, image: "x:latest", ports: [{containerPort: 80, hostPort: 80, protocol: TCP}], securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}], volumes: [{name: p, hostPath: {path: /proc}}]}`,
-			evidence{digests: map[string]string{"x:latest": digest}}, "no-host-files", []string{"hostNetwork: null", "hostPort: null", "image: x@" + digest, "Still to solve by hand: no-host-files"}, []string{"hostPath"},
+			evidence{digests: map[string]string{"x:latest": digest}}, "no-host-files", []string{"hostNetwork: null", "hostPort: null", "image: x@" + digest, "Still to solve by hand: no-host-files"}, []string{"hostPath"}, "",
 			"no-host-access=check no-host-files=yours fixed-image-version=check"},
 		{"an agent on every node", "DaemonSet", `{hostNetwork: true, containers: [{name: a, image: "x:1", securityContext: {runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}}]}`,
-			evidence{}, "no-host-access", nil, nil, "no-host-access=yours"},
+			evidence{}, "no-host-access", nil, nil, "", "no-host-access=yours"},
 		{"two containers and a start-up one", "Deployment", `{initContainers: [{name: i, image: "x:1"}], containers: [{name: a, image: "x:1", volumeMounts: [{name: t, mountPath: /tmp}]}, {name: b, image: "x:1"}], volumes: [{name: t, emptyDir: {}}]}`,
-			evidence{containers: map[string]looked{"a": {ok: true, user: 0, ran: 3 * day, folders: []string{"/tmp/x"}}}}, "", []string{"initContainers:", "name: writable-tmp-i", "name: writable-tmp-b"}, []string{"writable-tmp-a", "writable-tmp-x"}, ""},
+			evidence{containers: map[string]looked{"a": {ok: true, user: 0, ran: 3 * day, folders: []string{"/tmp/x"}}}}, "", []string{"initContainers:", "name: writable-tmp-i", "name: writable-tmp-b"}, []string{"writable-tmp-a", "writable-tmp-x"}, "", ""},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			w := Workload{Namespace: "shop", Kind: x.kind, Name: "web", Pod: map[string]any{}}
@@ -152,6 +157,9 @@ func TestWriteFix(t *testing.T) {
 			var levels []string
 			for _, c := range got.Changes {
 				levels = append(levels, c.Rule+"="+c.Level)
+				if x.text != "" && !strings.Contains(c.Text, x.text) {
+					t.Errorf("no %q in the change for %s: %s", x.text, c.Rule, c.Text)
+				}
 			}
 			if l := strings.Join(levels, " "); x.levels != "" && !sameSet(levels, strings.Fields(x.levels)) {
 				t.Errorf("levels %s, want %s", l, x.levels)

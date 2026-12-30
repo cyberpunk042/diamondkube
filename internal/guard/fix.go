@@ -43,6 +43,29 @@ const fixUser = int64(10001)
 // watchedLongEnough is how long an app must have run before we trust what we saw it write.
 const watchedLongEnough = 24 * time.Hour
 
+// jobGrace is how long a pod from a Job or a CronJob may have finished before its files
+// are gone from the node. Kubernetes keeps finished pods only until it collects them.
+const jobGrace = 24 * time.Hour
+
+// finishedAt returns when a pod's last container finished, or nil while it's running or
+// hasn't started. A pod that failed may have stopped before its work, so only a pod that
+// succeeded counts; jobGrace keeps old finished pods, whose files are already gone, out.
+func finishedAt(p *corev1.Pod) *time.Time {
+	if p.Status.Phase != corev1.PodSucceeded || p.Status.StartTime == nil {
+		return nil
+	}
+	var last time.Time
+	for _, s := range slices.Concat(p.Status.ContainerStatuses, p.Status.InitContainerStatuses) {
+		if s.State.Terminated != nil && s.State.Terminated.FinishedAt.Time.After(last) {
+			last = s.State.Terminated.FinishedAt.Time
+		}
+	}
+	if last.IsZero() || time.Since(last) > jobGrace {
+		return nil
+	}
+	return &last
+}
+
 // Change is one part of a fix.
 type Change struct {
 	Rule  string `json:"rule"`
@@ -84,6 +107,11 @@ type imageUser struct {
 	name  string // such as "", "0", "1000" or "node"
 }
 
+// ranOnce says a Job or CronJob pod finished, and how long it ran before it did.
+type ranOnce struct {
+	ran time.Duration
+}
+
 // evidence is everything a fix is based on. Maps use the container's name or image as key.
 type evidence struct {
 	containers map[string]looked
@@ -91,6 +119,7 @@ type evidence struct {
 	digests    map[string]string
 	running    map[string]bool // the digest is the one running now
 	newer      map[string]*Newer
+	once       map[string]ranOnce // what a finished pod of a Job or CronJob showed
 }
 
 // Fixes writes a patch for every app that breaks a rule. It changes nothing.
@@ -150,21 +179,39 @@ func podSpec(w Workload) (*corev1.PodSpec, error) {
 	return s, runtime.DefaultUnstructuredConverter.FromUnstructured(w.Pod["spec"].(map[string]any), s)
 }
 
-// look gathers evidence from the app's newest running pod and from its registry.
+// look gathers evidence from the app's newest pod and from its registry. For a Deployment
+// and the others that keep pods running, that's a running pod. For a Job or a CronJob it's
+// the newest pod that finished, because those apps are only running when they work.
 func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs []Finding, refused []refusedImage, opts []remote.Option) evidence {
-	e := evidence{map[string]looked{}, map[string]imageUser{}, map[string]string{}, map[string]bool{}, map[string]*Newer{}}
+	e := evidence{map[string]looked{}, map[string]imageUser{}, map[string]string{}, map[string]bool{}, map[string]*Newer{}, map[string]ranOnce{}}
 	broke := func(id string) bool { return slices.ContainsFunc(fs, func(f Finding) bool { return f.Rule == id }) }
 	inside := broke("read-only-files") || broke("no-root")
+	jobs := w.Kind == "Job" || w.Kind == "CronJob"
 
-	var pod *corev1.Pod
+	pod, ran := (*corev1.Pod)(nil), ranOnce{}
 	why := "it has no running pod right now"
+	if jobs {
+		why = "it has no finished pod to look at right now"
+	}
 	if len(w.Selector) > 0 {
 		l, err := c.kube.CoreV1().Pods(w.Namespace).List(ctx, metav1.ListOptions{LabelSelector: labels.Set(w.Selector).String()})
 		if err != nil {
 			why = "we couldn't list its pods"
 		} else {
 			for i, p := range l.Items {
-				if ready(&p) && (pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp)) {
+				if !jobs && !ready(&p) {
+					continue
+				}
+				if jobs {
+					// Kubernetes keeps finished pods for a while. The newest one that
+					// finished well is the app's last run.
+					fin := finishedAt(&p)
+					if fin != nil && (pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp)) {
+						pod, ran = &l.Items[i], ranOnce{fin.Sub(p.Status.StartTime.Time)}
+					}
+					continue
+				}
+				if pod == nil || pod.CreationTimestamp.Before(&p.CreationTimestamp) {
 					pod = &l.Items[i]
 				}
 			}
@@ -181,8 +228,13 @@ func (c *Cluster) look(ctx context.Context, w Workload, spec *corev1.PodSpec, fs
 				if at := strings.LastIndex(s.ImageID, "@sha256:"); at >= 0 && imageIn(pod, s.Name) == ct.Image {
 					e.digests[ct.Image], e.running[ct.Image] = s.ImageID[at+1:], true
 				}
-				if inside && s.State.Running != nil {
+				if inside && (s.State.Running != nil || finishedAt(pod) != nil) {
 					seen = c.lookInside(ctx, pod, ct)
+					if jobs && seen.ok && finishedAt(pod) != nil {
+						// The pod finished, so its files are judged from its creation.
+						seen.why = "its last run finished " + span(ran.ran) + " after it started"
+						e.once[ct.Name] = ran
+					}
 				} else if s.State.Running == nil {
 					seen.why = "it had already finished"
 				}
@@ -230,7 +282,8 @@ func imageIn(p *corev1.Pod, container string) string {
 	return ""
 }
 
-// lookInside asks a running container who it is, and what it has written since it started.
+// lookInside asks a container who it is, and what it has written since it started. It runs
+// in a running pod, or in one a Job finished with, while the node still has it.
 // It only reads: it runs date, id, cat and find.
 func (c *Cluster) lookInside(ctx context.Context, pod *corev1.Pod, ct corev1.Container) looked {
 	seen := looked{user: -1}
@@ -242,14 +295,21 @@ func (c *Cluster) lookInside(ctx context.Context, pod *corev1.Pod, ct corev1.Con
 		seen.lowPort = seen.lowPort || (!pod.Spec.HostNetwork && listensLow(run("cat", f).out))
 	}
 	i := slices.IndexFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool { return s.Name == ct.Name })
-	// Use the node's clock, because this computer's may be off.
+	// Use the node's clock, because this computer's may be off. A finished pod has no start
+	// of its own to measure from, so its files are judged by age instead.
 	now, err := strconv.ParseInt(strings.TrimSpace(run("date", "-u", "+%s").out), 10, 64)
-	if err != nil || i < 0 || pod.Status.ContainerStatuses[i].State.Running == nil {
+	finished := i >= 0 && pod.Status.ContainerStatuses[i].State.Terminated != nil
+	if err != nil || i < 0 || (pod.Status.ContainerStatuses[i].State.Running == nil && !finished) {
 		seen.why = "its image has no tools to look with"
 		return seen
 	}
 	seen.ran = max(0, time.Unix(now, 0).Sub(pod.Status.ContainerStatuses[i].State.Running.StartedAt.Time))
 	since := "-" + strconv.Itoa(int(seen.ran.Minutes())+2) // whole minutes, and one to spare
+	if finished {
+		// A finished pod's container has no StartedAt to measure from, so its files are
+		// judged from the pod's creation instead: anything newer than that is what the run wrote.
+		since = "-" + strconv.Itoa(int(time.Since(pod.CreationTimestamp.Time).Minutes())+2)
+	}
 	mounts := run("cat", "/proc/mounts")
 	files := run("find", "/", "-xdev", "!", "-type", "d", "-mmin", since)
 	// find also fails when it may not read a folder. Then the app can't write there either.
@@ -645,6 +705,9 @@ func fixFiles(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 		switch {
 		case !seen.ok:
 			add(rule, FixCheck, "The files of %s become read-only. %s We couldn't see what else it writes, because %s.", ct.Name, room, seen.why)
+		case e.once[ct.Name].ran >= watchedLongEnough:
+			// A Job or CronJob that ran long enough to do all its usual work counts as watched.
+			add(rule, FixReady, "The files of %s become read-only. %s Its last run took %s and wrote nothing else. That's long enough to do all its usual work.", ct.Name, room, span(e.once[ct.Name].ran))
 		case seen.ran < watchedLongEnough:
 			add(rule, FixCheck, "The files of %s become read-only. %s We found nothing else it wrote, but it has run for only %s. Come back when it has done all its usual work.", ct.Name, room, span(seen.ran))
 		default:
