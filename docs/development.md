@@ -41,7 +41,7 @@ go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
 Two tests need a cluster of their own:
 
 - **Nodes that stop.** Make it with `kind create cluster --name diamondkube --config demo/nodes-kind.yaml`, install Kyverno, and set `DIAMONDKUBE_TEST_NODES=1` for `-run TestNodesComeAndGo`. It stops the cluster's nodes with Docker.
-- **2,000 apps.** `demo/size.sh` adds them to a cluster that you can throw away. Then set `DIAMONDKUBE_TEST_SIZE=1` for `-run TestSize`. It fails when something takes much longer than it should.
+- **2,000 apps.** `demo/size.sh` adds them to a cluster that you can throw away. Then set `DIAMONDKUBE_TEST_SIZE=1` for `-run TestSize`. It fails when something takes much longer than it should. Note: this test cannot run against a k3s cluster newer than v1.37.2. kwok v0.8.0 writes two same-family IPs into `status.podIPs` when driving pods on k3s v1.37.4, which modern Kubernetes rejects, so pods never become Ready and the test stalls. CI pins k3s v1.37.2 and is unaffected; run the size test against that version, or a plain kind cluster without kwok.
 
 After changing the interface, rebuild its styles:
 
