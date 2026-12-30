@@ -69,7 +69,7 @@ jobs:
         run: |
           file="diamondkube_${VERSION#v}_${{ matrix.file }}"
           mkdir dist/unpacked
-          case $file in *.zip) unzip -q "dist/$file" -d dist/unpacked;; *) tar -xzf "dist/$file" -C dist/unpacked;; esac
+          case $file in *.zip) powershell -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Expand-Archive 'dist/$file' dist/unpacked";; *) tar -xzf "dist/$file" -C dist/unpacked;; esac
           release/try.sh "dist/unpacked/diamondkube$(go env GOEXE)" "$VERSION"
 
   publish:
@@ -103,12 +103,13 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
-          image="$IMAGE@$(digest "$IMAGE:${GITHUB_SHA:0:12}")"
+          go install github.com/google/go-containerregistry/cmd/crane@v0.22.1
+          crane="$(go env GOPATH)/bin/crane"
+          image="$IMAGE@$("$crane" digest "$IMAGE:${GITHUB_SHA:0:12}")"
           cosign verify "$image" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" > /dev/null
-          docker buildx imagetools create -t "$IMAGE:$VERSION" "$image"
-          [ "$image" = "$IMAGE@$(digest "$IMAGE:$VERSION")" ]
+          "$crane" tag "$image" "$VERSION"
+          [ "$image" = "$IMAGE@$("$crane" digest "$IMAGE:$VERSION")" ]
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
