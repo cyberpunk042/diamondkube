@@ -103,9 +103,12 @@ const CHIP = {
   red: 'bg-rose-500/15 text-rose-300 border-rose-500/30', grey: 'bg-slate-800 text-slate-300 border-slate-700',
 };
 const chip = (color, text) => `<span class="chip ${CHIP[color]}">${esc(text)}</span>`;
+// Every text goes through esc(), also the first two parts of heading
+// and tile: the `side` and the colour are markup of our own, but the
+// words can come from a cluster. chip already escapes its text.
 const heading = (title, text, side = '') => `<div class="flex flex-wrap items-start justify-between gap-4 mb-6">
-  <div class="max-w-2xl"><h2 class="text-2xl font-bold tracking-tight">${title}</h2><p class="text-sm text-slate-400 mt-1">${text}</p></div>${side}</div>`;
-const tile = (label, value, note, color = 'text-white') => `<div class="panel p-4 min-w-0"><div class="text-xs text-slate-400">${label}</div>
+  <div class="max-w-2xl"><h2 class="text-2xl font-bold tracking-tight">${esc(title)}</h2><p class="text-sm text-slate-400 mt-1">${esc(text)}</p></div>${side}</div>`;
+const tile = (label, value, note, color = 'text-white') => `<div class="panel p-4 min-w-0"><div class="text-xs text-slate-400">${esc(label)}</div>
   <div class="text-xl font-bold mt-1 truncate ${color}" title="${esc(value)}">${esc(value)}</div><div class="text-xs text-slate-400 mt-1">${esc(note)}</div></div>`;
 const guard = id => state.plan.guards.find(g => g.id === id);
 const rule = id => state.plan.rules.find(r => r.id === id);
@@ -413,7 +416,7 @@ const fixLine = c => `<div class="flex items-start gap-2 mt-2.5"><span class="sh
 function fixBar() {
   const weak = state.plan.results.filter(r => r.findings.length).length;
   if (!weak) return '';
-  const box = (title, text, button, more = '') => `<div class="panel p-5 mb-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">${title}</h3><p class="text-sm text-slate-400 mt-1">${text}</p></div>${button}</div>${more}</div>`;
+  const box = (title, text, button, more = '') => `<div class="panel p-5 mb-5"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">${esc(title)}</h3><p class="text-sm text-slate-400 mt-1">${esc(text)}</p></div>${button}</div>${more}</div>`;
   if (!state.fixes) return box('Let the wizard write the fixes', `It looks inside one running pod of each weak app, to see who the app runs as and which files it writes. It only reads, and your apps stay as they are.`, '<button data-do="fixes" class="btn-main">Write the fixes</button>');
   const some = state.fixes.filter(f => f.patch), solved = state.fixes.filter(f => f.patch && !f.left.length).length, at = state.fixesAt;
   return box(`The fixes would solve ${solved} of ${count(weak, 'weak app')}`, solved === weak ? 'Read what to check for each app below.' : 'The others need a decision from you. Each app below says which.',

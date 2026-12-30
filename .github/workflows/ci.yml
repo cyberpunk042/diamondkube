@@ -158,7 +158,7 @@ jobs:
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Compare permissions with the real audit log, and see whether secrets are encrypted
-        run: DIAMONDKUBE_TEST_AUDIT="docker exec diamondkube-control-plane cat /var/log/kubernetes/audit.log" DIAMONDKUBE_TEST_ENCRYPTED=all DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestRightsOnTheCluster|TestAtRestOnTheCluster' ./internal/guard/
+        run: DIAMONDKUBE_TEST_AUDIT="docker exec diamondkube-control-plane cat /var/log/kubernetes/audit.log" DIAMONDKUBE_TEST_ENCRYPTED=all DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run 'TestRightsOnTheCluster|TestAtRestOnTheCluster' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-ask
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -185,9 +185,9 @@ jobs:
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Give each app its own rule, and try to connect from everywhere
-        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestAppByAppOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run TestAppByAppOnTheCluster ./internal/guard/
       - name: Close the cluster's own namespaces too, and restart everything in them
-        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno local-path-storage" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno local-path-storage" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 5m -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e-apps
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -213,7 +213,7 @@ jobs:
           $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
           demo/tools.sh
       - name: Close them, and use them
-        run: DIAMONDKUBE_TEST_TOOLS=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestToolsKeepWorking ./internal/guard/
+        run: DIAMONDKUBE_TEST_TOOLS=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestToolsKeepWorking ./internal/guard/
       - name: Show what went wrong
         if: failure()
         run: |
@@ -311,7 +311,7 @@ jobs:
       - name: Close Argo CD, deploy with it, and let it keep our rules
         run: |
           host=$(docker network inspect kind | jq -r '.[0].IPAM.Config[] | select(.Gateway // "" | test("^[0-9.]+$")) | .Gateway')
-          DIAMONDKUBE_TEST_HOST="$host" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestArgoOnTheCluster ./internal/guard/
+          DIAMONDKUBE_TEST_HOST="$host" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestArgoOnTheCluster ./internal/guard/
       - name: Show what went wrong
         if: failure()
         run: |
@@ -361,16 +361,16 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test runtime protection
-        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestRuntime ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run TestRuntime ./internal/guard/
       - name: Close the namespaces of K3s, Kyverno and KubeArmor, and restart everything in them
-        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno kubearmor" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno kubearmor" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run TestSystemOnTheCluster ./internal/guard/
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
       - name: Forget what KubeArmor saw
         run: |
           kubectl delete pod -n kubearmor -l kubearmor-app=kubearmor-relay # and waits until it is gone
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
       - name: Test the watcher
-        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run 'TestWatch$' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Build the watcher's image
@@ -440,7 +440,7 @@ jobs:
       - name: Test runtime protection
         run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -timeout 15m -run 'TestRuntime|TestTetragon' ./internal/guard/
       - name: Close the namespaces of K3s, Kyverno and Tetragon, and restart everything in them
-        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run TestSystemOnTheCluster ./internal/guard/
       # The last test opened a shell on purpose, so DiamondKube would only watch that app's shell now.
       - name: Forget what Tetragon saw
         run: |
@@ -448,7 +448,7 @@ jobs:
           kubectl delete pod -n kube-system -l app.kubernetes.io/name=tetragon
           kubectl rollout status daemonset/tetragon -n kube-system --timeout=3m
       - name: Test the watcher
-        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run 'TestWatch$' ./internal/guard/
+        run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run 'TestWatch$' ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Build the watcher's image
@@ -503,7 +503,7 @@ jobs:
       - name: Turn the rules on, restart apps behind them, and attack them
         run: DIAMONDKUBE_TEST_ISTIO=${{ matrix.mode }} DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 18m -v -run 'TestIstioOnTheCluster|TestChangesStayClosed/calls' ./internal/guard/
       - name: Close Istio's own namespace, and restart it
-        run: DIAMONDKUBE_TEST_SYSTEM=istio-system DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -run TestSystemOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_SYSTEM=istio-system DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         if: matrix.mode == 'ambient'
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e

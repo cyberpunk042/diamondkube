@@ -101,7 +101,10 @@ const ASK_ACTIONS = {
   },
 };
 
-const box = (color, text) => `<p class="mb-5 p-4 rounded-xl bg-${color}-500/10 border border-${color}-500/30 text-sm text-${color}-200 break-words">${text}</p>`;
+// The colour is one of ours (rose, amber, emerald); the text may come
+// from a cluster, so it is escaped. Callers that already escape pass
+// through esc() twice, which is harmless.
+const box = (color, text) => `<p class="mb-5 p-4 rounded-xl bg-${color}-500/10 border border-${color}-500/30 text-sm text-${color}-200 break-words">${esc(text)}</p>`;
 const field = 'w-full px-3 py-2 rounded-lg bg-obsidian-900 border border-slate-700 text-sm text-slate-100';
 
 // What one app reaches, if an attacker gets into it.

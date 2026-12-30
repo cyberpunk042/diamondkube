@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +39,13 @@ func do(t *testing.T, h http.Handler, method, path, body, token string) *httptes
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func want(t *testing.T, rec *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if rec.Code != code {
+		t.Fatalf("got %d, want %d: %s", rec.Code, code, rec.Body.String())
+	}
 }
 
 func TestGuardRejectsWrongHost(t *testing.T) {
@@ -182,4 +190,153 @@ func TestOpenRejectsNonSetupAs400(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("got %d, want %d: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
 	}
+}
+
+// A bad profile is a 400 from Validate, before any cluster call.
+func TestPlanRejectsBadProfileAs400(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/plan", `{"profile":"Bogus"}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+	rec = do(t, testHandler(t).routes(), http.MethodPost, "/api/plan", `{"profile":"Production","surprise":1}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+}
+
+func writeKubeconfig(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config")
+	body := `apiVersion: v1
+kind: Config
+current-context: alpha
+clusters:
+- cluster: {server: "https://127.0.0.1:6443"}
+  name: alpha
+- cluster: {server: "https://127.0.0.1:6444"}
+  name: beta
+contexts:
+- context: {cluster: alpha, user: alpha}
+  name: alpha
+- context: {cluster: beta, user: beta}
+  name: beta
+users:
+- name: alpha
+  user: {}
+- name: beta
+  user: {}
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestFleetRejectsUnknownContextAs400(t *testing.T) {
+	s := testHandler(t)
+	s.kubeconfig = writeKubeconfig(t)
+	rec := do(t, s.routes(), http.MethodPost, "/api/fleet", `{"contexts":["gamma"]}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+	if !strings.Contains(rec.Body.String(), "gamma") {
+		t.Errorf("body should name the unknown context: %s", rec.Body.String())
+	}
+	rec = do(t, s.routes(), http.MethodPost, "/api/fleet", `{"contexts":["alpha"],"typo":1}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+}
+
+func TestContextsWithMissingKubeconfig(t *testing.T) {
+	s := testHandler(t)
+	s.kubeconfig = filepath.Join(t.TempDir(), "missing.yaml")
+	rec := do(t, s.routes(), http.MethodGet, "/api/contexts", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+}
+
+func TestAssistantSetsSettingsWithoutKey(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/assistant", `{"kind":"openai","url":"http://localhost:11434/v1","model":"llama3","key":"secret"}`, "test-token")
+	want(t, rec, http.StatusOK)
+	if strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("the key came back in the answer: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"model":"llama3"`) {
+		t.Errorf("answer has no model: %s", rec.Body.String())
+	}
+}
+
+func TestAssistantRejectsBadSettingsAs400(t *testing.T) {
+	h := testHandler(t).routes()
+	want(t, do(t, h, http.MethodPost, "/api/assistant", `{"kind":"openai","url":"http://localhost:11434/v1","model":""}`, "test-token"), http.StatusBadRequest)
+	want(t, do(t, h, http.MethodPost, "/api/assistant", `{"kind":"bogus","url":"https://example.com/v1","model":"m"}`, "test-token"), http.StatusBadRequest)
+	want(t, do(t, h, http.MethodPost, "/api/assistant", `{"kind":"openai","url":"http://example.com/v1","model":"m"}`, "test-token"), http.StatusBadRequest)
+}
+
+func TestAssistantModelsRejectsPlainHTTPAs400(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/assistant-models", `{"kind":"openai","url":"http://example.com/v1","model":"m"}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+}
+
+func TestAskWithoutFactsSaysUnseen(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/ask", `{"question":"hi","digest":""}`, "test-token")
+	want(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), `"unseen":true`) {
+		t.Errorf("answer should say the facts were not seen: %s", rec.Body.String())
+	}
+}
+
+func TestMoveNeedsOpenedSetup(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/move", `{}`, "test-token")
+	want(t, rec, http.StatusBadRequest)
+	if !strings.Contains(rec.Body.String(), "open a setup") {
+		t.Errorf("body should say to open a setup first: %s", rec.Body.String())
+	}
+}
+
+func TestSaveWithoutAppliedRules(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/save", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+	if !strings.Contains(rec.Body.String(), "step 5") {
+		t.Errorf("body should say to turn the rules on first: %s", rec.Body.String())
+	}
+}
+
+func TestSaveFixesWithoutFixes(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/save-fixes", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+	if !strings.Contains(rec.Body.String(), "no fixes") {
+		t.Errorf("body should say there are no fixes: %s", rec.Body.String())
+	}
+}
+
+func TestExportZipWithoutSavedSetup(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/export-zip", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+}
+
+func TestFixesZipWithoutFixes(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/fixes-zip", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+	if !strings.Contains(rec.Body.String(), "no fixes") {
+		t.Errorf("body should say there are no fixes: %s", rec.Body.String())
+	}
+}
+
+func TestExportRejectsUnknownFieldAndMissingSetup(t *testing.T) {
+	h := testHandler(t).routes()
+	want(t, do(t, h, http.MethodPost, "/api/export", `{"write":false,"typo":1}`, "test-token"), http.StatusBadRequest)
+	want(t, do(t, h, http.MethodPost, "/api/export", `{"write":false}`, "test-token"), http.StatusBadGateway)
+}
+
+func TestWatcherTestNeedsASender(t *testing.T) {
+	h := testHandler(t).routes()
+	want(t, do(t, h, http.MethodPost, "/api/watcher-test", `{}`, "test-token"), http.StatusBadRequest)
+	want(t, do(t, h, http.MethodPost, "/api/watcher-test", `{"slack":"http://example.com/hook"}`, "test-token"), http.StatusBadRequest)
+}
+
+func TestUndoWithoutChange(t *testing.T) {
+	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/undo", "", "test-token")
+	want(t, rec, http.StatusBadGateway)
+	if !strings.Contains(rec.Body.String(), "nothing to undo") {
+		t.Errorf("body should say there is nothing to undo: %s", rec.Body.String())
+	}
+}
+
+func TestRunsAreEmptyWithoutWaiting(t *testing.T) {
+	h := testHandler(t).routes()
+	want(t, do(t, h, http.MethodGet, "/api/runs", "", "test-token"), http.StatusOK)
+	want(t, do(t, h, http.MethodPost, "/api/runs-stop", "", "test-token"), http.StatusOK)
 }
