@@ -44,10 +44,16 @@ When you open the wizard next to the file, it starts from your saved answers.
 
 **What the file holds:** your answers and the exact policies, but no secrets. It does show your apps' names and how they are protected, so think twice before making it public. Whoever can change the file can hide a missing guard, so review changes to it like code.
 
-**To run it every night,** give it [an account that can only read](check-access.yaml):
+**To run it every night,** give it [an account that can only read](check-access.yaml). This needs a checkout of this repository:
 
 ```bash
 kubectl apply -f docs/check-access.yaml
+```
+
+Or fetch it directly, without the checkout:
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/cyberpunk042/diamondkube/main/docs/check-access.yaml
 ```
 
 A scheduled job in the repository that holds the file can then use a kubeconfig for that account. It fails when protection is missing. `-prove` and `-restore` need more rights than that account has.

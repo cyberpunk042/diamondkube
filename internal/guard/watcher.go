@@ -215,14 +215,22 @@ func (c *Cluster) watcherClient(kind, ns string) dynamic.ResourceInterface {
 }
 
 // write creates or updates one part. Fields that others own, such as the notes, stay.
+// It uses a merge patch, not a server-side apply: the fake dynamic client
+// in the tests unmarshals into unstructured objects, where strategic merge
+// cannot work. A merge patch against a missing object is an error, unlike
+// an apply, so the NotFound case creates first.
 func (c *Cluster) write(ctx context.Context, o *unstructured.Unstructured) error {
 	b, err := json.Marshal(o.Object)
 	if err != nil {
 		return err
 	}
 	force := true
-	if _, err = c.watcherClient(o.GetKind(), o.GetNamespace()).Patch(ctx, o.GetName(), types.ApplyPatchType, b, metav1.PatchOptions{FieldManager: managedBy, Force: &force}); err != nil {
+	if _, err = c.watcherClient(o.GetKind(), o.GetNamespace()).Patch(ctx, o.GetName(), types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy, Force: &force}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
+	} else if apierrors.IsNotFound(err) {
+		if _, err := c.watcherClient(o.GetKind(), o.GetNamespace()).Create(ctx, o, metav1.CreateOptions{FieldManager: managedBy}); err != nil {
+			return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
+		}
 	}
 	return nil
 }
@@ -289,18 +297,21 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 			"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": data}}
 		mark(s)
 		// Apply first, then clear stale keys: deleting first would leave the
-		// watcher with no secret at all if the apply fails.
+		// watcher with no secret at all if the apply fails. A merge patch
+		// never deletes a field, so a key that's gone from data would stay
+		// in the cluster; empty it explicitly, one patch per key.
 		if err := put(s); err != nil {
 			return err
 		}
-		if old.Name != "" { // what isn't used any more must go
-			for k := range old.Data {
-				if _, kept := data[k]; !kept {
-					s.Object["stringData"] = map[string]any{k: ""}
-					if err := put(s); err != nil {
-						return err
-					}
-				}
+		for k := range old.Data {
+			if _, kept := data[k]; kept {
+				continue
+			}
+			clear := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+				"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": map[string]any{k: ""}}}
+			mark(clear)
+			if err := put(clear); err != nil {
+				return err
 			}
 		}
 	}

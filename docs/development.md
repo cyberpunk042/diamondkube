@@ -2,6 +2,8 @@
 
 # Development
 
+The Go tests need only Go. The browser tests below need Node.js (the `npm --prefix ui …` commands) and Chrome.
+
 ```bash
 go test ./...
 ```

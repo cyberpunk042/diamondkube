@@ -23,8 +23,17 @@ version=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/cyberpu
 ```
 
 ```bash
-file="diamondkube_${version}_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz"
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "no DiamondKube build for $(uname -m); see the release page" >&2; exit 1 ;;
+esac
+file="diamondkube_${version}_$(uname -s | tr A-Z a-z)_$arch.tar.gz"
 ```
+
+There are builds for Linux, Mac and Windows, on `amd64` and `arm64` only.
+
+In bash or zsh (the braces below expand to three files; in `sh` they don't):
 
 ```bash
 curl -fLO "https://github.com/cyberpunk042/diamondkube/releases/download/v$version/{$file,checksums.txt,checksums.txt.sigstore.json}"
@@ -84,7 +93,7 @@ It must answer `Verified OK`.
 
 ## With Go
 
-If you have Go 1.27 or newer, it can build the program from the source:
+If you have Go 1.27.5 or newer, it can build the program from the source:
 
 ```bash
 go install github.com/cyberpunk042/diamondkube@latest

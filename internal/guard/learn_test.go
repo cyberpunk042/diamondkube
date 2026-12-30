@@ -169,7 +169,7 @@ func TestLearnerRights(t *testing.T) {
 // The learner's embedded manifest is only read at install time, so a
 // container-less Deployment there used to panic instead of erroring.
 func TestLearnerPartsRejectsContainerlessDeployment(t *testing.T) {
-	t.Parallel()
+	// No t.Parallel: it swaps the package-level learnerYAML.
 	saved := learnerYAML
 	learnerYAML = []byte("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\nspec:\n  template:\n    spec: {}\n")
 	defer func() { learnerYAML = saved }()
