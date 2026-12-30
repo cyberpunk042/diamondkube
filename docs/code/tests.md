@@ -26,6 +26,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
 | [`runs_test.go`](../../internal/guard/runs_test.go) | What several looks into one job add up to, and that a changed job is a new one |
 | [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, and which version comes next. It also makes the command that CI installs the scanner with |
+| [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 
 ### The network
 

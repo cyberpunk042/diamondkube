@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ func (Whisker) Name() string { return "Calico" }
 const (
 	whiskerKeeps = 58 * time.Minute
 	whiskerDelay = 45 * time.Second
+	// whiskerLimit bounds one answer, so a misbehaving backend cannot
+	// fill memory with flows that never end.
+	whiskerLimit = 32 << 20
 )
 
 // whiskerFlow is one line of Whisker's answer. FromIn is the namespace of From, and FromIs are its labels.
@@ -77,7 +81,10 @@ func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, erro
 		return nil, err
 	}
 	// Kubernetes already protects the way to it, and it signs its own certificate. No proxy here: it's on this computer.
-	a, err := (&http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}).Do(r) //nolint:gosec
+	// The header timeout keeps a stalled answer from hanging the learner
+	// until the overall client timeout does, and the body is capped below.
+	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 15 * time.Second, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
+	a, err := (&http.Client{Timeout: time.Minute, Transport: tr}).Do(r)
 	if err != nil {
 		return nil, fmt.Errorf("ask Calico: %w", err)
 	}
@@ -88,7 +95,7 @@ func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, erro
 	var out struct {
 		Items []whiskerFlow `json:"items"`
 	}
-	if err := json.NewDecoder(a.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(a.Body, whiskerLimit)).Decode(&out); err != nil {
 		return nil, fmt.Errorf("ask Calico: %w", err)
 	}
 	return out.Items, nil

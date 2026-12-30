@@ -110,10 +110,13 @@ type provider interface {
 }
 
 // client never follows a redirect, because that would send the facts somewhere nobody agreed to.
+// The timeout is a backstop for the caller's context: a model on a
+// slow computer gets up to 10 minutes from /api/ask, but a request
+// that never answers should not hang forever if a caller forgets one.
 func client() *http.Client {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
-	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return errMoved }}
+	return &http.Client{Transport: t, Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return errMoved }}
 }
 
 var errMoved = errors.New("the service sent us to another address, and DiamondKube doesn't follow")

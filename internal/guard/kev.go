@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"sync"
@@ -106,7 +108,10 @@ var kev = &kevSource{fetch: func(ctx context.Context, address string) (io.ReadCl
 	if err != nil {
 		return nil, err
 	}
-	a, err := http.DefaultClient.Do(r)
+	// No redirect: a mirror that answers elsewhere would fetch from
+	// somewhere nobody agreed to. The client timeout is a backstop for
+	// the caller's context.
+	a, err := kevClient.Do(r)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +121,11 @@ var kev = &kevSource{fetch: func(ctx context.Context, address string) (io.ReadCl
 	}
 	return a.Body, nil
 }}
+
+// kevClient never follows a redirect, and gives up on its own.
+var kevClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errNoRedirect }}
+
+var errNoRedirect = errors.New("the server sent us to another address, and DiamondKube doesn't follow")
 
 // now returns the newest list there is. Without internet, that's the one built into the program.
 // why says what went wrong with fetching a newer one.
@@ -135,11 +145,17 @@ func (s *kevSource) now(ctx context.Context) (list *KEV, why string) {
 	if address == "" {
 		address = kevAddress
 	}
+	if err := checkKEVAddress(address); err != nil {
+		// Don't retry a bad address every hour; the built-in list is
+		// still there, and the operator sees why in the UI.
+		s.next, s.why = time.Now().Add(kevRetry), err.Error()
+		return s.list, s.why
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	k, err := s.get(ctx, address)
 	if err != nil {
-		s.next, s.why = time.Now().Add(kevRetry), err.Error()
+		s.next, s.why = time.Now().Add(kevRetry), scrubKEVWhy(err.Error())
 		return s.list, s.why
 	}
 	s.next, s.why = time.Now().Add(kevRefresh), ""
@@ -147,6 +163,54 @@ func (s *kevSource) now(ctx context.Context) (list *KEV, why string) {
 		s.list = k
 	}
 	return s.list, ""
+}
+
+// checkKEVAddress refuses an address that could fetch from inside the
+// network or over plain http, and one carrying a password. Only https
+// is used, except for an address on this computer or its own network,
+// where http is the usual way to reach a local mirror.
+func checkKEVAddress(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return errors.New("the list address should look like https://example.com/known_exploited_vulnerabilities.json")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("the list address should have no password, question mark or hash")
+	}
+	if u.Scheme == "http" && !nearHost(u.Hostname()) {
+		return errors.New("the list address is http, so others could read it. Use https, or an address on this computer or your own network")
+	}
+	return nil
+}
+
+// nearHost is whether a host is this computer or on its own network.
+// Hostnames other than localhost are not near: only an IP literal can
+// be checked, so a name that happens to resolve into the network is
+// refused, which fails safe.
+func nearHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// scrubKEVWhy keeps the address out of a stored error. The address can
+// carry a password in the environment, and the reason is shown in the
+// UI, so the whole URL is replaced with its scheme and host only.
+func scrubKEVWhy(why string) string {
+	if u, err := url.Parse(why); err == nil && u.Scheme != "" && u.Host != "" {
+		why = u.Scheme + "://" + u.Host + "/…"
+	}
+	return why
+}
+
+// scrubKEVAddress names an address without its password, question or hash.
+func scrubKEVAddress(address string) string {
+	if u, err := url.Parse(address); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host + "/…"
+	}
+	return address
 }
 
 // get downloads the list from one address, and refuses one that can't be right.
@@ -158,11 +222,11 @@ func (s *kevSource) get(ctx context.Context, address string) (*KEV, error) {
 	defer body.Close()
 	k, err := parseKEV(body)
 	if err != nil {
-		return nil, fmt.Errorf("the list from %s can't be used: %w", address, err)
+		return nil, fmt.Errorf("the list from %s can't be used: %w", scrubKEVAddress(address), err)
 	}
 	// Entries are hardly ever removed. A much shorter list is a mistake, or someone hiding something.
 	if have := len(s.list.List); len(k.List)*10 < have*9 {
-		return nil, fmt.Errorf("the list from %s has only %d entries, and ours has %d. So we didn't use it", address, len(k.List), have)
+		return nil, fmt.Errorf("the list from %s has only %d entries, and ours has %d. So we didn't use it", scrubKEVAddress(address), len(k.List), have)
 	}
 	return k, nil
 }
