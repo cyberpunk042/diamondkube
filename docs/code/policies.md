@@ -292,3 +292,9 @@ What the apps stand on: databases, queues, storage and tools, in the cluster and
 Living with Argo CD. It brings strict network rules for its own parts. Rules add up, so one of ours for the whole namespace would open its Redis to every part. `argoOwn()` recognises those rules, and `besides()` leaves the parts out that they protect.
 
 `argoApplication()` writes the file that lets Argo CD keep the exported policies in place. `repositoryOf()` finds your Git address for it, and leaves out a password if the address holds one.
+
+### nirmata.go
+
+[`internal/guard/nirmata.go`](../../internal/guard/nirmata.go)
+
+Recognising the Nirmata agent, which opens pull requests with fixes for the rules it refuses. DiamondKube doesn't drive one: it needs an account at Nirmata, or your own language model and Git credentials. `remediator()` looks for a `Remediator` in the `nirmata` namespace, which needs both the kind and an object, because the chart alone decides nothing. `agentRunning()` checks the chart's own pod labels. `nirmataCheck()` is the line of step 2: quiet without an agent, and a warning with the install command while its pods are absent.

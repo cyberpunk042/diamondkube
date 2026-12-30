@@ -165,6 +165,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`code/applying.md`](applying.md) | The files that apply, test and watch |
 | [`code/overview.md`](overview.md) | The files that judge a cluster |
 | [`code/packages.md`](packages.md) | The program, the page and the smaller packages |
+| [`code/cloud.md`](cloud.md) | The Terraform clusters, and the validation pass to run on them |
 | [`code/demo.md`](demo.md) | The browser demo, and its pretend cluster |
 | [`code/tests.md`](tests.md) | Every test |
 | [`code/pipelines.md`](pipelines.md) | The pipeline, job by job |

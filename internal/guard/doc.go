@@ -89,6 +89,7 @@
 //
 //   - diamond.go: the facets, and how each one is judged
 //   - ready.go: what else a cluster needs in production
+//   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
 //   - fleet.go: several clusters next to each other
 //   - move.go: a setup from another cluster, and where two setups differ
 //   - report.go, report_page.go: the report for auditors

@@ -2,7 +2,7 @@
 
 These folders make a small, throwaway Kubernetes cluster on each cloud DiamondKube
 hasn't been tried on: EKS, GKE and AKS. They exist so the validation pass in
-[docs/production.md](../production.md#a-managed-cloud-cluster) is one command, not an
+[docs/production.md](../../docs/production.md#a-managed-cloud-cluster) is one command, not an
 afternoon of clicking.
 
 **They make a cluster you can destroy.** Everything is small (three nodes each, the
@@ -43,7 +43,7 @@ gcloud container clusters get-credentials dk-test --region <region>  # GKE
 az aks get-credentials --resource-group dk-test --name dk-test       # AKS
 ```
 
-Then run DiamondKube against it, as [production.md](../production.md#a-managed-cloud-cluster)
+Then run DiamondKube against it, as [production.md](../../docs/production.md#a-managed-cloud-cluster)
 says: begin with **Only report**, read step 2, name the Kubernetes range, and let step 6's
 tests run on the real network. The shop from the walkthrough helps:
 

@@ -25,6 +25,7 @@ These pages go through the whole repository, file by file: what each one is for,
 | [The browser demo](code/demo.md) | The pretend cluster, and how the program runs in a web page |
 | [The tests](code/tests.md) | What each test makes sure of |
 | [The pipeline](code/pipelines.md) | What each job of CI proves, how the image is published, and what to do when a job fails |
+| [A cluster to test on a cloud](code/cloud.md) | The Terraform in `deploy/cloud`: what it makes, why, and the validation pass to run on it |
 | [The rest of the repository](code/repository.md) | Demo clusters, browser tests, and the documentation |
 
 A test fails if a file is missing there.

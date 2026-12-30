@@ -136,6 +136,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
 | [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |
 | [`runs_cluster_test.go`](../../internal/guard/runs_cluster_test.go) | A nightly job is seen during one run, also the folder that it only makes near its end. Fixed, it does all its work with the rules on |
+| [`nirmata_cluster_test.go`](../../internal/guard/nirmata_cluster_test.go) | With no Nirmata agent, step 2 says nothing. With its kind installed by a throwaway CRD and one Remediator, step 2 names it and warns while its pods are absent |
 | [`fix_cluster_test.go`](../../internal/guard/fix_cluster_test.go) | A fixed app starts and works while the rules are on |
 | [`reach_cluster_test.go`](../../internal/guard/reach_cluster_test.go) | What we say an app can reach is what it really reaches |
 | [`rights_cluster_test.go`](../../internal/guard/rights_cluster_test.go) | An app keeps only the permissions that the real audit log shows, and nothing else |
