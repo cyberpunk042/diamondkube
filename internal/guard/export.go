@@ -165,7 +165,7 @@ install() {
 	} else if armor.Installed {
 		some = true
 		add("kubearmor-operator", "KubeArmor", "kubearmor", "KubeArmor "+armor.Version,
-			"kubearmor-operator --repo https://kubearmor.github.io/charts --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true")
+			"kubearmor-operator --repo https://kubearmor.github.io/charts --version 1.7.8 --set autoDeploy=true --set kubearmorConfig.enableStdOutAlerts=true")
 	}
 	if _, ok := charts["trivy-operator"]; ok {
 		some = true

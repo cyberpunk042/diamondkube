@@ -704,6 +704,9 @@ func (s *Server) watcherTest(r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, badInput{err}
 	}
+	if err := in.Validate(); err != nil { // the same check as installing: a bad daily time must fail here, not later
+		return nil, badInput{err}
+	}
 	to, err := alert.Senders(in.Settings)
 	if err != nil {
 		return nil, badInput{err}

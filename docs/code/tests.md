@@ -21,6 +21,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | File | What it makes sure of |
 |---|---|
 | [`guard_test.go`](../../internal/guard/guard_test.go) | Each attack breaks its own rule and no other, so step 6 can't credit the wrong one. The digest changes when the effect does |
+| [`metrics_test.go`](../../internal/guard/metrics_test.go) | Prometheus label values escape `\r`, `\t`, `\n`, `\` and `"`, so one odd value can't break a whole scrape |
 | [`exceptions_test.go`](../../internal/guard/exceptions_test.go) | An exception stays narrow. With the makers' own files, it also checks that no tool on the nodes is refused |
 | [`images_test.go`](../../internal/guard/images_test.go) | Places are recognised in every spelling, and wrong answers about images are refused |
 | [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
@@ -83,6 +84,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`traffic_test.go`](../../internal/traffic/traffic_test.go) | The notes show every time that nobody listened, and an answer isn't mistaken for a new connection. Stand-ins play Hubble Relay and Whisker |
 | [`assist_test.go`](../../internal/assist/assist_test.go) | Secrets stay here, nothing goes out unseen, and a model that obeys an attacker can't get a command or a link onto the screen |
 | [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
+| [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
 | [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502 |
 

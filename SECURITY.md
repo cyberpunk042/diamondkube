@@ -34,6 +34,6 @@ Only the newest release. [The changelog](CHANGELOG.md) names what was fixed.
 ## How releases are protected
 
 - Every download is listed in a signed file. [Check yours](docs/install.md#check-the-download).
-- The watcher's image is signed too, and the program uses it by its exact content.
+- The watcher's image is signed too, and the wizard uses it by its exact digest, so a swapped image can't be picked up silently. Checking the signature is a manual step: [the command](docs/watching.md#its-image) is in the watcher docs.
 - There's no stored key that could be stolen: GitHub's servers sign for this repository's own workflow.
 - Every step that builds them is public, and [explained](docs/code/pipelines.md#releasing-a-version).

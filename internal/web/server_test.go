@@ -342,6 +342,13 @@ func TestWatcherTestNeedsASender(t *testing.T) {
 	want(t, do(t, h, http.MethodPost, "/api/watcher-test", `{"slack":"http://example.com/hook"}`, "test-token"), http.StatusBadRequest)
 }
 
+// A bad daily time or zone must fail the test send, as it fails installing.
+func TestWatcherTestValidatesTheWish(t *testing.T) {
+	h := testHandler(t).routes()
+	want(t, do(t, h, http.MethodPost, "/api/watcher-test", `{"daily":"25:61","zone":"Europe/Paris"}`, "test-token"), http.StatusBadRequest)
+	want(t, do(t, h, http.MethodPost, "/api/watcher-test", `{"daily":"08:00","zone":"Not/AZone"}`, "test-token"), http.StatusBadRequest)
+}
+
 func TestUndoWithoutChange(t *testing.T) {
 	rec := do(t, testHandler(t).routes(), http.MethodPost, "/api/undo", "", "test-token")
 	want(t, rec, http.StatusBadGateway)

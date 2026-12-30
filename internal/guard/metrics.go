@@ -56,7 +56,7 @@ func (w *Watcher) measure() {
 
 // label writes a value the way Prometheus reads it.
 func label(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s) + `"`
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`
 }
 
 // ServeHTTP answers Prometheus, and the cluster's question whether the watcher still works.

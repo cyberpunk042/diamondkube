@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
+	"os"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -23,8 +25,23 @@ func newClaude(s Settings) provider {
 	if s.Key != "" {
 		// Only this key, not whatever else the environment holds.
 		o = append(o, option.WithoutEnvironmentDefaults(), option.WithAPIKey(s.Key))
+	} else if claudeEnvKeyFor(s.URL) != "" {
+		// The environment's key may answer Anthropic itself, and nowhere else.
+		o = append(o, option.WithAPIKey(claudeEnvKeyFor(s.URL)))
 	}
 	return &claude{anthropic.NewClient(o...), s}
+}
+
+// claudeEnvKeyFor is the key the environment holds for Anthropic, only for Anthropic's own address.
+func claudeEnvKeyFor(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() != "api.anthropic.com" {
+		return ""
+	}
+	if k := os.Getenv("ANTHROPIC_API_KEY"); k != "" {
+		return k
+	}
+	return os.Getenv("ANTHROPIC_AUTH_TOKEN")
 }
 
 // problem turns an error of the library into one of our own sentences.
