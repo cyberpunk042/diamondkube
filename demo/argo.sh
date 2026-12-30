@@ -3,15 +3,20 @@
 set -euo pipefail
 manifest=$(curl -fsSL --retry 5 --retry-delay 3 https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.7/manifests/install.yaml)
 # These come from three registries. If one refuses for a moment, Kubernetes waits longer and longer before it asks again.
+# Amazon's sometimes refuses for many minutes ("toomanyrequests"). What we need from there is a copy of an image from
+# Docker Hub, which Google copies too. So we take that one, and give it the name that Argo CD asks for.
 node=${KIND_NODE:-diamondkube-control-plane}
 if docker inspect "$node" > /dev/null 2>&1; then
   for image in $(sed -n 's/^ *image: //p' <<< "$manifest" | sort -u); do
     for try in 1 2 3 4 5 6; do
       docker exec "$node" crictl pull "$image" && break
+      copy=${image/#public.ecr.aws\/docker\//mirror.gcr.io/}
+      [ "$copy" = "$image" ] || { docker exec "$node" crictl pull "$copy" && docker exec "$node" ctr -n k8s.io images tag "$copy" "$image"; } && break
       if [ "$try" = 6 ]; then exit 1; fi
       sleep 10
     done
   done
+  manifest=${manifest//imagePullPolicy: Always/imagePullPolicy: IfNotPresent} # they're here now, so it needn't ask again
 fi
 kubectl create namespace argocd
 kubectl apply -n argocd --server-side --force-conflicts -f - <<< "$manifest"

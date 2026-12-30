@@ -1,0 +1,121 @@
+[DiamondKube](../README.md#guides) › Install
+
+# Install
+
+DiamondKube is one program without an installer. It runs on your computer and uses the same access to your cluster as `kubectl`.
+
+- [Download it](#download-it)
+- [Check the download](#check-the-download)
+- [With Go](#with-go)
+- [Start it](#start-it)
+- [Update it, or remove it](#update-it-or-remove-it)
+
+Only want to look? [The demo](demo.md) runs in your browser.
+
+## Download it
+
+### Linux and Mac
+
+This finds the newest version and the right file for your computer, and unpacks the program into the current folder:
+
+```bash
+version=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/cyberpunk042/diamondkube/releases/latest | sed 's#.*/v##')
+```
+
+```bash
+file="diamondkube_${version}_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz"
+```
+
+```bash
+curl -fLO "https://github.com/cyberpunk042/diamondkube/releases/download/v$version/{$file,checksums.txt,checksums.txt.sigstore.json}"
+```
+
+[Check it](#check-the-download) now if you like, and then unpack it:
+
+```bash
+tar -xzf "$file" diamondkube
+```
+
+To use it from every folder, move it to a place where your computer looks for programs:
+
+```bash
+sudo install -m 755 diamondkube /usr/local/bin/diamondkube
+```
+
+**On a Mac, a file that a browser downloaded is refused at first,** because Apple doesn't know who made it. With the commands above, that doesn't happen. For a file from a browser, check it first, and then allow it:
+
+```bash
+xattr -d com.apple.quarantine diamondkube
+```
+
+### Windows
+
+Get the `.zip` file for your computer from [the newest release](https://github.com/cyberpunk042/diamondkube/releases/latest), and unpack it. Most computers need the one with `amd64` in its name. Windows may warn you, because it doesn't know who made the program. [Check the download](#check-the-download) before you go on.
+
+Then open a terminal in that folder, and write `.\diamondkube.exe` where the guides say `diamondkube`.
+
+## Check the download
+
+**Is the file complete, and the one that was published?** On Linux:
+
+```bash
+sha256sum --ignore-missing -c checksums.txt
+```
+
+On a Mac:
+
+```bash
+shasum -a 256 --ignore-missing -c checksums.txt
+```
+
+On Windows, compare this with the line in `checksums.txt`:
+
+```powershell
+Get-FileHash .\diamondkube_VERSION_windows_amd64.zip
+```
+
+**Did this project really publish it?** The list of checksums is signed by GitHub's servers, for the workflow of this repository. [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) checks that:
+
+```bash
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/cyberpunk042/diamondkube/.github/workflows/release.yml@refs/heads/main
+```
+
+It must answer `Verified OK`.
+
+## With Go
+
+If you have Go 1.27 or newer, it can build the program from the source:
+
+```bash
+go install github.com/cyberpunk042/diamondkube@latest
+```
+
+It ends up in `~/go/bin`, unless you told Go otherwise.
+
+## Start it
+
+You need access to a cluster, as for `kubectl`, and [Kyverno](https://kyverno.io) 1.20 in it. If Kyverno isn't there, the wizard shows the command that installs it.
+
+```bash
+diamondkube
+```
+
+Open the link that it prints. New to it? [The walkthrough](walkthrough.md) goes through every screen.
+
+| Which computers | How it was tested |
+|---|---|
+| Linux, Intel and AMD | On real clusters, for every change |
+| Linux on ARM, Mac with Apple's processor, Windows on Intel and AMD | The fast tests for every change. Each release is also opened there, with a pretend cluster |
+| Mac with Intel's processor, Windows on ARM | Only built. If something doesn't work there, [please say so](https://github.com/cyberpunk042/diamondkube/issues) |
+
+## Update it, or remove it
+
+Which version do you have?
+
+```bash
+diamondkube version
+```
+
+To update it, download it again. [The changelog](../CHANGELOG.md) says what's new. The watcher in your cluster stays as it is until you start it again from the last step of the wizard. It then gets the image that belongs to your new version.
+
+To remove it, delete the program. Its policies stay in your cluster. If you don't want them any more, remove them first in step 1 of the wizard.

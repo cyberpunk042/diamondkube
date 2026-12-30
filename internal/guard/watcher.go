@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -105,11 +106,11 @@ func watcherRef(ctx context.Context) (string, error) {
 		return s, nil
 	}
 	i, _ := debug.ReadBuildInfo()
-	commit := commitOf(i)
-	if commit == "" {
+	tag := imageTag(i)
+	if tag == "" {
 		return "", errors.New("this program was built from changed code, so no published image matches it. Name one with the DIAMONDKUBE_IMAGE environment variable")
 	}
-	ref, err := name.ParseReference(watcherImage + ":" + commit)
+	ref, err := name.ParseReference(watcherImage + ":" + tag)
 	if err != nil {
 		return "", err
 	}
@@ -117,12 +118,24 @@ func watcherRef(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("can't find the watcher's image %s: %w", ref, err)
 	}
-	return watcherImage + ":" + commit + "@" + d.Digest.String(), nil // an exact copy, which nobody can swap
+	return watcherImage + ":" + tag + "@" + d.Digest.String(), nil // an exact copy, which nobody can swap
 }
 
-// commitOf is the commit that this program was built from, which is also the tag of its image. It's empty if
-// the code had other changes: no image matches those.
-func commitOf(i *debug.BuildInfo) string {
+// released is how a release names itself, also one that's only for trying.
+var released = regexp.MustCompile(`^v\d+\.\d+\.\d+(-rc\.\d+)?$`)
+
+// Version says which DiamondKube this is: a release, or the commit that it was built from.
+func Version() string {
+	i, ok := debug.ReadBuildInfo()
+	if !ok || i.Main.Version == "" || i.Main.Version == "(devel)" {
+		return "of your own"
+	}
+	return i.Main.Version
+}
+
+// imageTag is the tag of the image with the same code as this program: the commit, or the version if that's all
+// that "go install" wrote down. It's empty if the code had other changes: no image matches those.
+func imageTag(i *debug.BuildInfo) string {
 	if i == nil {
 		return ""
 	}
@@ -131,6 +144,9 @@ func commitOf(i *debug.BuildInfo) string {
 		v[s.Key] = s.Value
 	}
 	c := v["vcs.revision"]
+	if c == "" && released.MatchString(i.Main.Version) {
+		return i.Main.Version
+	}
 	if c == "" { // go install writes v0.0.0-20261228120000-4f85f3b47f25
 		if p := strings.Split(i.Main.Version, "-"); len(p) >= 3 {
 			c = p[len(p)-1]

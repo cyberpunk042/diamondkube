@@ -66,7 +66,7 @@ flowchart LR
   G[GitHub Pages] -->|once, about 20 MB| B
 ```
 
-Everything is in one file of WebAssembly. DiamondKube connects to the pretend cluster as it would to a real one, only that the connection stays within the program. The page may load files from its own address, and connect to nothing else. Your browser enforces that.
+Everything is in one file of WebAssembly. DiamondKube connects to the pretend cluster as it would to a real one, only that the connection stays within the program. [The licenses](https://cyberpunk042.github.io/diamondkube/LICENSES.txt) of everything in it are next to the page. The page may load files from its own address, and connect to nothing else. Your browser enforces that.
 
 [The code of the demo](code/demo.md) explains each part.
 

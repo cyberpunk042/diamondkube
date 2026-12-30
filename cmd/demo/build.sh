@@ -5,6 +5,7 @@ set -eu
 out=${1:?say which folder to write to}
 cd "$(dirname "$0")/../.."
 mkdir -p "$out"
+release/licenses.sh "$out/LICENSES.txt"
 version=$(git rev-parse --short=12 HEAD 2>/dev/null || echo local)
 GOOS=js GOARCH=wasm go build -trimpath -ldflags='-s -w' -o "$out/demo.wasm" ./cmd/demo
 gzip -9 -n -c "$out/demo.wasm" > "$out/demo.wasm.gz" # GitHub Pages doesn't make this kind of file smaller itself

@@ -16,7 +16,7 @@ Everything around the core. These packages are small on purpose, and each one ca
 
 [`main.go`](../../main.go)
 
-The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()` and `report()`, with one function each. They read their options, call package `guard`, and print the result.
+The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()` and `report()`, with one function each. `version` says which release this is, or which commit it was built from. They read their options, call package `guard`, and print the result.
 
 **Good to know**
 

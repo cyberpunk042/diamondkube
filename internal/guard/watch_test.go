@@ -372,7 +372,7 @@ func TestPick(t *testing.T) {
 	}
 }
 
-func TestCommitOf(t *testing.T) {
+func TestImageTag(t *testing.T) {
 	const c = "4f85f3b47f25c03269f84af775641f3bb25bf47c"
 	set := func(kv ...string) *debug.BuildInfo {
 		i := &debug.BuildInfo{}
@@ -383,9 +383,21 @@ func TestCommitOf(t *testing.T) {
 	}
 	pseudo := &debug.BuildInfo{}
 	pseudo.Main.Version = "v0.0.0-20261228120000-4f85f3b47f25"
-	for got, w := range map[string]string{commitOf(set("vcs.revision", c)): c[:12], commitOf(set("vcs.revision", c, "vcs.modified", "true")): "", commitOf(nil): "", commitOf(pseudo): c[:12]} {
-		if got != w {
-			t.Errorf("%q, want %q", got, w)
+	installed := func(version string) *debug.BuildInfo {
+		i := &debug.BuildInfo{}
+		i.Main.Version = version
+		return i
+	}
+	for _, x := range []struct {
+		from *debug.BuildInfo
+		want string
+	}{
+		{set("vcs.revision", c), c[:12]}, {set("vcs.revision", c, "vcs.modified", "true"), ""}, {nil, ""}, {pseudo, c[:12]},
+		{installed("v0.1.0"), "v0.1.0"}, {installed("v0.2.0-rc.1"), "v0.2.0-rc.1"}, {installed("v0.1.1-0.20261230120000-4f85f3b47f25"), c[:12]},
+		{installed("(devel)"), ""}, {installed("v0.1.0+dirty"), ""},
+	} {
+		if got := imageTag(x.from); got != x.want {
+			t.Errorf("%q, want %q", got, x.want)
 		}
 	}
 }

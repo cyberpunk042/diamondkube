@@ -33,7 +33,7 @@ kind create cluster
 helm install kyverno oci://ghcr.io/kyverno/charts/kyverno --namespace kyverno --create-namespace --wait
 ```
 
-Get DiamondKube, and start the demo shop:
+[Install DiamondKube](install.md), or build it. The demo shop is in the same repository:
 
 ```bash
 git clone https://github.com/cyberpunk042/diamondkube && cd diamondkube && go build -o diamondkube .

@@ -35,6 +35,24 @@ jobs:
       - name: The documentation's diagrams match their source, and its links work
         run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 
+  # The program also has to work on other computers than CI's usual one
+  systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - run: go test ./...
+      - name: Open it, on the pretend cluster of the browser demo
+        shell: bash
+        run: go build -o "dist/diamondkube$(go env GOEXE)" . && release/try.sh "dist/diamondkube$(go env GOEXE)"
+
   # What the makers of tools like Longhorn publish must not be refused
   node-tools:
     runs-on: ubuntu-24.04
@@ -341,6 +359,7 @@ jobs:
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
       - name: Watch the cluster, delete a rule, and open shells
@@ -418,6 +437,7 @@ jobs:
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           docker save diamondkube.test/diamondkube:ci | sudo k3s ctr images import -
       - name: Watch the cluster, delete a rule, and open shells
@@ -629,6 +649,7 @@ jobs:
         if: matrix.network == 'cilium'
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
       - name: Learn, close everything else, and hear what's refused
@@ -766,6 +787,7 @@ jobs:
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
       - name: Watch the cluster, and stop the watcher
@@ -814,6 +836,7 @@ jobs:
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
           docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
           kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube
       # The scanner reads images from a registry, and this one isn't published yet
@@ -890,7 +913,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, systems, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -910,6 +933,7 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
           for a in amd64 arm64; do CGO_ENABLED=0 GOARCH=$a go build -trimpath -ldflags='-s -w' -o "dist/diamondkube-$a" .; done
+          release/licenses.sh dist/LICENSES.txt
           docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           docker buildx create --use
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --push --metadata-file "$RUNNER_TEMP/image.json" \

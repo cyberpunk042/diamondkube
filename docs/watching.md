@@ -112,7 +112,7 @@ For email, set `DIAMONDKUBE_RESEND_KEY`, `DIAMONDKUBE_EMAIL_FROM` and `DIAMONDKU
 
 ### Its image
 
-CI builds the watcher's image from this repository after all tests pass, and signs it. The wizard uses the image that was made from the same commit as your program, by its exact digest. For your own build, name an image with `DIAMONDKUBE_IMAGE`. To check the signature:
+CI builds the watcher's image from this repository after all tests pass, and signs it. The wizard uses the image that was made from the same commit or version as your program, by its exact digest. For your own build, name an image with `DIAMONDKUBE_IMAGE`. To check the signature:
 
 ```bash
 cosign verify ghcr.io/cyberpunk042/diamondkube@sha256:DIGEST \

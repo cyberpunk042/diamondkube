@@ -2,7 +2,7 @@
 
 # The pipeline
 
-There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). It answers one question for every change: *does what we promise still hold on real clusters, with real tools?* Only if every answer is yes does it publish the watcher's image and [the browser demo](../demo.md).
+The pipeline is in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). [A second, small one](#releasing-a-version) makes the releases. It answers one question for every change: *does what we promise still hold on real clusters, with real tools?* Only if every answer is yes does it publish the watcher's image and [the browser demo](../demo.md).
 
 - [The way of a change](#the-way-of-a-change)
 - [What every cluster job does](#what-every-cluster-job-does)
@@ -10,6 +10,7 @@ There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci
 - [Jobs with several variants](#jobs-with-several-variants)
 - [Which tests each job runs](#which-tests-each-job-runs)
 - [Publishing](#publishing)
+- [Releasing a version](#releasing-a-version)
 - [Why you can trust it](#why-you-can-trust-it)
 - [When a job fails](#when-a-job-fails)
 - [Run a job yourself](#run-a-job-yourself)
@@ -22,8 +23,9 @@ flowchart LR
   P[Push to main,<br>or a pull request] --> U[unit]
   P --> N[node-tools]
   P --> D[demo]
+  P --> S[systems]
   P --> C[21 jobs with<br>clusters of their own]
-  U & N & D & C --> Q{All of them green?}
+  U & N & D & S & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
   Q -->|yes, and it's main| I[publish<br>image, signature] --> G[pages<br>the browser demo]
 ```
@@ -54,7 +56,7 @@ Each job has a time limit. A cluster that hangs is a failure, and not something 
 
 ## The jobs
 
-The minutes come from the run of 29 December 2026. Five jobs run several times, each time with something different, such as `prometheus (nobody)` and `prometheus (a team)`. [Their variants](#jobs-with-several-variants) are below.
+The minutes come from the run of 29 December 2026. Six jobs run several times, each time with something different, such as `prometheus (nobody)` and `prometheus (a team)`. [Their variants](#jobs-with-several-variants) are below.
 
 ### Without a cluster
 
@@ -62,6 +64,7 @@ The minutes come from the run of 29 December 2026. Five jobs run several times, 
 |---|---|---|
 | `unit` | 3 | Formatting, `go vet`, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
+| `systems` | 5 | The fast tests on computers that people really use: Linux on ARM, a Mac and Windows. Then it opens the program there, with the pretend cluster of the browser demo |
 | `demo` | 6 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |
 
 One vulnerability is let through by its number: cosign uses an old package that has no fixed version. Any other one fails the job.
@@ -112,6 +115,16 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 ## Jobs with several variants
 
 GitHub shows each variant as a job of its own, with its name in brackets. If one of them fails, the others go on. So you see whether the problem is ours or only shows up with one tool.
+
+### systems: other computers
+
+| Variant | What it is |
+|---|---|
+| `systems (ubuntu-24.04-arm)` | Linux on an ARM processor |
+| `systems (macos-15)` | A Mac with Apple's processor |
+| `systems (windows-2025)` | Windows on Intel or AMD |
+
+These machines can't run a cluster for us. So this only shows that the program itself works there. What it does in a cluster doesn't depend on your computer.
 
 ### prometheus: does anyone hear the alarm?
 
@@ -188,6 +201,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | Job | Tests in Go | In a browser |
 |---|---|---|
 | `unit` | All that need no cluster | |
+| `systems` | All that need no cluster | |
 | `node-tools` | `TestPublishedToolsPass` | |
 | `demo` | 19 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
 | `kyverno` | All that need nothing but Kyverno | `e2e` |
@@ -227,6 +241,23 @@ cosign verify ghcr.io/cyberpunk042/diamondkube:COMMIT --certificate-oidc-issuer 
 Replace `COMMIT` with the first 12 characters of the commit.
 
 After that, `pages` puts [the browser demo](../demo.md) on [the project's page](https://cyberpunk042.github.io/diamondkube/). It's exactly what the job `demo` built and tested. GitHub Pages has to be turned on first, by the owner: *Settings*, *Pages*, *Source: GitHub Actions*. Until then, the job leaves a warning and publishes nothing.
+
+## Releasing a version
+
+```mermaid
+flowchart LR
+  Y[You: Run workflow,<br>with a version] --> B[build<br>is CI green? six archives] --> T[try<br>opens four of them] --> P[publish<br>sign, tag, release] --> G[go install<br>gets the same version]
+```
+
+[`.github/workflows/release.yml`](../../.github/workflows/release.yml) only runs when a person starts it.
+
+1. **`build`** refuses if CI hasn't passed for the newest commit of `main`, if the version exists, or if [the changelog](../../CHANGELOG.md) says nothing about it. Then it builds the archives, each with the licenses of everything inside.
+2. **`try`** unpacks exactly these files on Linux, a Mac and Windows, and opens the program there with a pretend cluster.
+3. **`publish`** signs the list of checksums, gives the watcher's image the version as a second name, and makes the release. At the end it installs the version with Go, like you would.
+
+**The tag comes last.** Usually, a tag starts the release. If something then fails, a broken version already exists, and Go's servers keep it forever. Here, a version that fails never existed.
+
+**The image isn't built again.** It's the one that CI tested and signed for the same commit. Only its name is new.
 
 ## Why you can trust it
 

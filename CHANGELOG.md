@@ -1,0 +1,23 @@
+# Changelog
+
+What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
+
+## v0.1.0
+
+30 December 2026. The first release.
+
+**What it does**
+
+- **[Your diamond](docs/diamond.md):** eight sides of your cluster's protection, from Baseline to Zero trust, and what to do first.
+- **[The wizard](docs/how-it-works.md):** turns a few answers into policies for Kyverno, KubeArmor or Tetragon, and your network. It shows what would break, writes fixes, applies, watches your apps, puts everything back if one breaks, and then attacks it to prove that it works.
+- **[The network](docs/network.md):** deny by default with ordinary network policies, Calico or Cilium. [Who may call whom](docs/identity.md) with Istio or Linkerd. [Databases and queues](docs/infrastructure.md) are recognised.
+- **[Ask](docs/ask.md):** what an attacker could reach, why an app was refused, and what apps may do.
+- **[The check and the watcher](docs/watching.md):** tell you when protection is gone.
+- **[Export](docs/git.md)** to Git, [reports for auditors](docs/reports.md), and [several clusters](docs/clusters.md).
+- **[A demo in your browser](docs/demo.md),** without a cluster.
+
+**Before you use it**
+
+- It's young. Every change is tested on real clusters with the real tools, but it hasn't been tried on a managed cloud cluster. [What we tried](docs/production.md).
+- It needs Kyverno 1.20. All other tools are optional.
+- [What it can't do](docs/limits.md) is part of the documentation. Read it before you trust it with anything that matters.

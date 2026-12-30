@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"syscall"
 	"time"
@@ -32,6 +33,7 @@ const usage = `Usage:
   diamondkube learn    listen to which apps really connect to each other
   diamondkube clusters see all your clusters side by side, the weakest first
   diamondkube report   write a report for an auditor, with what the cluster really does
+  diamondkube version  say which version this is
 
 Add -h to any of them for its options.
 `
@@ -73,6 +75,10 @@ func main() {
 		}
 		return
 	}
+	if len(args) > 0 && args[0] == "version" {
+		fmt.Printf("DiamondKube %s (%s, %s/%s)\n", guard.Version(), runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		return
+	}
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "diamondkube:", err)
 		os.Exit(1)
@@ -97,7 +103,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, report and clusters", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, report and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {

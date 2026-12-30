@@ -73,6 +73,16 @@ After changing the pretend cluster, see that tests for real ones still pass on i
 demo/pretend.sh
 ```
 
+## A release
+
+[`release.yml`](../.github/workflows/release.yml) does everything. Write the new part of [the changelog](../CHANGELOG.md), push it to `main`, and wait until CI is green. Then start the workflow *Release* on GitHub, with the version. [What it does](code/pipelines.md#releasing-a-version).
+
+To try a program that you built, on a pretend cluster:
+
+```bash
+go build -o diamondkube . && release/try.sh diamondkube
+```
+
 ## The documentation
 
 The diagrams are drawn by `ui/diagrams.js`, each in a light and a dark version. After changing it, run this. CI fails if the files don't match, or if a link in the documentation leads nowhere.

@@ -6,6 +6,7 @@ Everything that isn't Go code: the demo clusters, the browser tests, the build, 
 
 - [Demo clusters](#demo-clusters)
 - [The folder ui](#the-folder-ui)
+- [Releases](#releases)
 - [Continuous integration](#continuous-integration)
 - [Files at the top](#files-at-the-top)
 - [The documentation](#the-documentation)
@@ -94,6 +95,17 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`package.json`](../../ui/package.json) | The commands for `npm`: `build`, and one for each walk |
 | [`package-lock.json`](../../ui/package-lock.json) | The exact versions, so that every build gives the same result |
 
+## Releases
+
+[A workflow](../../.github/workflows/release.yml) makes them. [The page about the pipeline](pipelines.md#releasing-a-version) explains each step. Its scripts also work on your computer:
+
+| File | What it does |
+|---|---|
+| [`build.sh`](../../release/build.sh) | Builds the program for six kinds of computers, and packs each one with its licenses. The same commit gives the same archives |
+| [`licenses.sh`](../../release/licenses.sh) | Collects the licenses of every library in the program. It fails if one has none |
+| [`try.sh`](../../release/try.sh) | Opens a built program on this computer, with a pretend cluster: the page, the report and the list of clusters |
+| [`notes.sh`](../../release/notes.sh) | The text of a release, from the changelog |
+
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs on every push. Each job makes a cluster of its own with real tools, and throws it away. [The page about the pipeline](pipelines.md) explains every job, how the image is published, and what to do when a job fails.
@@ -105,9 +117,12 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`Dockerfile`](../../Dockerfile) | The watcher's image: the program alone, without a shell or an operating system around it |
 | [`.dockerignore`](../../.dockerignore) | Only the built program may go into the image |
 | [`.gitignore`](../../.gitignore) | What stays out of Git: the built program, libraries and screenshots of tests |
+| [`.gitattributes`](../../.gitattributes) | The same line endings on every system |
 | [`go.mod`](../../go.mod) | The Go version, and the libraries that we use |
 | [`go.sum`](../../go.sum) | Their checksums, so that nobody can swap one |
 | [`LICENSE`](../../LICENSE) | Apache 2.0 |
+| [`CHANGELOG.md`](../../CHANGELOG.md) | What's new in each version |
+| [`SECURITY.md`](../../SECURITY.md) | How to report a security problem |
 | [`README.md`](../../README.md) | The front page: what DiamondKube is, how to start, and all the guides |
 
 ## The documentation
@@ -116,6 +131,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 
 | File | For whom |
 |---|---|
+| [`install.md`](../install.md) | The downloads, how to check them, and updates |
 | [`walkthrough.md`](../walkthrough.md) | Your first time: from an open cluster to zero trust, with screenshots |
 | [`diamond.md`](../diamond.md) | What the eight facets and the levels mean |
 | [`how-it-works.md`](../how-it-works.md) | What happens in your cluster when you apply |
