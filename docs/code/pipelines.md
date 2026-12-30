@@ -82,7 +82,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `cilium` | 10 | Websites by name, changes that never open a closed cluster, and the wizard |
 | `calico` | 12 | A trial that refuses nothing, then one rule for the whole cluster, and the wizard |
 | `linkerd` | 12 | The same questions for Linkerd, with its own kind of rules |
-| `databases` | 15 | Real PostgreSQL, RabbitMQ and Kafka: closed app by app, and still able to replace a lost copy |
+| `databases` | 9 | Real PostgreSQL, RabbitMQ and Kafka: closed app by app, and still able to replace a lost copy |
 | `istio` | 20 and 14 | Once in ambient mode and once with sidecars: only encrypted calls from known callers, with Istio's own namespace closed as well |
 | `egress` | 6 | One website for one app, through Istio's gateway |
 | `visitors` | 5 to 8 | Six runs: Traefik, Envoy Gateway, Contour, Kong, and Istio's gateway in both modes. Visitors get in, and nobody gets around the gateway |
