@@ -344,7 +344,10 @@ func (s *Server) fleet(r *http.Request) (any, error) {
 			return nil, badInput{fmt.Errorf("%q isn't in your kubeconfig", n)}
 		}
 	}
-	setup, _ := guard.LoadRecord(s.file) // without one, no cluster counts as saved
+	setup, err := guard.LoadRecord(s.file) // without one, no cluster counts as saved
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err // a file that exists but won't parse isn't the same as no file
+	}
 	return guard.Fleet(r.Context(), s.kubeconfig, in.Contexts, setup), nil
 }
 
@@ -352,7 +355,10 @@ func (s *Server) fleet(r *http.Request) (any, error) {
 func (s *Server) hasSaved(ctx context.Context) (bool, error) {
 	old, err := guard.LoadRecord(s.file)
 	if err != nil {
-		return false, nil
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err // a file that exists but won't parse isn't the same as no file
 	}
 	return s.cluster.Is(ctx, old)
 }

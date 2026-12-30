@@ -203,8 +203,14 @@ func learnerParts(image, relay string) ([]*unstructured.Unstructured, error) {
 		}
 		mark(o)
 		if o.GetKind() == "Deployment" {
-			l, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
-			ct := l[0].(map[string]any)
+			l, ok, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+			if !ok || len(l) == 0 {
+				return nil, errors.New("the learner's built-in manifest has no container to fill in")
+			}
+			ct, ok := l[0].(map[string]any)
+			if !ok {
+				return nil, errors.New("the learner's built-in manifest has a container that isn't a map")
+			}
 			ct["image"] = image
 			ct["env"] = append(list(ct["env"]), map[string]any{"name": RelayVariable, "value": relay})
 			if err := unstructured.SetNestedSlice(o.Object, l, "spec", "template", "spec", "containers"); err != nil {

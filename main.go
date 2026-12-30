@@ -315,8 +315,14 @@ func report(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	saved := false
-	if r, err := guard.LoadRecord(o.file); err == nil {
-		saved, _ = c.Is(ctx, r)
+	if r, err := guard.LoadRecord(o.file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err // a file that exists but won't parse isn't the same as no file
+	} else if err == nil {
+		var err error
+		saved, err = c.Is(ctx, r)
+		if err != nil {
+			return err
+		}
 	}
 	r, err := c.Report(ctx, saved)
 	if err != nil {
@@ -478,7 +484,11 @@ func watch(args []string) error {
 			defer cancel()
 			_ = srv.Shutdown(shutdown)
 		}()
-		go func() { _ = srv.Serve(l) }()
+		go func() {
+			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				w.Log("Metrics listener failed: " + err.Error())
+			}
+		}()
 	}
 	w.Log("Watching " + w.Name)
 	return w.Run(ctx)

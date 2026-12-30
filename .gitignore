@@ -15,3 +15,9 @@ node_modules/
 SESSION-*.md
 # Daily notes for session continuity. Local only, like SESSION-*.md.
 memory/
+# OpenClaw assistant workspace files. Local only; they are not repository
+# content, and TestEveryFileIsExplained would demand a docs page for each.
+AGENTS.md
+IDENTITY.md
+SOUL.md
+USER.md

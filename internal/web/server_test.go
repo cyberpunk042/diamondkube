@@ -240,6 +240,21 @@ func TestFleetRejectsUnknownContextAs400(t *testing.T) {
 	want(t, rec, http.StatusBadRequest)
 }
 
+// A saved-setup file that exists but won't parse is an error, not "no file" —
+// silently treating it as absent made the fleet view call every cluster unsaved.
+func TestFleetRejectsUnparsableSavedFile(t *testing.T) {
+	s := testHandler(t)
+	s.kubeconfig = writeKubeconfig(t)
+	if err := os.WriteFile(s.file, []byte("not: [valid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(t, s.routes(), http.MethodPost, "/api/fleet", `{"contexts":["alpha"]}`, "test-token")
+	want(t, rec, http.StatusBadGateway)
+	if !strings.Contains(rec.Body.String(), "diamondkube.yaml") {
+		t.Errorf("body should name the unparsable file: %s", rec.Body.String())
+	}
+}
+
 func TestContextsWithMissingKubeconfig(t *testing.T) {
 	s := testHandler(t)
 	s.kubeconfig = filepath.Join(t.TempDir(), "missing.yaml")
