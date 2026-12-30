@@ -275,6 +275,15 @@ async function fixes(p, { text, idle, next, shot }) {
   ok('it saw where checkout-api writes', /It can still write to \/tmp\. We found nothing else/.test(await text()), await text());
   ok('the cluster accepts the patches', await p.evaluate(() => state.fixes.every(f => f.accepted === 'yes')), JSON.stringify(await p.evaluate(() => state.fixes)));
   await shot('9-fixes');
+  // The nightly job doesn't run now, and nobody can look inside one that has finished.
+  await p.click('[data-do=runsWait]'); await idle();
+  const jobs = await p.innerText('#runs');
+  ok('it waits for the next run of a job', /Waiting for your jobs/.test(jobs) && /analytics-job/.test(jobs) && /0 3 \* \* \*/.test(jobs), jobs);
+  await p.click('#runs summary');
+  ok('it says how to start one now, and doesn’t do it', /kubectl create job -n data-eng --from=cronjob\/analytics-job/.test(await p.innerText('#runs pre')));
+  await p.locator('#runs').screenshot({ path: `${shots}/9-runs.png` });
+  await p.click('[data-do=runsStop]'); await idle();
+  ok('you can stop waiting', await p.isVisible('[data-do=runsWait]'));
   await p.click('[data-do=saveFixes]'); await idle();
   await shot('9-fixes-saved');
   for (const line of (await p.innerText('#fix-commands')).split('\n')) {

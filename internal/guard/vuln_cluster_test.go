@@ -162,7 +162,7 @@ spec: {type: NodePort, selector: {app: old-shop}, ports: [{port: 80}]}
 		newer.Image: "allowed", "mirror.gcr.io/library/nginx:1.25.1": "allowed", exploitedTest: "refused"})
 
 	// The fix is an image that Kyverno lets in.
-	fixes, err := c.Fixes(ctx, ch)
+	fixes, err := c.Fixes(ctx, ch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

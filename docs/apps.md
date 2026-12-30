@@ -47,7 +47,7 @@ It bases each patch on what it can find out:
 |---|---|
 | The app can change its own files | Looks in one running pod for the files the app wrote since it started. Makes everything read-only except those folders and `/tmp` |
 | The app runs as root | Asks the running container, or else the image, who it runs as. If that's root, it chooses user 10001, opens the folders the app writes to, and allows ports below 1024 if the app uses one |
-| The image has no fixed version | Ties it to the exact copy that runs now |
+| The image has no fixed version | Ties it to the exact copy that runs now, or that a job's last run used |
 | The app can gain extra privileges, or shares the node's network | Turns that off |
 
 Every part of a fix says how sure the wizard is:
@@ -55,6 +55,18 @@ Every part of a fix says how sure the wizard is:
 - **Ready:** what the app does today supports it.
 - **Check first:** probably right, but someone who knows the app should look. For example, the app has run for less than a day, so it may not have done all its usual work yet.
 - **Left for you:** the wizard doesn't guess. For example, it can't know why an app needs full control of the node or its files, or it saw the app write in a folder that also holds files from its image.
+
+### Jobs that aren't running
+
+Nobody can look inside a job that has finished: its container is gone. So for a Job or CronJob that isn't running, the first fix only knows about `/tmp`, and says so. Then click **Wait for the next run**:
+
+1. **It waits, for up to 25 hours,** as long as DiamondKube is open. You can go on with other things.
+2. **When the job starts, it looks inside, again and again** until the job ends. Many jobs only write their files at the end.
+3. **Click "Write the fixes again".** The new fix has a place for every folder that it saw the job write to.
+
+- **It never starts a job by itself,** because a job does real work. If an extra run does no harm, the page shows the command that starts one now.
+- **A run that failed doesn't count.** It may have stopped before its work was done.
+- **Such a fix still says "Check first",** because the wizard can't see a job's very last moments, and another day may bring other work. A job that finishes within a second or two can be over before anyone looks. Then it says that too.
 
 Your cluster checks each patch in a dry run. **That shows the patch is valid, not that the app still works with it.** So try it on a test cluster first.
 

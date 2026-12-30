@@ -69,6 +69,7 @@
 //   - linkerd.go: the same for Linkerd
 //   - linkerd_review.go: whether Linkerd's rules still work, and how strict they are
 //   - fix.go: patches for apps that break a rule
+//   - runs.go: a look inside jobs while they run, for better patches
 //   - argo.go: living together with Argo CD
 //
 // Turning them on and trying them:

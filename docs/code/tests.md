@@ -24,6 +24,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`exceptions_test.go`](../../internal/guard/exceptions_test.go) | An exception stays narrow. With the makers' own files, it also checks that no tool on the nodes is refused |
 | [`images_test.go`](../../internal/guard/images_test.go) | Places are recognised in every spelling, and wrong answers about images are refused |
 | [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
+| [`runs_test.go`](../../internal/guard/runs_test.go) | What several looks into one job add up to, and that a changed job is a new one |
 | [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, and which version comes next. It also makes the command that CI installs the scanner with |
 
 ### The network
@@ -134,6 +135,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. A job that already runs must be able to finish |
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
 | [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |
+| [`runs_cluster_test.go`](../../internal/guard/runs_cluster_test.go) | A nightly job is seen during one run, also the folder that it only makes near its end. Fixed, it does all its work with the rules on |
 | [`fix_cluster_test.go`](../../internal/guard/fix_cluster_test.go) | A fixed app starts and works while the rules are on |
 | [`reach_cluster_test.go`](../../internal/guard/reach_cluster_test.go) | What we say an app can reach is what it really reaches |
 | [`rights_cluster_test.go`](../../internal/guard/rights_cluster_test.go) | An app keeps only the permissions that the real audit log shows, and nothing else |

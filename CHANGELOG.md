@@ -6,6 +6,8 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 
 - **[Use a setup on another cluster](docs/clusters.md#use-the-same-setup-on-another-cluster).** Open its `diamondkube.yaml` in step 1. DiamondKube shows what fits here, what isn't here, and what you should decide. A namespace may have another name.
 - **[`diamondkube compare`](docs/clusters.md#see-where-two-setups-differ)** shows where two saved setups differ, also in a pipeline.
+- **[Better fixes for jobs](docs/apps.md#jobs-that-arent-running).** A job that has finished can't be looked into. Now the wizard can wait for its next run, and see which files it writes while it lasts. A job's last run also tells which copy of its image to use.
+- Fixed: the wizard never found the pods of a CronJob whose pods have no labels, even while they ran.
 - Fixed: opening a second saved setup could keep answers of the first one, if the second didn't mention them.
 
 ## v0.2.0

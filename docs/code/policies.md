@@ -94,6 +94,19 @@ Writes a patch for every app that breaks a rule. It doesn't guess: `look()` gath
 - `managedNote()` warns when Helm, Argo CD or an operator owns the app, because they would undo a change.
 - `SaveFixes()` never replaces a file. You may have edited it.
 
+### runs.go
+
+[`internal/guard/runs.go`](../../internal/guard/runs.go)
+
+Looks inside jobs while they run, for better fixes. `WaitForRuns()` asks every two seconds which pods of jobs run. `follow()` then looks inside one of them again and again until it ends, and `with()` adds up what each look found. `Runs` keeps it, and `look()` uses it.
+
+**Good to know**
+
+- **Kubernetes can't run a command in a container that has finished.** On a real cluster, the answer is "container not found". So a finished pod only tells which copy of the image it used.
+- A job's pods often have no labels of their own. `lastRun()` and `appOfJob()` go by who owns a pod.
+- What we saw belongs to one version of a job. `versionOf()` notices a change, and then it's not used any more.
+- Reading a whole disk is work for the node. After each look, it rests five times as long as the look took.
+
 ## What may it do while it runs?
 
 ### runtime.go

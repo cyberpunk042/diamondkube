@@ -29,6 +29,7 @@ const state = {
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', outside: [] },
+  runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
   file: null, savedTo: '', zipped: '', fixesZip: '', exported: null, // the file with your setup, and your downloads
@@ -419,7 +420,7 @@ function fixBar() {
     some.length ? `<div class="flex flex-wrap gap-2"><button data-do="fixesZip" class="btn-soft">Download</button><button data-do="saveFixes" class="btn-main">${at ? 'Save again' : `Save ${count(some.length, 'fix', 'fixes')}`}</button></div>` : '',
     at ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(at.path)}</span>. If you use Kustomize, list the files under <span class="font-mono">patches</span>. To try them directly:</p>
       <pre id="fix-commands" class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-all">${esc(some.filter(f => !['Job', 'Pod'].includes(f.kind)).map(f => `kubectl patch ${f.kind.toLowerCase()} -n ${f.namespace} ${f.name} --patch-file ${at.path.replace(/.*[\\/]/, '')}/${at.files[f.file]}`).join('\n'))}</pre>
-      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : state.fixesZip ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.fixesZip)}. Its README has the commands.</p>` : '');
+      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : state.fixesZip ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.fixesZip)}. Its README has the commands.</p>` : '') + runsPanel();
 }
 
 // One fix as a patch, and whether the cluster accepted it when we tried.
@@ -737,6 +738,7 @@ const ACTIONS = {
   ...RIGHTS_ACTIONS,
   ...FLEET_ACTIONS,
   ...MOVE_ACTIONS,
+  ...RUN_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
   leave: () => { state.holes = null; render(); scrollTo(0, 0); },

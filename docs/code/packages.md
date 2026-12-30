@@ -114,6 +114,12 @@ All your clusters side by side, on the home screen.
 
 The panel in step 1 for a setup from another cluster. Each change asks the program again, so the page itself decides nothing.
 
+### static/runs.js
+
+[`internal/web/static/runs.js`](../../internal/web/static/runs.js)
+
+The panel in step 4 for jobs that aren't running. It asks the program every three seconds how far it is, and only draws the page again if something changed.
+
 ### static/app.css
 
 [`internal/web/static/app.css`](../../internal/web/static/app.css)

@@ -81,7 +81,7 @@
     document.body.prepend(bar);
     // Saving on "this computer" would mean the pretend one. A download reaches yours.
     const style = document.createElement('style');
-    style.textContent = '[data-do=keep] { display: none }';
+    style.textContent = '[data-do=keep], #runs { display: none }';
     document.head.append(style);
     new MutationObserver(buttons).observe(document.getElementById('content'), { childList: true, subtree: true });
   });

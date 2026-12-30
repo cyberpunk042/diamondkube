@@ -38,7 +38,7 @@ func TestFixes(t *testing.T) {
 	kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/stuck", "--timeout=45s")
 
 	ch := Choices{Profile: Production, Strictness: Enforce}
-	fixes, err := c.Fixes(ctx, ch)
+	fixes, err := c.Fixes(ctx, ch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestFixes(t *testing.T) {
 	apply(t, c, ctx, ch)
 	kubectl(t, "", "patch", "-n", "fix-me", "deployment", "web", "--patch-file", filepath.Join(dir, files[web.File]))
 	kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/web", "--timeout=45s")
-	if fixes, err = c.Fixes(ctx, ch); err != nil {
+	if fixes, err = c.Fixes(ctx, ch, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range fixes {

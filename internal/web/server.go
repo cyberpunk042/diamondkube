@@ -44,6 +44,7 @@ type Server struct {
 	before guard.Snapshot
 	undo   bool                         // before holds a snapshot that can be restored
 	record *guard.Record                // what is on now, if this program turned it on
+	runs   guard.Runs                   // what we saw inside jobs
 	fixes  []guard.Fix                  // the last ones written, not saved yet
 	moving atomic.Pointer[guard.Record] // a setup from another cluster that someone opened
 	setup  []byte                       // what the watcher used before the last change
@@ -103,6 +104,9 @@ func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 	mux.HandleFunc("POST /api/fixes-zip", s.slow(func(*http.Request) (any, error) { return zipped(guard.ZipFixes(FixesFolder, s.fixes)) }))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
+	mux.HandleFunc("GET /api/runs", s.api(func(*http.Request) (any, error) { return s.waiting(), nil }))
+	mux.HandleFunc("POST /api/runs", s.api(s.waitForRuns))
+	mux.HandleFunc("POST /api/runs-stop", s.api(func(*http.Request) (any, error) { s.runs.Stop(); return s.waiting(), nil }))
 	mux.HandleFunc("POST /api/save-fixes", s.api(s.saveFixes))
 	mux.HandleFunc("GET /api/watcher", s.api(func(r *http.Request) (any, error) { return s.cluster.WatcherState(r.Context()) }))
 	mux.HandleFunc("POST /api/watcher", s.slow(s.watcher))
@@ -426,12 +430,32 @@ func (s *Server) writeFixes(r *http.Request) (any, error) {
 	if err := decode(r, &c); err != nil {
 		return nil, err
 	}
-	fixes, err := s.cluster.Fixes(r.Context(), c)
+	fixes, err := s.cluster.Fixes(r.Context(), c, &s.runs)
 	if err != nil {
 		return nil, err
 	}
 	s.fixes = fixes
 	return fixes, nil
+}
+
+// waitForRuns looks inside jobs the next time they run, for better fixes. It goes on in the background.
+func (s *Server) waitForRuns(r *http.Request) (any, error) {
+	var in struct {
+		Apps []string `json:"apps"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	if err := s.cluster.WaitForRuns(r.Context(), &s.runs, in.Apps); err != nil {
+		return nil, err
+	}
+	return s.waiting(), nil
+}
+
+// waiting says how far we are with each job.
+func (s *Server) waiting() any {
+	l, until := s.runs.States()
+	return map[string]any{"jobs": l, "until": until}
 }
 
 // saveFixes writes the patches for weak apps next to the saved setup. Nothing is applied.
