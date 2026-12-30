@@ -127,6 +127,7 @@ type Network struct {
 	pieces    []Piece                      // of infrastructure, and who uses them
 	given     []Link                       // connections that a database needs, and that no address shows
 	run       map[string]string            // namespaces where an operator that we know runs a database
+	copies    map[string]string            // databases that exchange data with a place outside, and why we think so
 	unknown   map[string]string            // and those where we couldn't find that operator
 	callers   map[string]map[string]string // by service, the apps that call it, and why we think so
 	wide      map[string]string            // namespaces that work with the whole cluster
@@ -141,7 +142,7 @@ type Network struct {
 }
 
 func newNetwork() *Network {
-	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string]map[string][]string{}, run: map[string]string{}, unknown: map[string]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
+	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string]map[string][]string{}, run: map[string]string{}, unknown: map[string]string{}, copies: map[string]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
 		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
@@ -569,6 +570,9 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		}
 	}
 	n.findCallers(ws, cms.Items)
+	if err := c.findCopies(ctx, n); err != nil {
+		return nil, err
+	}
 	n.findPieces(ws, cms.Items)
 	return n, nil
 }
@@ -622,9 +626,10 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	for _, w := range ws {
 		byID[w.id()] = w
 	}
+	wide := n.openForCopies(c)
 	byApp := map[string]bool{} // the namespaces where each app gets a rule
 	for _, ns := range spaces {
-		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, n.wide) == "" && n.mesh == "" && len(n.dns) > 0
+		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, wide) == "" && n.mesh == "" && len(n.dns) > 0
 	}
 	for _, ns := range spaces {
 		if clusterSpace(ns) {
@@ -632,7 +637,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		}
 		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns), Tools: n.tools[ns].names, Ask: n.tools[ns].ask}
 		if c.denies() {
-			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, n.wide)
+			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, wide)
 			if r.DenyWhy == "" && len(n.dns) == 0 {
 				r.DenyWhy = "We couldn't find the service that looks up names, so every app would be cut off."
 			}

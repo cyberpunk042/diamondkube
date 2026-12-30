@@ -56,6 +56,8 @@ So DiamondKube only closes a database where CI does exactly that with the real t
 
 **Strimzi brings network rules of its own.** They're strict between Kafka's parts, so ours leave them alone. But they let everyone in the cluster connect to the ports for clients. Rules only add up, so ours can't close that. Name who may connect in the [`networkPolicyPeers`](https://strimzi.io/docs/operators/latest/configuring.html) of the listener.
 
+**Backups need one more click.** CloudNativePG's databases can send backups to a place outside, or copy data from one. Only the operator's settings say so, and a backup that can't leave fails without anyone noticing. So a namespace with such a database stays open until you allow an address for it, with [Open a connection](network.md#open-a-connection). Allow the right one: DiamondKube can't check it.
+
 ## What your diamond says
 
 The facet for the network names the databases that every app can connect to, and those that a service opens outside the cluster.

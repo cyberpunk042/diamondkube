@@ -257,3 +257,46 @@ func TestPieces(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
 	}
 }
+
+// Only the operator's own settings say that a database makes backups. Cut off from their place, they'd fail unnoticed.
+func TestDatabaseWithBackups(t *testing.T) {
+	for spec, want := range map[string]bool{"instances": false, "backup": true, "plugins": true, "externalClusters": true} {
+		o := unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "orders"}, "spec": map[string]any{spec: []any{"x"}}}}
+		if got := copiesOutside(o); (got != "") != want {
+			t.Errorf("%s: %q", spec, got)
+		}
+	}
+	ws, n := dataShop()
+	n.copies["shop/Cluster/orders"] = "orders makes backups."
+	of := func(c Choices) NamespaceNetwork {
+		c.Network = NetworkApp
+		out, _ := networkFor(ws, c, n)
+		return out[slices.IndexFunc(out, func(x NamespaceNetwork) bool { return x.Namespace == "shop" })]
+	}
+	if r := of(Choices{}); r.Deny || r.DenyWhy != "orders makes backups." {
+		t.Errorf("%+v", r)
+	}
+	if r := of(Choices{Sites: map[string][]string{"shop/Cluster/orders": {"203.0.113.7:443"}}}); !r.Deny || len(r.Apps) == 0 {
+		t.Errorf("%+v", r)
+	}
+	if n.wide["shop"] != "" {
+		t.Error("one plan must not change the next")
+	}
+}
+
+// Settings that no app seems to read count for all of them, so a word in a sentence must not look like a service.
+func TestSentencesAreNoAddresses(t *testing.T) {
+	for text, want := range map[string]bool{
+		`description: "Blocks found already in the buffer cache, so that a read was not necessary"`: false,
+		`(hits in the buffer cache, not the operating system's file system cache)`:                  false,
+		"cache": true, "redis://cache:6379": true, "sentinel monitor main cache 6379 2": true, "connect to cache;": true, "the host is always called cache:6379 here in this file": true,
+	} {
+		ws, n := dataShop()
+		n.services["shop/cache"] = corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "cache"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "cache"}, Ports: []corev1.ServicePort{{Port: 6379}}}}
+		n.callers = map[string]map[string]string{}
+		n.findCallers(ws, []corev1.ConfigMap{{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "x"}, Data: map[string]string{"a": text}}})
+		if got := len(n.callers["shop/cache"]) > 0; got != want {
+			t.Errorf("%s: %v", text, got)
+		}
+	}
+}

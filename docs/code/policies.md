@@ -267,6 +267,7 @@ What the apps stand on: databases, queues, storage and tools, in the cluster and
 - `gather()` makes one app of all the pods that an operator makes for one database. Their names change whenever one is replaced.
 - `familyRules()` lets those pods talk to each other, also a job that only runs for a minute to copy the data.
 - `allCopies()` makes a service point to all copies. The label of the one that writes moves to another pod when that takes over.
+- `findCopies()` reads which databases make backups. `openForCopies()` keeps their namespaces open until someone allows a place for them.
 - The table `runners` only has operators that the job `databases` runs for real. Add one there first.
 
 ## Next to other tools

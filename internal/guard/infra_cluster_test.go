@@ -12,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -87,7 +88,14 @@ func TestDatabasesOnTheCluster(t *testing.T) {
 	}
 	postgres := func() string { return status("postgresql.cnpg.io", "v1", "clusters", "data", "orders") }
 	replica := pod("data", "cnpg.io/cluster=orders,cnpg.io/instanceRole=replica").Name
-	kubectl(t, "", "delete", "-n", "data", "pvc/"+replica, "pod/"+replica) // it's made again from nothing, by a job
+	// It's made again from nothing, by a job. The operator can be quick enough to start a new pod on the old disk
+	// while that's going away, so take the pod away until the disk is gone.
+	kubectl(t, "", "delete", "-n", "data", "pvc/"+replica, "--wait=false")
+	eventually(t, "the disk goes away", func() (bool, string) {
+		kubectl(t, "", "delete", "-n", "data", "pod/"+replica, "--ignore-not-found", "--timeout=60s")
+		v, err := c.kube.CoreV1().PersistentVolumeClaims("data").Get(ctx, replica, metav1.GetOptions{})
+		return apierrors.IsNotFound(err), fmt.Sprint(v.Finalizers, err)
+	})
 	broker := pod("events", "strimzi.io/name=stream-kafka")
 	kubectl(t, "", "delete", "-n", "events", "pod/"+broker.Name)
 	node := pod("data", "app.kubernetes.io/name=bus")

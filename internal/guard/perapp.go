@@ -96,6 +96,10 @@ func settingsOf(v any) (out []string) {
 
 var word = regexp.MustCompile(`[A-Za-z0-9_-]+`)
 
+// sentence is plain text for people. A word in it, such as "cache" in "found in the buffer cache of the system",
+// isn't the address of a service with that name.
+var sentence = regexp.MustCompile(`[a-z',()]+(?: [a-z',()]+){4,}(?:[.!?]?[\s"]|[.!?]?$)`)
+
 // callees finds the services that a text names. In an app's own namespace, the short name is enough.
 func (n *Network) callees(text, ns string) (out []string) {
 	for _, h := range hostname.FindAllString(text, -1) {
@@ -175,8 +179,10 @@ func (n *Network) findCallers(ws []Workload, cms []corev1.ConfigMap) {
 		for _, k := range slices.Sorted(maps.Keys(m.Data)) {
 			text = append(text, m.Data[k])
 		}
+		all := strings.Join(text, "\n")
 		who, why := readBy[m.Namespace+"/"+m.Name], "Its settings "+m.Name+" mention it."
 		if len(who) == 0 {
+			all = sentence.ReplaceAllString(all, " ")
 			why = "The settings " + m.Name + " mention it, and we can't see which app reads them."
 			for _, w := range ws {
 				if w.Namespace == m.Namespace {
@@ -184,7 +190,7 @@ func (n *Network) findCallers(ws []Workload, cms []corev1.ConfigMap) {
 				}
 			}
 		}
-		for _, k := range n.callees(strings.Join(text, "\n"), m.Namespace) {
+		for _, k := range n.callees(all, m.Namespace) {
 			for _, w := range who {
 				note(k, w, why)
 			}

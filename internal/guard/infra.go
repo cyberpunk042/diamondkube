@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // Infrastructure is what the apps stand on: databases, queues, storage, secrets, monitoring and more. It differs
@@ -331,6 +332,8 @@ func (n *Network) findPieces(ws []Workload, cms []corev1.ConfigMap) {
 		data := keepsData(w) != nil
 		if why := n.unknown[w.Namespace]; w.runner != nil && why != "" {
 			x.Notes = append(x.Notes, why)
+		} else if why := n.copies[w.id()]; why != "" {
+			x.Notes = append(x.Notes, why)
 		} else if data && w.Operator != "" && w.runner == nil {
 			x.Notes = append(x.Notes, "An operator runs it that we don't know well enough, so its namespace stays open.")
 		}
@@ -449,7 +452,7 @@ func (n *Network) runs(w Workload, ws []Workload) {
 	n.run[w.Namespace] = w.Name + " is run by " + w.runner.name + ", which connects to it."
 	found := false
 	for _, o := range ws {
-		if len(o.Selector) == 0 || o.runner != nil || !slices.ContainsFunc(repositories(o), func(i string) bool { return strings.HasSuffix(i, w.runner.image) }) {
+		if len(o.Selector) == 0 || o.runner != nil || runnerItself(o) != w.runner {
 			continue
 		}
 		found = true
@@ -461,6 +464,58 @@ func (n *Network) runs(w Workload, ws []Workload) {
 		n.unknown[w.Namespace] = "We couldn't find the operator that runs " + w.Name + " (" + w.runner.name + "), so its namespace stays open."
 		n.shared[w.Namespace] = n.unknown[w.Namespace]
 	}
+}
+
+// runnerItself tells whether an app is an operator that we know, and which one.
+func runnerItself(w Workload) *runner {
+	for i, r := range runners {
+		if slices.ContainsFunc(repositories(w), func(x string) bool { return strings.HasSuffix(x, r.image) }) {
+			return &runners[i]
+		}
+	}
+	return nil
+}
+
+var postgresGVR = schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
+
+// findCopies finds the databases that send copies of their data outside, or fetch some from there. Only their
+// operator's own settings say so, and closing the way would go unnoticed until someone needs the backup.
+func (c *Cluster) findCopies(ctx context.Context, n *Network) error {
+	_, err := c.each(ctx, postgresGVR, func(o unstructured.Unstructured) {
+		if why := copiesOutside(o); why != "" {
+			n.copies[o.GetNamespace()+"/Cluster/"+o.GetName()] = why
+		}
+	})
+	return err
+}
+
+// copiesOutside says what a database exchanges with places that its pods don't mention.
+func copiesOutside(o unstructured.Unstructured) string {
+	what := ""
+	for _, x := range [][2]string{{"backup", "makes backups"}, {"plugins", "uses plugins, for example for backups"}, {"externalClusters", "copies data from another place"}} {
+		if v, _, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", x[0]); v != nil && what == "" {
+			what = x[1]
+		}
+	}
+	if what == "" {
+		return ""
+	}
+	return o.GetName() + " " + what + ", and we can't tell where. Allow the address for " + o.GetName() + " first. Until then, its namespace stays open."
+}
+
+// openForCopies adds the namespaces that have to stay open, because nobody allowed the place for a backup yet.
+func (n *Network) openForCopies(c Choices) map[string]string {
+	if len(n.copies) == 0 {
+		return n.wide
+	}
+	out := maps.Clone(n.wide)
+	for _, id := range slices.Sorted(maps.Keys(n.copies)) {
+		ns, _, _ := strings.Cut(id, "/")
+		if len(c.Sites[id]) == 0 && len(c.Sites[ns]) == 0 && !slices.Contains(c.Outside, ns) && out[ns] == "" {
+			out[ns] = n.copies[id]
+		}
+	}
+	return out
 }
 
 // opened are the connections that a person opened, and those that a database needs.

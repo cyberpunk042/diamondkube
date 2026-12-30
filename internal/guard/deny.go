@@ -198,6 +198,8 @@ func (c *Cluster) denyFacts(ctx context.Context, n *Network, ws []Workload, pods
 		}
 		if t := toolOf(w); t != nil && (everywhere[me] || everywhere[group]) {
 			n.talks[w.Namespace] = t.name + " works through Kubernetes."
+		} else if r := runnerItself(w); r != nil && (everywhere[me] || everywhere[group]) {
+			n.talks[w.Namespace] = w.Name + " works through Kubernetes, and connects to the databases that it runs."
 		} else if everywhere[me] || everywhere[group] {
 			n.wide[w.Namespace] = w.Name + " has permissions in the whole cluster, so it may connect to anything in it."
 		} else if some[me] || some[group] {
