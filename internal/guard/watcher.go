@@ -176,8 +176,14 @@ func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstruc
 		}
 		mark(o)
 		if o.GetKind() == "Deployment" {
-			l, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
-			ct := l[0].(map[string]any)
+			l, ok, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+			if !ok || len(l) == 0 {
+				return nil, errors.New("the watcher's built-in manifest has no container to fill in")
+			}
+			ct, ok := l[0].(map[string]any)
+			if !ok {
+				return nil, errors.New("the watcher's built-in manifest has a container that isn't a map")
+			}
 			ct["image"] = image
 			ct["args"] = append(list(ct["args"]), "-name="+cluster, "-daily="+w.Daily)
 			ct["env"] = append(list(ct["env"]), map[string]any{"name": "TZ", "value": w.Zone})
@@ -317,8 +323,14 @@ func (c *Cluster) welcome(ctx context.Context, parts []*unstructured.Unstructure
 		if o.GetKind() != "Deployment" {
 			continue
 		}
-		t, _, _ := unstructured.NestedMap(o.Object, "spec", "template")
-		spec := t["spec"].(map[string]any)
+		t, ok, _ := unstructured.NestedMap(o.Object, "spec", "template")
+		if !ok {
+			return errors.New("the watcher's built-in manifest has a Deployment with no pod template")
+		}
+		spec, ok := t["spec"].(map[string]any)
+		if !ok {
+			return errors.New("the watcher's built-in manifest has a pod template with no spec")
+		}
 		delete(spec, "serviceAccountName") // it doesn't exist yet
 		p := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": t["metadata"], "spec": spec}}
 		p.SetName("diamondkube-watcher-trial")

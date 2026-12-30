@@ -131,7 +131,11 @@ func run(args []string) error {
 	defer stop()
 	go func() {
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		// The longest mutating handler, /api/apply, runs up to 20 minutes
+		// (internal/web/server.go) and must not be cut off mid-change:
+		// a half-applied set of rules is worse than waiting. Give it its
+		// whole budget, plus margin, before the process gives up.
+		shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 		defer cancel()
 		_ = srv.Shutdown(shutdown) // let a change that is running finish, instead of cutting it off
 	}()

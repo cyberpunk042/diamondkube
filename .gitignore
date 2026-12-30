@@ -6,3 +6,5 @@ node_modules/
 # Coordination files for parallel sessions. Local only; they are not
 # part of the repository's documentation.
 SESSION-*.md
+# Daily notes for session continuity. Local only, like SESSION-*.md.
+memory/

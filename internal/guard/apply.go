@@ -488,6 +488,13 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 				if !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
 					continue
 				}
+				// A webhook with no FailurePolicy (the field is optional) has no
+				// behaviour to match against, so the policy is not counted as in
+				// force: waitReady keeps waiting, and apply fails safe instead of
+				// panicking on the nil pointer.
+				if w.FailurePolicy == nil {
+					continue
+				}
 				for _, name := range strings.Split(at, "/") {
 					if inForce[name] == nil {
 						inForce[name] = map[string]bool{}
