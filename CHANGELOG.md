@@ -10,6 +10,9 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - Fixed: the wizard never found the pods of a CronJob whose pods have no labels, even while they ran.
 - Fixed: opening a second saved setup could keep answers of the first one, if the second didn't mention them.
 - **The Nirmata agent is recognised.** Step 2 says when a Nirmata Service Agent runs here and opens pull requests with fixes. DiamondKube doesn't drive one: it needs an account at Nirmata, or your own language model and Git credentials.
+- **A saved setup that exists but won't parse is an error, not "not saved".** `diamondkube report`, `diamondkube clusters` and the fleet view say so instead of quietly reporting the cluster as unsaved.
+- **The EKS test cluster can be fenced.** `deploy/cloud/eks` takes an `api_cidrs` variable; empty stays open (a throwaway cluster), set it to your own address to keep the API off the internet.
+- **Signature checks for key-signed images now ask for a public-log entry only when you ask.** Set `DIAMONDKUBE_REQUIRE_TLOG=1` to require one; the default (no log entry) is unchanged from v0.2.0, and `docs/limits.md` says so.
 
 ## v0.2.0
 

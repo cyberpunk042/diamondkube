@@ -96,7 +96,7 @@ Each folder also carries a lock file — [`eks/.terraform.lock.hcl`](../../deplo
 **EKS** ([`main.tf`](../../deploy/cloud/eks/main.tf)):
 
 - A VPC of `10.88.0.0/16` with an internet gateway and three public subnets, one per availability zone. Public-only because nodes pull images from the internet; a private test would add plumbing that tests nothing.
-- The cluster's endpoint is public and its private access is off: this cluster lives and dies in an hour, and a private endpoint would need a bastion to reach.
+- The cluster's endpoint is public and its private access is off: this cluster lives and dies in an hour, and a private endpoint would need a bastion to reach. `var.api_cidrs` fences it when you want one: `endpoint_public_access_cidrs` takes your own addresses, and the default `[]` leaves it open for a throwaway cluster.
 - The node group uses the three managed policies EKS insists on (worker node, CNI, registry read-only) and nothing else. No IRSA, no extra roles — [cloud credential paths](../limits.md) are part of what the test watches.
 - `scaling_config` fixes min = max = the node count: a test cluster that scales by itself measures the scaler.
 

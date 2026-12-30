@@ -47,7 +47,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
 - cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
 - One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
-- For signatures made with a key, the wizard doesn't require an entry in a public log.
+- For signatures made with a key, the wizard doesn't require an entry in a public log. Set `DIAMONDKUBE_REQUIRE_TLOG=1` to require one; the policy the wizard writes and the preview both follow the setting.
 - Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.
 
 ### Running apps, with KubeArmor or Tetragon
