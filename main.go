@@ -129,20 +129,28 @@ func run(args []string) error {
 	srv := &http.Server{Handler: web.New(c, o.kubeconfig, token, host, file), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		// The longest mutating handler, /api/apply, runs up to 20 minutes
-		// (internal/web/server.go) and must not be cut off mid-change:
-		// a half-applied set of rules is worse than waiting. Give it its
-		// whole budget, plus margin, before the process gives up.
-		shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
-		defer cancel()
-		_ = srv.Shutdown(shutdown) // let a change that is running finish, instead of cutting it off
-	}()
-	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	return serve(ctx, stop, srv, l)
+}
+
+// serve answers until ctx ends. Then it lets a change that is running finish, because half of the rules is worse than
+// a short wait. Pressing Ctrl+C again stops at once.
+func serve(ctx context.Context, again func(), srv *http.Server, l net.Listener) error {
+	ended := make(chan error, 1)
+	go func() { ended <- srv.Serve(l) }()
+	select {
+	case err := <-ended:
 		return err
+	case <-ctx.Done():
 	}
-	return nil
+	again() // from now on, Ctrl+C works as usual
+	// Turning rules on may take 20 minutes, see internal/web/server.go.
+	shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	slow := time.AfterFunc(time.Second, func() {
+		fmt.Println("Finishing what's running. Press Ctrl+C again to stop at once, which can leave it half done.")
+	})
+	defer slow.Stop()
+	return srv.Shutdown(shutdown) // Serve returns right away, so this is what waits
 }
 
 // export writes the saved setup to a folder, and says what it did to each file.

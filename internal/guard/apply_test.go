@@ -1,6 +1,9 @@
 package guard
 
 import (
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
@@ -8,9 +11,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // A webhook with no FailurePolicy (the field is optional) must not crash
@@ -56,70 +60,46 @@ func TestWelcomeRejectsMalformedManifest(t *testing.T) {
 	}
 }
 
-// The alert secret used to be deleted before the replacement was applied,
-// so a failed apply left the watcher with nothing. InstallWatcher must apply
-// first, then clear keys that are no longer used — one apply per stale key.
-func TestInstallWatcherAppliesSecretBeforeClearingStaleKeys(t *testing.T) {
-	// No t.Parallel: t.Setenv below mutates the process environment.
+// The watcher must never be left without its secret: the new values come first, and only then the old keys go.
+// If the new ones can't be written, the old ones stay.
+func TestWatcherKeepsItsSecret(t *testing.T) {
 	t.Setenv("DIAMONDKUBE_IMAGE", "example.org/watcher@sha256:1")
-	ctx := t.Context()
-
-	// The typed client seeds only what InstallWatcher reads directly; the
-	// applies go through the dynamic client, so the secret starts in both.
-	secretObj := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: WatcherSecret, Namespace: WatcherSpace},
-		Data:       map[string][]byte{"slack-webhook": []byte("https://old"), "email-to": []byte("old@example.org")},
-	}
-	kube := kubefake.NewSimpleClientset(&corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "cluster-uid"},
-	}, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: WatcherSpace, Labels: map[string]string{managedByLabel: managedBy}},
-	}, secretObj)
-	// NewSimpleDynamicClient converts typed objects to unstructured and
-	// registers their kinds; the list kinds monitoring needs come from the
-	// GVR mapping it builds itself.
-	// The converter drops typeMeta, so stamp the GVK back on.
-	toUnstructured := func(o runtime.Object, kind string) *unstructured.Unstructured {
-		m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(o)
-		if err != nil {
-			t.Fatal(err)
+	for _, refuse := range []bool{false, true} {
+		kube := kubefake.NewClientset(
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "cluster-uid"}},
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: WatcherSpace, Labels: map[string]string{managedByLabel: managedBy}}},
+			&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: WatcherSecret, Namespace: WatcherSpace}, Data: map[string][]byte{"slack-webhook": []byte("https://old"), "email-to": []byte("old@example.org")}})
+		dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+		// The fake can't apply, so this stands in for the API server. It refuses what a real one refuses.
+		written := false
+		dyn.PrependReactor("patch", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			p := a.(clienttesting.PatchAction)
+			if p.GetPatchType() != types.ApplyPatchType {
+				return true, nil, errors.New("force: Forbidden: may not be specified for non-apply patch")
+			}
+			if a.GetResource().Resource == "secrets" {
+				if refuse {
+					return true, nil, errors.New("not now")
+				}
+				if len(kube.Actions()) == 0 || slices.ContainsFunc(kube.Actions(), func(a clienttesting.Action) bool { return a.GetVerb() == "delete" || a.GetVerb() == "patch" }) {
+					t.Error("something was removed before the new values were there")
+				}
+				written = strings.Contains(string(p.GetPatch()), "https://new")
+			}
+			return true, &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}}, nil
+		})
+		c := &Cluster{kube: kube, dyn: dyn}
+		r := &Record{Version: recordVersion, Cluster: "cluster-uid", Answers: Choices{Profile: Dev, Strictness: Enforce, Runtime: "Off", Network: "Off", Images: "Off"}, Places: []string{}}
+		err := c.InstallWatcher(t.Context(), r, WatcherWish{Slack: "https://new", Daily: "08:00", Zone: "UTC"}, []string{"slack"})
+		if (err != nil) != refuse || written == refuse {
+			t.Fatalf("refused %v: %v, written %v", refuse, err, written)
 		}
-		m["kind"], m["apiVersion"] = kind, "v1"
-		return &unstructured.Unstructured{Object: m}
-	}
-	nsObj := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: WatcherSpace, Labels: map[string]string{managedByLabel: managedBy}}}
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		watcherKinds["Namespace"]:          "NamespaceList",
-		watcherKinds["Secret"]:             "SecretList",
-		watcherKinds["Deployment"]:         "DeploymentList",
-		watcherKinds["ConfigMap"]:          "ConfigMapList",
-		watcherKinds["Service"]:            "ServiceList",
-		watcherKinds["ServiceAccount"]:     "ServiceAccountList",
-		watcherKinds["ClusterRole"]:        "ClusterRoleList",
-		watcherKinds["ClusterRoleBinding"]: "ClusterRoleBindingList",
-	}, toUnstructured(secretObj, "Secret"), toUnstructured(nsObj, "Namespace"))
-
-	c := &Cluster{kube: kube, dyn: dyn}
-	r := &Record{Version: recordVersion, Cluster: "cluster-uid",
-		Answers: Choices{Profile: Dev, Strictness: Enforce, Runtime: "Off", Network: "Off", Images: "Off"},
-		Places:  []string{}, Policies: []map[string]any{}}
-	w := WatcherWish{Slack: "https://new", Daily: "08:00", Zone: "UTC"}
-	if err := c.InstallWatcher(ctx, r, w, []string{"slack"}); err != nil {
-		t.Fatalf("InstallWatcher: %v", err)
-	}
-	got, err := dyn.Resource(watcherKinds["Secret"]).Namespace(WatcherSpace).Get(ctx, WatcherSecret, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The new value arrives in stringData (a real API server converts it to
-	// data on the way in, and the fake does not). The old data field stays
-	// in the fake because it never converts — that is the fake's limit, not
-	// a reason to hide the ordering: the secret's stringData must carry the
-	// new value, and the stale key's stringData must be empty.
-	if v, _, _ := unstructured.NestedString(got.Object, "stringData", "slack-webhook"); v != "https://new" {
-		t.Errorf("stringData slack-webhook = %q, want the new value", v)
-	}
-	if v, _, _ := unstructured.NestedString(got.Object, "stringData", "email-to"); v != "" {
-		t.Errorf("stale email-to stringData = %q, want it cleared", v)
+		s, err := kube.CoreV1().Secrets(WatcherSpace).Get(t.Context(), WatcherSecret, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal("the secret is gone:", err)
+		}
+		if _, there := s.Data["email-to"]; there != refuse || s.Data["slack-webhook"] == nil {
+			t.Errorf("refused %v: %v", refuse, s.Data)
+		}
 	}
 }

@@ -101,9 +101,7 @@ const ASK_ACTIONS = {
   },
 };
 
-// The colour is one of ours (rose, amber, emerald); the text may come
-// from a cluster, so it is escaped. Callers that already escape pass
-// through esc() twice, which is harmless.
+// A coloured box for one message. It escapes the text, so give it plain text.
 const box = (color, text) => `<p class="mb-5 p-4 rounded-xl bg-${color}-500/10 border border-${color}-500/30 text-sm text-${color}-200 break-words">${esc(text)}</p>`;
 const field = 'w-full px-3 py-2 rounded-lg bg-obsidian-900 border border-slate-700 text-sm text-slate-100';
 
@@ -118,7 +116,7 @@ function reachView() {
   const items = (title, l, mark) => l.length ? `<div class="panel p-5 min-w-0"><h3 class="label">${title}</h3><ul class="mt-2 space-y-2">${l.map(x => `<li class="flex gap-2.5 text-sm text-slate-200"><span class="font-bold w-3 shrink-0 text-center ${MARK[mark][0]}" role="img" aria-label="${MARK[mark][2]}">${MARK[mark][1]}</span><span class="min-w-0 break-words">${esc(x)}</span></li>`).join('')}</ul></div>` : '';
   const helps = [...(r.secrets ? [`It gets ${count(r.secrets, 'secret')}, so an attacker has ${r.secrets === 1 ? 'it' : 'those'} too`] : []), ...r.helps, ...(r.cloud ? ['On a cloud, it can ask for the cloud’s credentials'] : [])];
   return `<label class="block max-w-xl"><span class="label">If someone breaks into this app</span><select name="ask-app" class="${field} mt-2">${l.map(a => `<option value="${esc(appKey(a))}" ${a === r ? 'selected' : ''}>${esc(`${a.name} (${a.kind} in ${a.namespace})`)}${a.outside ? ', reachable from outside' : ''}</option>`).join('')}</select></label>
-    <div class="mt-5">${r.node ? box('rose', esc(r.node)) : ''}</div>
+    <div class="mt-5">${r.node ? box('rose', r.node) : ''}</div>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
       ${tile('A way in from outside', r.outside ? 'Yes' : 'None we see', r.outside || 'We look at services and web routes', r.outside ? 'text-amber-300' : 'text-emerald-300')}
       ${tile('Other apps it can connect to', `${r.count} of ${r.of}`, r.count === r.of && r.of ? 'Nothing stands in between' : r.apps.length ? 'Listed below' : 'It’s on its own', !r.of || !r.apps.length ? 'text-emerald-300' : r.count === r.of ? 'text-rose-300' : 'text-amber-300')}

@@ -4,9 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"regexp"
@@ -312,19 +312,19 @@ func (c *Cluster) armor(pod object, prog, what, resource string) bool {
 	return may
 }
 
-// exec answers "kubectl exec": a WebSocket, in which the first byte of each message says what it is.
-// localOrigin accepts only a page from this computer: the pretend cluster
-// binds 127.0.0.1, and any web page could otherwise reach it from a browser.
+// localOrigin accepts programs, and pages of this computer. Any other web page could reach the pretend cluster from a
+// browser too: a browser says in Origin which page asks, and programs such as kubectl don't send it.
 func localOrigin(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
-	if host == "localhost" {
+	from := r.Header.Get("Origin")
+	if from == "" {
 		return true
 	}
-	ip, err := netip.ParseAddr(host)
-	return err == nil && ip.IsLoopback()
+	u, err := url.Parse(from)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return u.Hostname() == "localhost" || err == nil && ip.IsLoopback()
 }
 
 // exec answers "kubectl exec": a WebSocket, in which the first byte of each message says what it is.

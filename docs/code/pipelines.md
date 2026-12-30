@@ -203,7 +203,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `unit` | All that need no cluster | |
 | `systems` | All that need no cluster | |
 | `node-tools` | `TestPublishedToolsPass` | |
-| `demo` | 20 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
+| `demo` | 21 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
 | `kyverno` | `TestKyvernoCommand`, All that need nothing but Kyverno | `e2e` |
 | `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
 | `tetragon` | `TestKyvernoCommand`, `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |

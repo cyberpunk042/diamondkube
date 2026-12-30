@@ -13,7 +13,7 @@ go test -race -c -tags cluster -o "$work/guard.test" ./internal/guard
 # Not here: what needs a tool that the pretend cluster doesn't have, such as a service mesh, or pods that write logs.
 [ $# -gt 0 ] || set -- TestAppByAppOnTheCluster TestBrief TestDenyByDefaultOnTheCluster TestDenyPutsEverythingBack TestDiamond \
   TestExportRebuildsEverything TestFixes TestMeshIsLeftAlone TestMoveOnTheCluster TestNetwork TestPreviewMatchesCluster TestProve TestReachIsTrue TestRefusalsAreFound \
-  TestReportOnTheCluster TestReview TestRunningJobFinishes TestUndoAndSafety TestUndoWithoutANamespace TestWatch \
+  TestReportOnTheCluster TestReview TestRunningJobFinishes TestUndoAndSafety TestUndoWithoutANamespace TestWatch TestWatcherIsAccepted \
   e2e e2e-apps e2e-ask
 one() {
   "$work/demo" -apps demo/shop.yaml -kubeconfig "$work/$1.config" > /dev/null 2> "$work/$1.cluster" &

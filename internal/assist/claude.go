@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -22,26 +21,20 @@ type claude struct {
 // newClaude prepares the library.
 func newClaude(s Settings) provider {
 	o := []option.RequestOption{option.WithBaseURL(s.URL), option.WithHTTPClient(client()), option.WithMaxRetries(1)}
+	if s.Key != "" || !isAnthropic(s.URL) {
+		// The library reads a key from the environment by itself. That one is only for Anthropic.
+		o = append(o, option.WithoutEnvironmentDefaults())
+	}
 	if s.Key != "" {
-		// Only this key, not whatever else the environment holds.
-		o = append(o, option.WithoutEnvironmentDefaults(), option.WithAPIKey(s.Key))
-	} else if claudeEnvKeyFor(s.URL) != "" {
-		// The environment's key may answer Anthropic itself, and nowhere else.
-		o = append(o, option.WithAPIKey(claudeEnvKeyFor(s.URL)))
+		o = append(o, option.WithAPIKey(s.Key))
 	}
 	return &claude{anthropic.NewClient(o...), s}
 }
 
-// claudeEnvKeyFor is the key the environment holds for Anthropic, only for Anthropic's own address.
-func claudeEnvKeyFor(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() != "api.anthropic.com" {
-		return ""
-	}
-	if k := os.Getenv("ANTHROPIC_API_KEY"); k != "" {
-		return k
-	}
-	return os.Getenv("ANTHROPIC_AUTH_TOKEN")
+// isAnthropic tells whether an address is Anthropic's own. A key from the environment goes nowhere else.
+func isAnthropic(address string) bool {
+	u, err := url.Parse(address)
+	return err == nil && u.Scheme == "https" && u.Hostname() == "api.anthropic.com"
 }
 
 // problem turns an error of the library into one of our own sentences.

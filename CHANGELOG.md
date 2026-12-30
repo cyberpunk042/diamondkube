@@ -2,7 +2,9 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
-## Next
+## v0.3.0
+
+30 December 2026. Move a setup to another cluster, and safer inside.
 
 - **[Use a setup on another cluster](docs/clusters.md#use-the-same-setup-on-another-cluster).** Open its `diamondkube.yaml` in step 1. DiamondKube shows what fits here, what isn't here, and what you should decide. A namespace may have another name.
 - **[`diamondkube compare`](docs/clusters.md#see-where-two-setups-differ)** shows where two saved setups differ, also in a pipeline.
@@ -15,10 +17,12 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **Signature checks for key-signed images now ask for a public-log entry only when you ask.** Set `DIAMONDKUBE_REQUIRE_TLOG=1` to require one; the default (no log entry) is unchanged from v0.2.0, and `docs/limits.md` says so.
 - **The wizard uses the watcher image by its exact digest, and says so plainly.** The program does not check the image's signature itself; `docs/watching.md` keeps the `cosign verify` command for anyone who wants the check. `DIAMONDKUBE_IMAGE` overrides the pin entirely, for your own builds only.
 - **The saved setup file is private to your account** (`0600` instead of `0644`).
-- **A Claude address that isn't Anthropic's no longer inherits your environment's key.** With no key typed, only `api.anthropic.com` may use `ANTHROPIC_API_KEY` from the environment.
+- **A Claude address that isn't Anthropic's no longer inherits your environment's key.** Before, with no key typed, `ANTHROPIC_API_KEY` went to whatever address you had filled in. If you did that, make a new key.
 - **KubeArmor is installed at a pinned version** (1.7.8), like Tetragon and Kyverno.
 - **`DIAMONDKUBE_RESEND_URL` points email at your own Resend-compatible service.** The default is `https://api.resend.com/emails`; the key is sent as a bearer token to the address you name, so it must be one you trust, and plain `http://` is only accepted on your own network.
 - **Demo downloads are checked before they reach the cluster.** Every manifest the `demo/*.sh` scripts fetch goes through a SHA-256 checksum first, and the release build refuses a dirty tree.
+- **Ctrl+C lets a change that's running finish.** Before, stopping DiamondKube while it turned your rules on could leave half of them. Press it twice to stop at once.
+- **The watcher keeps its settings if new ones can't be saved.** Before, it lost the old ones first.
 - Fixed: the demo's list pages clamped a negative or unreadable `continue` page instead of panicking; a watcher Deployment with no container is reported, not a panic; `diamondkube export` no longer prints file states before checking for an error.
 
 ## v0.2.0

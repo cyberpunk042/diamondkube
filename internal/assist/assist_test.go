@@ -3,10 +3,12 @@ package assist
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -385,5 +387,28 @@ func TestMarkers(t *testing.T) {
 	b, err := x.Brief("one", nil)
 	if err != nil || strings.Fields(a.Facts)[0] == strings.Fields(b.Facts)[0] {
 		t.Errorf("%v %q", err, a.Facts)
+	}
+}
+
+// People read these sentences when the service can't be reached.
+func TestUnreachable(t *testing.T) {
+	s := Settings{Kind: "openai", Key: "secret-key"}
+	for want, err := range map[string]error{
+		"took too long":         fmt.Errorf("x: %w", context.DeadlineExceeded),
+		"sent us to another":    &url.Error{Op: "Get", URL: "http://a", Err: errMoved},
+		"canceled":              context.Canceled,
+		"reach the service: no": &url.Error{Op: "Get", URL: "http://a/?k=secret-key", Err: errors.New("no route")},
+	} {
+		if got := s.network(err).Error(); !strings.Contains(got, want) || strings.Contains(got, s.Key) {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+func TestReason(t *testing.T) {
+	for in, want := range map[string]string{`{"error":{"message":"a"}}`: "a", `{"error":"b"}`: "b", `{}`: "", `no`: ""} {
+		if got := reason([]byte(in)); got != want {
+			t.Errorf("%s: %q", in, got)
+		}
 	}
 }

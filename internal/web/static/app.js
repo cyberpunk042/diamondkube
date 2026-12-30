@@ -103,9 +103,8 @@ const CHIP = {
   red: 'bg-rose-500/15 text-rose-300 border-rose-500/30', grey: 'bg-slate-800 text-slate-300 border-slate-700',
 };
 const chip = (color, text) => `<span class="chip ${CHIP[color]}">${esc(text)}</span>`;
-// Every text goes through esc(), also the first two parts of heading
-// and tile: the `side` and the colour are markup of our own, but the
-// words can come from a cluster. chip already escapes its text.
+// chip, heading and tile escape their words, which can come from a cluster. So give them plain text: escaped twice,
+// "A&B" would show as "A&amp;B". Only `side` and the colours are markup.
 const heading = (title, text, side = '') => `<div class="flex flex-wrap items-start justify-between gap-4 mb-6">
   <div class="max-w-2xl"><h2 class="text-2xl font-bold tracking-tight">${esc(title)}</h2><p class="text-sm text-slate-400 mt-1">${esc(text)}</p></div>${side}</div>`;
 const tile = (label, value, note, color = 'text-white') => `<div class="panel p-4 min-w-0"><div class="text-xs text-slate-400">${esc(label)}</div>
@@ -544,7 +543,7 @@ function finish() {
   const p = state.plan, t = tally(), on = p && state.applied === p.digest;
   if (!on) return heading('Nothing is turned on yet', 'Go back to step 5 to turn on your rules. Then this page shows your report.');
   const todo = p.results.filter(r => r.findings.length);
-  return heading('Your security report', `${esc(state.overview.context)}, ${new Date().toLocaleString()}`, '<button data-do="report" class="btn-soft">Download report</button>')
+  return heading('Your security report', `${state.overview.context}, ${new Date().toLocaleString()}`, '<button data-do="report" class="btn-soft">Download report</button>')
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
       ${tile('Test attacks stopped', t.run ? `${t.stopped} of ${t.tested}` : 'Not run', t.run ? `${t.untested} couldn’t be tested` : 'Go back to step 6', !t.run || t.open ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
@@ -950,7 +949,7 @@ function vulnerabilities() {
     ${a.images.map(image).join('')}
     <div class="mt-4 pt-4 border-t border-slate-800"><h5 class="label">If someone gets in</h5>${a.stops.length ? `<ul class="mt-2 text-sm text-slate-300 list-disc pl-5">${a.stops.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : '<p class="text-sm text-amber-200 mt-2">None of DiamondKube’s protections would hold them back in this app.</p>'}</div>
     ${a.managed ? `<p class="text-sm text-slate-400 mt-3">${esc(a.managed)}</p>` : ''}</div>`;
-  return heading(hot.length ? `${count(hot.length, 'app has', 'apps have')} a vulnerability that attackers use` : blind.length === v.apps.length ? 'No app is scanned yet' : 'Nothing here is known to be exploited', `${esc(v.scanner)} scanned your images. We put first what’s on the US government’s list of ${v.listed} exploited vulnerabilities, from ${day(v.list)}. Then what has a fix, and what people outside can reach.`, side)
+  return heading(hot.length ? `${count(hot.length, 'app has', 'apps have')} a vulnerability that attackers use` : blind.length === v.apps.length ? 'No app is scanned yet' : 'Nothing here is known to be exploited', `${v.scanner} scanned your images. We put first what’s on the US government’s list of ${v.listed} exploited vulnerabilities, from ${day(v.list)}. Then what has a fix, and what people outside can reach.`, side)
     + (v.old ? `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">${esc(v.old)}</p>` : '')
     + (blind.length ? `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">We know nothing about ${count(blind.length, 'app')}, because not every image is scanned: ${esc(blind.map(a => a.name).join(', '))}.</p>` : '')
     + (hot.length ? `<h3 class="label mb-3">Update these first</h3><div class="space-y-4 mb-7">${hot.map(urgent).join('')}</div>` : '')

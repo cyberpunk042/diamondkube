@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
@@ -100,5 +105,46 @@ func TestUsageListsEveryCommand(t *testing.T) {
 		if !strings.Contains(string(src), `args[0] == "`+c+`"`) {
 			t.Errorf("main() does not dispatch %q", c)
 		}
+	}
+}
+
+// Stopping while something runs waits for it. Without that, half of the rules could be left.
+func TestStopWaitsForWhatRuns(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, finish := make(chan bool), make(chan bool)
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(begun)
+		<-finish
+		_, _ = io.WriteString(w, "all of it")
+	})}
+	ctx, stop := context.WithCancel(t.Context())
+	ended, answer := make(chan error, 1), make(chan string, 1)
+	go func() { ended <- serve(ctx, func() {}, srv, l) }()
+	go func() {
+		r, err := http.Get("http://" + l.Addr().String())
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		answer <- string(b)
+	}()
+	<-begun
+	stop()
+	select {
+	case err := <-ended:
+		t.Fatal("it stopped while something was running:", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(finish)
+	if got := <-answer; got != "all of it" {
+		t.Error(got)
+	}
+	if err := <-ended; err != nil {
+		t.Error(err)
 	}
 }

@@ -54,7 +54,7 @@ Then click **Use what's on**, and go on as usual. Policies are never copied. The
 
 ## See where two setups differ
 
-> Not in v0.2.0 yet: this command is in the [next release](../CHANGELOG.md#next). Install the next release, or build from this source, to use it.
+> New in [v0.3.0](../CHANGELOG.md#v030).
 
 ```bash
 diamondkube compare staging/diamondkube.yaml production/diamondkube.yaml

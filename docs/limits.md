@@ -21,7 +21,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 ### The app itself
 
-- On Macs with Intel's processor and on Windows for ARM, nobody has tried it. [What was tested where](install.md#start-it).
+- On Macs with Intel's processor and on Windows for ARM, each release is only opened once, with a pretend cluster. [What was tested where](install.md#start-it).
 - Kyverno must already be installed. The wizard shows the command but doesn't run it.
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.

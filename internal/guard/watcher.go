@@ -215,22 +215,16 @@ func (c *Cluster) watcherClient(kind, ns string) dynamic.ResourceInterface {
 }
 
 // write creates or updates one part. Fields that others own, such as the notes, stay.
-// It uses a merge patch, not a server-side apply: the fake dynamic client
-// in the tests unmarshals into unstructured objects, where strategic merge
-// cannot work. A merge patch against a missing object is an error, unlike
-// an apply, so the NotFound case creates first.
+// It has to be a server-side apply: Kubernetes refuses Force with any other patch, and a merge patch would keep
+// what we leave out.
 func (c *Cluster) write(ctx context.Context, o *unstructured.Unstructured) error {
 	b, err := json.Marshal(o.Object)
 	if err != nil {
 		return err
 	}
 	force := true
-	if _, err = c.watcherClient(o.GetKind(), o.GetNamespace()).Patch(ctx, o.GetName(), types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy, Force: &force}); err != nil && !apierrors.IsNotFound(err) {
+	if _, err = c.watcherClient(o.GetKind(), o.GetNamespace()).Patch(ctx, o.GetName(), types.ApplyPatchType, b, metav1.PatchOptions{FieldManager: managedBy, Force: &force}); err != nil {
 		return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
-	} else if apierrors.IsNotFound(err) {
-		if _, err := c.watcherClient(o.GetKind(), o.GetNamespace()).Create(ctx, o, metav1.CreateOptions{FieldManager: managedBy}); err != nil {
-			return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
-		}
 	}
 	return nil
 }
@@ -296,22 +290,24 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 		s := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 			"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": data}}
 		mark(s)
-		// Apply first, then clear stale keys: deleting first would leave the
-		// watcher with no secret at all if the apply fails. A merge patch
-		// never deletes a field, so a key that's gone from data would stay
-		// in the cluster; empty it explicitly, one patch per key.
+		// First the new values, and then what isn't used any more. Deleting the secret first would leave the watcher
+		// without one if we can't write.
 		if err := put(s); err != nil {
 			return err
 		}
+		stale := map[string]any{}
 		for k := range old.Data {
-			if _, kept := data[k]; kept {
-				continue
+			if data[k] == nil {
+				stale[k] = nil // that's how a merge patch deletes
 			}
-			clear := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-				"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": map[string]any{k: ""}}}
-			mark(clear)
-			if err := put(clear); err != nil {
+		}
+		if len(stale) > 0 {
+			b, err := json.Marshal(map[string]any{"data": stale})
+			if err != nil {
 				return err
+			}
+			if _, err := core.Secrets(WatcherSpace).Patch(ctx, WatcherSecret, types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy}); err != nil {
+				return fmt.Errorf("remove old settings of the watcher: %w", err)
 			}
 		}
 	}

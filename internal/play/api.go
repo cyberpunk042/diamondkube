@@ -344,6 +344,9 @@ func read(b []byte) (object, error) {
 // patched changes an object the way the request asks.
 func patched(a asked, cur object, b []byte, r *http.Request) (object, error) {
 	how, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if how != "application/apply-patch+yaml" && r.URL.Query().Has("force") {
+		return nil, apierrors.NewBadRequest("PatchOptions.meta.k8s.io \"\" is invalid: force: Forbidden: may not be specified for non-apply patch")
+	}
 	if how == "application/apply-patch+yaml" {
 		want, err := read(b)
 		if err != nil || cur == nil {

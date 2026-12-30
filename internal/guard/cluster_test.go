@@ -14,6 +14,9 @@ import (
 
 // These tests change the cluster named by DIAMONDKUBE_TEST_KUBECONFIG. Use a disposable one
 // with Kyverno and demo/shop.yaml.
+// These tests share one cluster and change its rules, so none of them may run next to another.
+// testCluster connects to the cluster to test on, and takes our rules off before and after. The tests share it, so none
+// of them may call t.Parallel.
 func testCluster(t *testing.T) (*Cluster, context.Context) {
 	path := os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG")
 	if path == "" {
@@ -58,7 +61,6 @@ func apply(t *testing.T, c *Cluster, ctx context.Context, ch Choices) (*Plan, []
 
 // The main promise: what the preview says is what the real cluster does.
 func TestPreviewMatchesCluster(t *testing.T) {
-	t.Parallel()
 	c, ctx := testCluster(t)
 	for _, ch := range []Choices{
 		{Profile: Production, Strictness: Enforce},
@@ -88,7 +90,6 @@ func TestPreviewMatchesCluster(t *testing.T) {
 }
 
 func TestProve(t *testing.T) {
-	t.Parallel()
 	c, ctx := testCluster(t)
 	apply(t, c, ctx, Choices{Profile: Production, Strictness: Enforce})
 	ps, err := c.Prove(ctx)
@@ -118,7 +119,6 @@ func TestProve(t *testing.T) {
 }
 
 func TestUndoAndSafety(t *testing.T) {
-	t.Parallel()
 	c, ctx := testCluster(t)
 	names := func() string {
 		s, err := c.managed(ctx)

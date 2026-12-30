@@ -73,7 +73,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
 | [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
 | [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |
-| [`apply_test.go`](../../internal/guard/apply_test.go) | A webhook with no failure behaviour, and a malformed watcher manifest, are errors, never panics |
+| [`apply_test.go`](../../internal/guard/apply_test.go) | A webhook with no failure behaviour, and a malformed watcher manifest, are errors, never panics. And the watcher is never left without its secret |
 | [`install_test.go`](../../internal/guard/install_test.go) | The Kyverno install command CI runs is pinned to the chart we tested |
 | [`alertmanager_test.go`](../../internal/guard/alertmanager_test.go) | Whether an alert would really reach someone |
 
@@ -111,7 +111,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`origin_test.go`](../../internal/play/origin_test.go) | The `exec` WebSocket only opens for a page from this computer |
 | [`export_watcher_test.go`](../../internal/guard/export_watcher_test.go) | A watcher Deployment with no container is reported, not a panic, when an export reads it |
 
-And [`demo/pretend.sh`](../../demo/pretend.sh) runs 20 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
+And [`demo/pretend.sh`](../../demo/pretend.sh) runs 21 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
 
 That has a second use. Everything there runs with Go's race detector, which finds places where two parts of the program write to the same thing at once. It found two at once, and looking for the same mistake led to two more. Two could lose a result of a test, and two could stop the program.
 
@@ -144,6 +144,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. A job that already runs must be able to finish |
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
 | [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |
+| [`watcher_cluster_test.go`](../../internal/guard/watcher_cluster_test.go) | A real API server accepts every part of the watcher, also a second time, and settings that you don't use any more are gone |
 | [`runs_cluster_test.go`](../../internal/guard/runs_cluster_test.go) | A nightly job is seen during one run, also the folder that it only makes near its end. Fixed, it does all its work with the rules on |
 | [`nirmata_cluster_test.go`](../../internal/guard/nirmata_cluster_test.go) | With no Nirmata agent, step 2 says nothing. With its kind installed by a throwaway CRD and one Remediator, step 2 names it and warns while its pods are absent |
 | [`fix_cluster_test.go`](../../internal/guard/fix_cluster_test.go) | A fixed app starts and works while the rules are on |

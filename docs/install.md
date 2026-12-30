@@ -115,7 +115,7 @@ Open the link that it prints. New to it? [The walkthrough](walkthrough.md) goes 
 |---|---|
 | Linux, Intel and AMD | On real clusters, for every change |
 | Linux on ARM, Mac with Apple's processor, Windows on Intel and AMD | The fast tests for every change. Each release is also opened there, with a pretend cluster |
-| Mac with Intel's processor, Windows on ARM | Only built. If something doesn't work there, [please say so](https://github.com/cyberpunk042/diamondkube/issues) |
+| Mac with Intel's processor, Windows on ARM | Each release is opened there, with a pretend cluster. If something doesn't work there, [please say so](https://github.com/cyberpunk042/diamondkube/issues) |
 
 ## Update it, or remove it
 
