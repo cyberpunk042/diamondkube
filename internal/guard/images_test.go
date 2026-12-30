@@ -132,3 +132,28 @@ func TestImagePlan(t *testing.T) {
 		t.Error("step by step should only report where an image isn't signed")
 	}
 }
+
+// Key-signed images skip the public log unless DIAMONDKUBE_REQUIRE_TLOG=1, and
+// the policy must say the same as the preview in verify.go.
+func TestSignedImagesTlogOptIn(t *testing.T) {
+	// No t.Parallel: t.Setenv below mutates the process environment.
+	c := Choices{Profile: Production, Strictness: Enforce, Images: ImagesSigned, SignedPlaces: []string{"ghcr.io/acme/"}, SignKey: testKey}
+	// Exercise the policy through BuildPlan and look at the rendered YAML.
+	plan := func() string {
+		ws := []Workload{{Namespace: "shop", Kind: "Deployment", Name: "app",
+			Pod: pod(nil)}}
+		p, err := BuildPlan(ws, c, Facts{Images: ImageFacts{Places: []string{"ghcr.io/acme/"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.YAML
+	}
+	t.Setenv("DIAMONDKUBE_REQUIRE_TLOG", "")
+	if !strings.Contains(plan(), "insecureIgnoreTlog") {
+		t.Error("default: the policy should ignore the log for a key-signed image")
+	}
+	t.Setenv("DIAMONDKUBE_REQUIRE_TLOG", "1")
+	if strings.Contains(plan(), "insecureIgnoreTlog") {
+		t.Error("with DIAMONDKUBE_REQUIRE_TLOG=1 the policy should require a log entry")
+	}
+}

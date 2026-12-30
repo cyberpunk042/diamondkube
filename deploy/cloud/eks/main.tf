@@ -23,6 +23,12 @@ variable "node_size" {
   default     = "m5.large"
 }
 
+variable "api_cidrs" {
+  description = "Which networks may reach the cluster's API server. Empty means anyone on the internet, which is fine for a throwaway test cluster but not for a real one. Set it to your own address, for example [\"203.0.113.5/32\"]."
+  type        = list(string)
+  default     = []
+}
+
 terraform {
   required_version = ">= 1.10"
   required_providers {
@@ -89,9 +95,10 @@ resource "aws_eks_cluster" "test" {
   version  = "1.33"
 
   vpc_config {
-    subnet_ids              = aws_subnet.public[*].id
-    endpoint_private_access = false
-    endpoint_public_access  = true
+    subnet_ids                   = aws_subnet.public[*].id
+    endpoint_private_access      = false
+    endpoint_public_access       = true
+    endpoint_public_access_cidrs = var.api_cidrs
   }
 
   depends_on = [aws_iam_role_policy_attachment.cluster]

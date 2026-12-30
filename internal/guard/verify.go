@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +39,12 @@ func newVerifier(c Choices, opts []remote.Option) (*verifier, error) {
 		if v.opts.SigVerifier, err = signature.LoadVerifier(pub, crypto.SHA256); err != nil {
 			return nil, err
 		}
-		v.opts.IgnoreTlog, v.opts.IgnoreSCT = true, true
+		// A key-signed image needs no public log entry: the signature is checked
+		// against the key you pasted. DIAMONDKUBE_REQUIRE_TLOG=1 opts back into
+		// requiring one, for anyone who wants the extra freshness guarantee.
+		if os.Getenv("DIAMONDKUBE_REQUIRE_TLOG") != "1" {
+			v.opts.IgnoreTlog, v.opts.IgnoreSCT = true, true
+		}
 		return v, nil
 	}
 	root, err := cosign.TrustedRoot()

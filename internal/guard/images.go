@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"errors"
+	"os"
 	"fmt"
 	"maps"
 	"regexp"
@@ -251,10 +252,15 @@ func signedImages(c Choices, f ImageFacts) Rule {
 	pattern := placesPattern(c.SignedPlaces)
 	re := regexp.MustCompile(pattern)
 	fix := "Sign it with your key: cosign sign --key cosign.key IMAGE@DIGEST"
+	// A public log entry is optional for a signature made with your own key: the
+	// signature is checked against the key you pasted. Set
+	// DIAMONDKUBE_REQUIRE_TLOG=1 to make the policy require a log entry too,
+	// matching the preview (verify.go).
 	who := map[string]any{
 		"key": map[string]any{"data": c.SignKey},
-		// A public log entry is optional for a signature made with your own key.
-		"ctlog": map[string]any{"insecureIgnoreTlog": true, "insecureIgnoreSCT": true},
+	}
+	if os.Getenv("DIAMONDKUBE_REQUIRE_TLOG") != "1" {
+		who["ctlog"] = map[string]any{"insecureIgnoreTlog": true, "insecureIgnoreSCT": true}
 	}
 	if c.SignGitHub != "" {
 		fix = "Build it with GitHub Actions in " + c.SignGitHub + ", and add a step that runs cosign sign."
