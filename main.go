@@ -174,6 +174,9 @@ func export(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	files, err := c.Export(ctx, r, dir, filepath.Join(filepath.Dir(o.file), web.FixesFolder), !*dry)
+	if err != nil {
+		return err // don't print files that may not have been written
+	}
 	same := 0
 	for _, x := range files {
 		if x.State == guard.FileSame {
@@ -181,9 +184,6 @@ func export(args []string) error {
 			continue
 		}
 		fmt.Printf("%-8s %s\n", x.State, x.Path)
-	}
-	if err != nil {
-		return err
 	}
 	switch {
 	case same == len(files):

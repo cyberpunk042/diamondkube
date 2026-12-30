@@ -105,6 +105,8 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`inside_test.go`](../../internal/play/inside_test.go) | Network rules let through what Kubernetes says they should, down to ranges of ports and exceptions. Programs in a pod behave as in their image |
 | [`commands_test.go`](../../internal/play/commands_test.go) | The commands that a visitor can run do what Helm and `kubectl` would, and no others work |
 | [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
+| [`continue_test.go`](../../internal/play/continue_test.go) | A negative or unreadable `continue` page is clamped or refused, never a panic |
+| [`export_watcher_test.go`](../../internal/guard/export_watcher_test.go) | A watcher Deployment with no container is reported, not a panic, when an export reads it |
 
 And [`demo/pretend.sh`](../../demo/pretend.sh) runs 20 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
 

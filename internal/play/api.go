@@ -407,10 +407,23 @@ func (c *Cluster) list(a asked, r *http.Request) (any, int, error) {
 		}
 	}
 	m := object{"resourceVersion": strconv.Itoa(c.count)}
-	from, _ := strconv.Atoi(q.Get("continue"))
+	from := 0
+	if s := q.Get("continue"); s != "" { // an absent page starts at the first item
+		var err error
+		if from, err = strconv.Atoi(s); err != nil {
+			return nil, 0, apierrors.NewBadRequest(err.Error())
+		}
+		from = max(0, from) // a negative start would slice out of range
+	}
 	items = items[min(from, len(items)):]
-	if most, _ := strconv.Atoi(q.Get("limit")); most > 0 && len(items) > most {
-		items, m["continue"], m["remainingItemCount"] = items[:most], strconv.Itoa(from+most), int64(len(items)-most)
+	if s := q.Get("limit"); s != "" {
+		most, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, 0, apierrors.NewBadRequest(err.Error())
+		}
+		if most > 0 && len(items) > most {
+			items, m["continue"], m["remainingItemCount"] = items[:most], strconv.Itoa(from+most), int64(len(items)-most)
+		}
 	}
 	return object{"apiVersion": a.apiVersion(), "kind": a.Kind + "List", "metadata": m, "items": items}, http.StatusOK, nil
 }

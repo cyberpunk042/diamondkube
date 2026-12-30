@@ -24,6 +24,9 @@ type Learner struct {
 
 // Run ends with ctx. If the network can't be reached, it tries again and again.
 func (l *Learner) Run(ctx context.Context) error {
+	if l.Log == nil {
+		l.Log = func(string) {} // a caller that forgot one still gets retries, not a panic
+	}
 	notes, err := l.Keep.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("read the notes: %w", err)

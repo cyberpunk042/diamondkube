@@ -612,6 +612,9 @@ func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) 
 		return nil, err
 	}
 	var w WatcherWish
+	if len(d.Spec.Template.Spec.Containers) == 0 {
+		return nil, fmt.Errorf("the %s deployment has no container to read the watcher settings from", WatcherNotes)
+	}
 	ct := d.Spec.Template.Spec.Containers[0]
 	cluster := c.Context
 	for _, a := range ct.Args {

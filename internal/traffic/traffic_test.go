@@ -296,3 +296,13 @@ func TestTriesAgain(t *testing.T) {
 		t.Errorf("%d lines, said %d times: %v", len(b.Lines), said, err)
 	}
 }
+
+// A Learner without a Log must retry, not panic, when the network breaks.
+func TestTriesAgainWithoutLog(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	l := &Learner{Source: &breaks{}, Keep: &memory{}, Every: time.Hour, Retry: time.Millisecond}
+	if err := l.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
