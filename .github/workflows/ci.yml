@@ -27,8 +27,8 @@ jobs:
         with:
           args: run --timeout 10m ./...
           version: v2.16.0
-      # Coverage floors: measured 2026-12-30 (root 15.9%, guard 46.4%, web 47.9%,
-      # play 74.3%, alert 84.6%, assist 89.1%, traffic 88.6%). Ratchets, not
+      # Coverage floors: measured 2026-12-30 (root 14.6%, guard 47.1%, web 47.7%,
+      # play 74.7%, alert 84.6%, assist 88.6%, traffic 88.8%). Ratchets, not
       # targets: a drop below means a test was lost. cmd/demo and
       # internal/traffic/hubble are excluded: generated or browser-only code.
       # The guard floor measures the non-cluster build only: behaviours that
@@ -941,7 +941,6 @@ jobs:
           kubectl logs -n kubescape deployment/kubevuln --tail=60 || true
           kubectl logs -n kubescape deployment/operator --tail=60 || true
 
-  # The watcher's image. It only comes out when every test above passed.
   # The demo in the browser, and whether its pretend cluster behaves like a real one
   demo:
     runs-on: ubuntu-24.04
@@ -963,6 +962,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with: {path: "${{ runner.temp }}/site"}
 
+  # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [unit, systems, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]

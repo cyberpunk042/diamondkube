@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,5 +79,26 @@ func TestExportNamesMissingSavedFile(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "there is no") {
 		t.Errorf("error should name the missing file, got %v", err)
+	}
+}
+
+// The usage text, the unknown-command error, and the dispatch in main()
+// are three hand-written lists of the same commands; this keeps them
+// agreeing when a subcommand is added.
+func TestUsageListsEveryCommand(t *testing.T) {
+	commands := []string{"check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
+	for _, c := range commands {
+		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
+			t.Errorf("usage does not list %q", c)
+		}
+	}
+	src, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range commands {
+		if !strings.Contains(string(src), `args[0] == "`+c+`"`) {
+			t.Errorf("main() does not dispatch %q", c)
+		}
 	}
 }

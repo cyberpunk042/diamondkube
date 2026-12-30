@@ -17,6 +17,9 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **The saved setup file is private to your account** (`0600` instead of `0644`).
 - **A Claude address that isn't Anthropic's no longer inherits your environment's key.** With no key typed, only `api.anthropic.com` may use `ANTHROPIC_API_KEY` from the environment.
 - **KubeArmor is installed at a pinned version** (1.7.8), like Tetragon and Kyverno.
+- **`DIAMONDKUBE_RESEND_URL` points email at your own Resend-compatible service.** The default is `https://api.resend.com/emails`; the key is sent as a bearer token to the address you name, so it must be one you trust, and plain `http://` is only accepted on your own network.
+- **Demo downloads are checked before they reach the cluster.** Every manifest the `demo/*.sh` scripts fetch goes through a SHA-256 checksum first, and the release build refuses a dirty tree.
+- Fixed: the demo's list pages clamped a negative or unreadable `continue` page instead of panicking; a watcher Deployment with no container is reported, not a panic; `diamondkube export` no longer prints file states before checking for an error.
 
 ## v0.2.0
 

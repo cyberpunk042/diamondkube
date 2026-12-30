@@ -362,3 +362,23 @@ func TestRunsAreEmptyWithoutWaiting(t *testing.T) {
 	want(t, do(t, h, http.MethodGet, "/api/runs", "", "test-token"), http.StatusOK)
 	want(t, do(t, h, http.MethodPost, "/api/runs-stop", "", "test-token"), http.StatusOK)
 }
+
+// A saved setup file that exists but won't parse is a problem, not
+// "no answers": the response says so without touching the cluster.
+func TestSavedWithBrokenFileReportsProblem(t *testing.T) {
+	s := testHandler(t)
+	if err := os.WriteFile(s.file, []byte("{not yaml: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(t, s.routes(), http.MethodGet, "/api/saved", "", "test-token")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["answers"] != nil || got["problem"] == nil || got["problem"] == "" {
+		t.Errorf("answers=%v problem=%v", got["answers"], got["problem"])
+	}
+}
