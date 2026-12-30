@@ -25,7 +25,7 @@
 | **[Open a connection](docs/network.md#open-a-connection)** | Between any two apps, in and out of the mesh, for visitors, or to a website. One click opens it, one click closes it |
 | **[The check and the watcher](docs/watching.md)** | Tell you when protection is gone or an attack was blocked, through Slack, email or Prometheus |
 | **[Report for an auditor](docs/reports.md)** | What your cluster really refuses, next to the CIS Benchmark and two NIST standards |
-| **[All your clusters](docs/clusters.md)** | Side by side, the weakest first |
+| **[All your clusters](docs/clusters.md)** | Side by side, the weakest first. Take a setup from one to the next, and see where they differ |
 | **[Export](docs/git.md)** | Everything as files for your infrastructure repository, also for Argo CD |
 
 It runs on your computer. It leaves no program in your cluster, unless you start the watcher.
@@ -101,7 +101,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Ask](docs/ask.md) | The questions, permissions, and the language model |
 | [Keep it all in Git](docs/git.md) | The export, and Argo CD |
 | [Reports for auditors](docs/reports.md) | What the report measures, and what it doesn't claim |
-| [Several clusters](docs/clusters.md) | One view of all of them, and a check for your pipeline |
+| [Several clusters](docs/clusters.md) | One view of all of them, the same setup on another cluster, and a check for your pipeline |
 
 **Before you rely on it**
 

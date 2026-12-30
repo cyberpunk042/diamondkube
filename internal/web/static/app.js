@@ -30,12 +30,14 @@ const state = {
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', outside: [] },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
+  moving: null, // a setup from another cluster, see move.js
   file: null, savedTo: '', zipped: '', fixesZip: '', exported: null, // the file with your setup, and your downloads
   watcher: null, alerts: { via: 'slack', slack: '', key: '', from: '', to: '', daily: '08:00', tested: '', change: false }, // who to tell. The secrets are only kept until they're sent
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
+const FIRST_CHOICES = structuredClone(state.choices);
 const token = location.hash.slice(1) || sessionStorage.getItem('diamondkube') || '';
 if (token) sessionStorage.setItem('diamondkube', token);
 history.replaceState(null, '', location.pathname); // keep the token out of the address bar
@@ -116,9 +118,10 @@ function connect() {
   return heading(`We found ${count(o.workloads, 'app')} in ${count(o.namespaces.length, 'namespace')}`, 'This only read your cluster. Nothing was changed.', chip('green', 'Connected'))
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">${tile('Kubernetes', o.version, count(o.nodes, 'node'))}
       ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool(o.keeper.installed ? o.keeperName : 'KubeArmor or Tetragon', o.keeper)}</div>
-    ${state.file?.answers ? `<p class="mb-6 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-100 break-words">Step 3 starts with your answers from <span class="font-mono">${esc(state.file.path)}</span>.</p>` : ''}
+    ${state.file?.answers ? `<p class="mb-6 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-100 break-words">Step 3 starts with your answers from <span class="font-mono">${esc(state.file.path)}</span>.${state.file.left ? ` ${count(state.file.left, 'answer', 'answers')} stayed behind.` : ''}</p>` : ''}
     ${state.file?.problem ? `<p class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">Your saved answers weren’t used: ${esc(state.file.problem)}</p>` : ''}
-    <p class="-mt-2 mb-6 text-sm text-slate-400">Did you do this before? <label class="text-cyan-300 hover:underline cursor-pointer rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-300">Open your diamondkube.yaml<input type="file" name="setup" accept=".yaml,.yml" class="sr-only"></label> to start from its answers.</p>
+    <p class="-mt-2 mb-6 text-sm text-slate-400">Did you do this before? <label class="text-cyan-300 hover:underline cursor-pointer rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-300">Open your diamondkube.yaml<input type="file" name="setup" accept=".yaml,.yml" class="sr-only"></label> to start from its answers. It can also be from another cluster.</p>
+    ${moveView()}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">Namespaces</h3>
       ${o.namespaces.map(n => `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div><span class="font-mono text-cyan-300">${esc(n.name)}</span> <span class="text-xs text-slate-400 ml-2">${count(n.workloads, 'app')}</span></div>
@@ -656,11 +659,14 @@ const LOAD = {
 async function useSaved() {
   state.file = await call('saved', null, 'GET');
   if (state.file.answers) useAnswers();
+  if (state.file.moved) startMove(state.file.path, state.file.moved);
 }
 
 // Takes over the answers in state.file.
 function useAnswers() {
-  Object.assign(state.choices, state.file.answers);
+  state.plan = null;
+  state.reached = Math.min(state.reached, 3);
+  state.choices = Object.assign(structuredClone(FIRST_CHOICES), state.file.answers);
   state.choices.mesh ||= 'Off';
   state.choices.exploited ||= 'Off';
   state.signer = state.choices.signGitHub ? 'github' : 'key';
@@ -670,10 +676,10 @@ function useAnswers() {
 const openSetup = file => file && run('Reading your setup…', async () => {
   const r = await fetch('api/open', { method: 'POST', headers: { 'X-DiamondKube-Token': token }, body: file }), v = await r.json();
   if (!r.ok) throw new Error(v.error);
-  state.file = { path: file.name, answers: v };
+  if (v.moved) return startMove(file.name, v.moved);
+  state.moving = null;
+  state.file = { path: file.name, answers: v.answers };
   useAnswers();
-  state.plan = null;
-  state.reached = Math.min(state.reached, 3);
 });
 
 // Asks for a .zip, and gives it to you as a download.
@@ -730,6 +736,7 @@ const ACTIONS = {
   ...LEARN_ACTIONS,
   ...RIGHTS_ACTIONS,
   ...FLEET_ACTIONS,
+  ...MOVE_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
   leave: () => { state.holes = null; render(); scrollTo(0, 0); },
@@ -877,6 +884,7 @@ document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site' || name === 'range') return;
   if (name === 'rights-log') return readLog(e.target.files);
+  if (name.startsWith('move-')) return moveChanged(e.target);
   if (name === 'setup') return openSetup(e.target.files[0]);
   if (name.startsWith('link-')) {
     live[name.slice(5)] = value.trim();
@@ -1054,7 +1062,7 @@ function render() {
   $('yaml-button').hidden = !state.plan;
   $('back').disabled = !!state.busy;
   $('next').textContent = NEXT[state.step - 1] || '';
-  $('next').disabled = !!state.busy || (state.step === 1 && !state.overview) || (state.step === 4 && !state.plan) || (state.step === 5 && state.applied !== state.plan?.digest);
+  $('next').disabled = !!state.busy || (state.step === 1 && (!state.overview || !!state.moving)) || (state.step === 4 && !state.plan) || (state.step === 5 && state.applied !== state.plan?.digest);
   if (state.busy) for (const b of $('content').querySelectorAll('button:not([data-do=askAbort])')) b.disabled = true;
   if (active) [...document.querySelectorAll(`[data-do="${active.do}"]`)].find(b => b.dataset.i === active.i && b.dataset.ns === active.ns)?.focus({ preventScroll: true });
 }

@@ -26,6 +26,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - The preview reads the pod settings in each app's definition. If another tool changes pods as they start, the real result can differ.
 - Undo works until you close the program. After that, step 1 can remove the wizard's policies.
 - The Nirmata agent isn't supported yet.
+- [A setup from another cluster](clusters.md#use-the-same-setup-on-another-cluster) is matched by names only. DiamondKube can't tell whether two apps with the same name do the same.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`. The one exception is the network, if you close them on purpose. That was tested with kind and K3s, with the parts listed there, on one node each.
 - Whoever may scale Kyverno to zero, or uninstall it, switches off its rules. The check and the watcher tell you, but don't prevent it. [More about that](production.md#what-we-tried).
 - It hasn't been tried on a managed cloud cluster. [What we did try](production.md).

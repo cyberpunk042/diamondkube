@@ -2,6 +2,12 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- **[Use a setup on another cluster](docs/clusters.md#use-the-same-setup-on-another-cluster).** Open its `diamondkube.yaml` in step 1. DiamondKube shows what fits here, what isn't here, and what you should decide. A namespace may have another name.
+- **[`diamondkube compare`](docs/clusters.md#see-where-two-setups-differ)** shows where two saved setups differ, also in a pipeline.
+- Fixed: opening a second saved setup could keep answers of the first one, if the second didn't mention them.
+
 ## v0.2.0
 
 30 December 2026. Take everything with you from the browser.

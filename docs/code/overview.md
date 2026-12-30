@@ -47,6 +47,20 @@ Several clusters side by side, the weakest first. `Fleet()` runs the diamond on 
 
 **Good to know:** `Contexts()` only reads your kubeconfig. No cluster is contacted before you ask for it.
 
+### move.go
+
+[`internal/guard/move.go`](../../internal/guard/move.go)
+
+A setup from another cluster, looked at from this one, and the differences between two setups. `Move()` reads what's here. `move()` then decides for each answer whether it fits, needs you, or is missing, and `Compare()` only reads the two files.
+
+Both work with `openings()`: every answer that names a namespace, an app, an address or a door, each as a text for people and a function that adds it again, maybe under another name.
+
+**Good to know**
+
+- What isn't here is never carried over, not even if the page asks for it. A rule for something missing would wait for whoever takes that name.
+- `alike()` only suggests a name. Nothing uses it before you agree.
+- **To add an answer to the setup that names something,** also add it to `openings()`. `TestEveryAnswerMoves` fails if you forget.
+
 ### report.go
 
 [`internal/guard/report.go`](../../internal/guard/report.go)

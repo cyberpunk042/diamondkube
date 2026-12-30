@@ -108,6 +108,24 @@ async function main() {
   await p.setInputFiles('[name=setup]', { name: 'diamondkube.yaml', mimeType: 'text/yaml', buffer: setup }); await idle();
   ok('it starts from a setup that you downloaded', await p.evaluate(() => !state.error && state.choices.runtime === 'Block' && state.choices.network === 'Deny') && /Step 3 starts with your answers/.test(await text()), await p.evaluate(() => state.error + JSON.stringify(state.choices)));
   await shot('7-again');
+  // The same setup, as if a staging cluster had saved it, where one namespace has another name.
+  const openAs = async (name, text) => { await p.setInputFiles('[name=setup]', { name, mimeType: 'text/yaml', buffer: Buffer.from(text) }); await idle(); };
+  const staging = setup.toString().replace(/^cluster: .*$/m, 'cluster: another-one').replace(/namespace: payments$/gm, 'namespace: payments-staging').replace(/^answers:$/m, `answers:
+  links:
+  - {from: frontend/Deployment/storefront, to: payments-staging/Deployment/checkout-api, port: 8443}
+  - {from: old-shop/Deployment/web, to: payments-staging/Deployment/checkout-api, port: 8443}
+  sites:
+    payments-staging/Deployment/checkout-api: [api.example.com, 10.9.8.7:5432]`);
+  await openAs('staging.yaml', staging);
+  const moving = () => p.innerText('#moving');
+  ok('it compares a setup from another cluster', /from another cluster/.test(await moving()) && /There's no namespace old-shop here/.test(await moving()) && await p.isDisabled('#next'), await text());
+  await p.click('[data-do=moveLike]'); await idle();
+  ok('a namespace can have another name here', /storefront in frontend may connect to checkout-api in payments, port 8443/.test(await moving()) && await p.inputValue('[name=move-as][data-key=payments-staging]') === 'payments', await moving());
+  ok('an address waits for you', !await p.isChecked('[name=move-pick][data-key*="10.9.8.7"]') && await p.isChecked('[name=move-pick][data-key*="port 8443"]'));
+  await p.check('[name=move-pick][data-key*="10.9.8.7"]'); await idle(); await shot('8-move');
+  await click('moveUse'); await next(); await next(); await next();
+  const plan = await p.evaluate(() => ({ error: state.error, links: state.plan?.choices.links, sites: state.plan?.choices.sites, runtime: state.plan?.choices.runtime }));
+  ok('the preview is about this cluster', !plan.error && plan.runtime === 'Block' && plan.links.length === 1 && plan.links[0].to === 'payments/Deployment/checkout-api' && plan.sites['payments/Deployment/checkout-api'].length === 2, JSON.stringify(plan));
   const real = errors.filter(e => !/status of 400/.test(e));
   ok('the browser reported no errors', !real.length, real.join('\n'));
 

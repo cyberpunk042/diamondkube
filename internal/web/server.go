@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyberpunk042/diamondkube/internal/alert"
@@ -41,10 +42,11 @@ type Server struct {
 
 	mu     sync.Mutex // one change at a time
 	before guard.Snapshot
-	undo   bool          // before holds a snapshot that can be restored
-	record *guard.Record // what is on now, if this program turned it on
-	fixes  []guard.Fix   // the last ones written, not saved yet
-	setup  []byte        // what the watcher used before the last change
+	undo   bool                         // before holds a snapshot that can be restored
+	record *guard.Record                // what is on now, if this program turned it on
+	fixes  []guard.Fix                  // the last ones written, not saved yet
+	moving atomic.Pointer[guard.Record] // a setup from another cluster that someone opened
+	setup  []byte                       // what the watcher used before the last change
 
 	talk assist.Session // the assistant with a language model, if someone set one up
 }
@@ -95,6 +97,7 @@ func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
 	mux.HandleFunc("POST /api/open", s.api(s.open))
+	mux.HandleFunc("POST /api/move", s.api(s.move))
 	mux.HandleFunc("POST /api/export", s.slow(s.export))
 	mux.HandleFunc("POST /api/export-zip", s.slow(s.exportZip))
 	mux.HandleFunc("POST /api/fixes-zip", s.slow(func(*http.Request) (any, error) { return zipped(guard.ZipFixes(FixesFolder, s.fixes)) }))
@@ -464,13 +467,18 @@ func (s *Server) saved(r *http.Request) (any, error) {
 			out["answers"] = old.Answers
 			return out, nil
 		}
-		err = guard.ErrOtherCluster
+		if out["moved"], err = s.cluster.Move(r.Context(), old, nil, nil); err == nil {
+			s.moving.Store(old)
+			return out, nil
+		}
+		delete(out, "moved")
 	}
 	out["problem"] = err.Error()
 	return out, nil
 }
 
-// open reads a saved setup that someone picked in the browser, and returns its answers to start from.
+// open reads a saved setup that someone picked in the browser. For this cluster, it returns the answers to start
+// from. From another cluster, it says which of them fit here.
 func (s *Server) open(r *http.Request) (any, error) {
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 32<<20))
 	if err != nil {
@@ -483,9 +491,30 @@ func (s *Server) open(r *http.Request) (any, error) {
 	if same, err := s.cluster.Is(r.Context(), record); err != nil {
 		return nil, err
 	} else if !same {
-		return nil, badInput{errors.New("that setup was saved for another cluster. Its answers name apps and addresses that this one may not have")}
+		moved, err := s.cluster.Move(r.Context(), record, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		s.moving.Store(record)
+		return map[string]any{"moved": moved}, nil
 	}
-	return record.Answers, nil
+	return map[string]any{"answers": record.Answers}, nil
+}
+
+// move looks at the opened setup again, after someone said what a namespace is called here, or what to leave out.
+func (s *Server) move(r *http.Request) (any, error) {
+	var in struct {
+		Names  map[string]string `json:"names"`
+		Picked map[string]bool   `json:"picked"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	record := s.moving.Load()
+	if record == nil {
+		return nil, badInput{errors.New("open a setup from another cluster first")}
+	}
+	return s.cluster.Move(r.Context(), record, in.Names, in.Picked)
 }
 
 // current is the setup that this program turned on, or else the one that was saved.

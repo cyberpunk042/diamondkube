@@ -62,6 +62,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`diamond_tools_test.go`](../../internal/guard/diamond_tools_test.go) | Tools aren't judged like your own apps, for example for a missing signature |
 | [`ready_test.go`](../../internal/guard/ready_test.go) | Address ranges, Kyverno's memory, and the way from old rules to new ones, where a closed namespace stays closed |
 | [`fleet_test.go`](../../internal/guard/fleet_test.go) | The weakest cluster comes first, and one that's gone doesn't stop the rest |
+| [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
 | [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |
@@ -100,7 +101,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`commands_test.go`](../../internal/play/commands_test.go) | The commands that a visitor can run do what Helm and `kubectl` would, and no others work |
 | [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
 
-And [`demo/pretend.sh`](../../demo/pretend.sh) runs 19 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
+And [`demo/pretend.sh`](../../demo/pretend.sh) runs 20 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
 
 That has a second use. Everything there runs with Go's race detector, which finds places where two parts of the program write to the same thing at once. It found two at once, and looking for the same mistake led to two more. Two could lose a result of a test, and two could stop the program.
 
@@ -121,6 +122,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
 | [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
+| [`move_cluster_test.go`](../../internal/guard/move_cluster_test.go) | A setup from another cluster, with another name for one namespace, leads to a plan that this one accepts |
 | [`undo_cluster_test.go`](../../internal/guard/undo_cluster_test.go) | Undo puts every rule back, even if someone deleted one of the namespaces since |
 | [`infra_cluster_test.go`](../../internal/guard/infra_cluster_test.go) | Real databases lose a copy behind closed doors, and their operators make a new one |
 | [`mesh_cluster_test.go`](../../internal/guard/mesh_cluster_test.go) | A real Istio, in both modes: attacks from outside the mesh, and from an app in it |

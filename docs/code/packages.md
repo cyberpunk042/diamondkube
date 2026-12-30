@@ -16,7 +16,7 @@ Everything around the core. These packages are small on purpose, and each one ca
 
 [`main.go`](../../main.go)
 
-The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()` and `report()`, with one function each. `version` says which release this is, or which commit it was built from. They read their options, call package `guard`, and print the result.
+The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()`, `compare()` and `report()`, with one function each. `version` says which release this is, or which commit it was built from. They read their options, call package `guard`, and print the result.
 
 **Good to know**
 
@@ -107,6 +107,12 @@ What was learned from real traffic, with a button for each connection that no ru
 [`internal/web/static/fleet.js`](../../internal/web/static/fleet.js)
 
 All your clusters side by side, on the home screen.
+
+### static/move.js
+
+[`internal/web/static/move.js`](../../internal/web/static/move.js)
+
+The panel in step 1 for a setup from another cluster. Each change asks the program again, so the page itself decides nothing.
 
 ### static/app.css
 

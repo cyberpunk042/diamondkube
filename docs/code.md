@@ -20,7 +20,7 @@ These pages go through the whole repository, file by file: what each one is for,
 | [Reading the cluster](code/reading.md) | Apps, connections, known tools, images, holes, permissions, and what an attacker could reach |
 | [Working out the policies](code/policies.md) | The plan, the rules, the guards for running apps, and every level of the network |
 | [Applying, testing and watching](code/applying.md) | Changing a cluster without cutting anyone off, attacking it, and the watcher |
-| [Judging the cluster](code/overview.md) | The diamond, several clusters, and the report |
+| [Judging the cluster](code/overview.md) | The diamond, several clusters, moving a setup, and the report |
 | [The program, the page and the smaller packages](code/packages.md) | The commands, the server, the page, learning, the language model and alerts |
 | [The browser demo](code/demo.md) | The pretend cluster, and how the program runs in a web page |
 | [The tests](code/tests.md) | What each test makes sure of |
@@ -33,7 +33,7 @@ A test fails if a file is missing there.
 
 | Package | What it does | Knows Kubernetes? |
 |---|---|---|
-| [`main`](../main.go) | The commands: open, `check`, `report`, `clusters`, `export`, `watch` and `learn` | A little |
+| [`main`](../main.go) | The commands: open, `check`, `report`, `clusters`, `compare`, `export`, `watch` and `learn` | A little |
 | [`internal/guard`](../internal/guard/doc.go) | The core: reads the cluster, plans, applies, tests, checks | Yes |
 | [`internal/web`](../internal/web/doc.go) | The local server, and the page in `static/` | No, it asks `guard` |
 | [`internal/traffic`](../internal/traffic/doc.go) | Learns connections from Cilium and Calico | Only their two networks |

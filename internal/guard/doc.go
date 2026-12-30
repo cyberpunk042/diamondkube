@@ -89,6 +89,7 @@
 //   - diamond.go: the facets, and how each one is judged
 //   - ready.go: what else a cluster needs in production
 //   - fleet.go: several clusters next to each other
+//   - move.go: a setup from another cluster, and where two setups differ
 //   - report.go, report_page.go: the report for auditors
 //   - brief.go: the same facts in plain text, for package assist
 package guard

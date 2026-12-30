@@ -38,6 +38,8 @@ diamondkube export ../infra/kubernetes-protection
 
 This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Flux reads the same `kustomization.yaml`, but isn't tested yet.
 
+**For another cluster,** don't apply this folder there. [Open its `diamondkube.yaml`](clusters.md#use-the-same-setup-on-another-cluster) with DiamondKube on that cluster, and export a folder of its own.
+
 ## With Argo CD
 
 If Argo CD runs in your cluster, the folder also gets `argocd/application.yaml`. Commit and push the folder, then run this once:

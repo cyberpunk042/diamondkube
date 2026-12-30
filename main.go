@@ -32,6 +32,7 @@ const usage = `Usage:
   diamondkube watch    keep checking, and tell you by Slack or email
   diamondkube learn    listen to which apps really connect to each other
   diamondkube clusters see all your clusters side by side, the weakest first
+  diamondkube compare  see where two saved setups differ
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -68,6 +69,9 @@ func main() {
 	if len(args) > 0 && args[0] == "clusters" {
 		os.Exit(clusters(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "compare" {
+		os.Exit(compare(args[1:]))
+	}
 	if len(args) > 0 && args[0] == "report" {
 		if err := report(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
@@ -103,7 +107,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, report and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -172,6 +176,46 @@ func export(args []string) error {
 		fmt.Printf("\nWritten to %s. Look at the changes, then commit them.\n", dir)
 	}
 	return nil
+}
+
+// compare shows where two saved setups differ. It ends with 0 if they're the same, 1 if not, and 2 if it can't tell.
+func compare(args []string) int {
+	f := flag.NewFlagSet("diamondkube compare", flag.ExitOnError)
+	asJSON := f.Bool("json", false, "write JSON")
+	f.Usage = func() {
+		fmt.Fprint(f.Output(), "Usage:\n  diamondkube compare [options] FILE FILE\n\nIt compares the answers of two saved setups, and needs no cluster.\n\nOptions:\n")
+		f.PrintDefaults()
+	}
+	_ = f.Parse(args)
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "diamondkube compare:", err)
+		return 2
+	}
+	if f.NArg() != 2 {
+		return fail(errors.New("name two files, such as staging/diamondkube.yaml and production/diamondkube.yaml"))
+	}
+	a, err := guard.LoadRecord(f.Arg(0))
+	if err != nil {
+		return fail(err)
+	}
+	b, err := guard.LoadRecord(f.Arg(1))
+	if err != nil {
+		return fail(err)
+	}
+	l := guard.Compare(a, b)
+	if *asJSON {
+		e := json.NewEncoder(os.Stdout)
+		e.SetIndent("", "  ")
+		if err := e.Encode(l); err != nil {
+			return fail(err)
+		}
+	} else {
+		fmt.Print(guard.CompareText(f.Arg(0), f.Arg(1), l))
+	}
+	if len(l) > 0 {
+		return 1
+	}
+	return 0
 }
 
 // clusters exits with 0, or with 1 if one is below the level you asked for, and 2 if one couldn't be read.

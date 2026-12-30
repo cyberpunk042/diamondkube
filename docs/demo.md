@@ -40,7 +40,7 @@ The pretend cluster has a small shop with weak spots. This takes about ten minut
 | What Trivy found | Made up for this shop. The hole itself is real, and so is the list of holes that attackers use |
 | Waiting | Ten times faster than in a real cluster |
 
-**How do we know that the pretend cluster is right?** Nineteen tests that were written for real clusters also run against it, on every change, and so do three walks through the page in a browser. [More about that](code/tests.md#the-pretend-cluster).
+**How do we know that the pretend cluster is right?** Twenty tests that were written for real clusters also run against it, on every change, and so do three walks through the page in a browser. [More about that](code/tests.md#the-pretend-cluster).
 
 **It's still no proof for your cluster.** A real network, a real kernel and a real registry have surprises that a program in memory doesn't have. That's why DiamondKube is [tested on real clusters](code/pipelines.md), and why it attacks yours after it changed something.
 
