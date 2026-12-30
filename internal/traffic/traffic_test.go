@@ -306,3 +306,17 @@ func TestTriesAgainWithoutLog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Learner with no Every or Retry set must still run: the retry loop
+// needs a real delay and the ticker needs a real interval.
+func TestLearnerDefaults(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	l := &Learner{Source: &breaks{}, Keep: &memory{}}
+	if err := l.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l.Every != time.Minute || l.Retry != 15*time.Second {
+		t.Errorf("defaults not applied: Every %s, Retry %s", l.Every, l.Retry)
+	}
+}

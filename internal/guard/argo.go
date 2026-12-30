@@ -146,7 +146,9 @@ func repositoryOf(ctx context.Context, dir string) gitPlace {
 		return gitPlace{noRepo, "."}
 	}
 	r := gitPlace{address: git("config", "--get", "remote.origin.url"), folder: filepath.ToSlash(filepath.Clean(filepath.Join(git("rev-parse", "--show-prefix"), rest)))}
-	if u, err := url.Parse(r.address); err == nil && strings.HasPrefix(u.Scheme, "http") {
+	if u, err := url.Parse(r.address); err == nil && u.Host != "" {
+		// Any scheme can carry a credential in its userinfo, so drop it
+		// whatever the scheme is: the address is written into the cluster.
 		u.User = nil
 		r.address = u.String()
 	}

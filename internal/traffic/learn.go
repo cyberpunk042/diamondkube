@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,10 +24,14 @@ type Learner struct {
 }
 
 // Run ends with ctx. If the network can't be reached, it tries again and again.
+// Zero Every and Retry get the usual minute and 15 seconds: a zero Retry would
+// spin the retry loop, and a zero Every would panic NewTicker.
 func (l *Learner) Run(ctx context.Context) error {
 	if l.Log == nil {
 		l.Log = func(string) {} // a caller that forgot one still gets retries, not a panic
 	}
+	l.Every = cmp.Or(l.Every, time.Minute)
+	l.Retry = cmp.Or(l.Retry, 15*time.Second)
 	notes, err := l.Keep.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("read the notes: %w", err)

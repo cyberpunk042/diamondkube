@@ -120,6 +120,10 @@ func TestRepositoryOf(t *testing.T) {
 	if r := repositoryOf(ctx, dir); r.address != noRepo {
 		t.Errorf("a local folder: %+v", r)
 	}
+	git("remote", "set-url", "origin", "ssh://me:hunter2@git.example.com/me/infra.git")
+	if r := repositoryOf(ctx, dir); r.address != "ssh://git.example.com/me/infra.git" {
+		t.Errorf("SSH with a password: %+v", r)
+	}
 }
 
 func TestExportForArgo(t *testing.T) {

@@ -347,7 +347,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		sort.Strings(p.audit[r.ID])
 		for _, o := range policiesFor(r, c, p.audit[r.ID]) {
 			if r.check == nil || r.ID == exploitedRule && !strings.HasSuffix(o.GetName(), "-debug") {
-				exempt(o, r.ID, p.Exceptions)
+				if err := exempt(o, r.ID, p.Exceptions); err != nil {
+					return nil, err
+				}
 			}
 			p.policies = append(p.policies, o)
 		}

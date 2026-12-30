@@ -315,7 +315,7 @@ func (x Exception) cel() string {
 }
 
 // exempt adds the exceptions for a rule to its policy, and notes them there for people to read.
-func exempt(o *unstructured.Unstructured, rule string, all []Exception) {
+func exempt(o *unstructured.Unstructured, rule string, all []Exception) error {
 	var mine []Exception
 	var cel []string
 	for _, x := range all {
@@ -325,16 +325,35 @@ func exempt(o *unstructured.Unstructured, rule string, all []Exception) {
 		}
 	}
 	if len(mine) == 0 {
-		return
+		return nil
 	}
-	l, _, _ := unstructured.NestedSlice(o.Object, "spec", "validations")
-	v := l[0].(map[string]any)
-	v["expression"] = v["expression"].(string) + " || " + strings.Join(cel, " || ")
-	_ = unstructured.SetNestedSlice(o.Object, l, "spec", "validations")
-	b, _ := json.Marshal(mine)
+	l, found, _ := unstructured.NestedSlice(o.Object, "spec", "validations")
+	if !found || len(l) == 0 {
+		return fmt.Errorf("%s has no validation to add the exception to", o.GetName())
+	}
+	v, ok := l[0].(map[string]any)
+	if !ok {
+		return fmt.Errorf("%s's first validation isn't a map", o.GetName())
+	}
+	expr, ok := v["expression"].(string)
+	if !ok {
+		return fmt.Errorf("%s's first validation has no expression", o.GetName())
+	}
+	v["expression"] = expr + " || " + strings.Join(cel, " || ")
+	if err := unstructured.SetNestedSlice(o.Object, l, "spec", "validations"); err != nil {
+		return err
+	}
+	b, err := json.Marshal(mine)
+	if err != nil {
+		return err
+	}
 	notes := o.GetAnnotations()
+	if notes == nil {
+		notes = map[string]string{}
+	}
 	notes[exceptionNote] = string(b)
 	o.SetAnnotations(notes)
+	return nil
 }
 
 // noted reads the exceptions that a policy holds.

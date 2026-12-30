@@ -202,3 +202,25 @@ func evaluate(expression string, object map[string]any) (bool, error) {
 	}
 	return v.Value().(bool), nil
 }
+
+// exempt must refuse a policy with no validation to amend instead of
+// panicking on l[0]; a valid policy still gets its expression widened.
+func TestExemptNeedsAValidation(t *testing.T) {
+	t.Parallel()
+	ex := []Exception{{Namespace: "shop", Account: "scanner", Images: []string{"shop/scanner:1"}, Rules: []string{"one"}}}
+	empty := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "kyverno.io/v1", "kind": "ValidatingPolicy", "metadata": map[string]any{"name": "bare"}}}
+	if err := exempt(empty, "one", ex); err == nil {
+		t.Fatal("no validation: exempt should error, not panic")
+	}
+	ok := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "kyverno.io/v1", "kind": "ValidatingPolicy", "metadata": map[string]any{"name": "fine"}, "spec": map[string]any{"validations": []any{map[string]any{"expression": "true"}}}}}
+	if err := exempt(ok, "one", ex); err != nil {
+		t.Fatal(err)
+	}
+	l, _, _ := unstructured.NestedSlice(ok.Object, "spec", "validations")
+	if got := l[0].(map[string]any)["expression"]; got == "true" {
+		t.Fatalf("expression not widened: %v", got)
+	}
+	if err := exempt(ok, "other-rule", ex); err != nil {
+		t.Fatalf("no matching exception should be a no-op: %v", err)
+	}
+}
