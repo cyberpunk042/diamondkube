@@ -21,7 +21,7 @@ There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci
 flowchart LR
   P[Push to main,<br>or a pull request] --> U[unit]
   P --> N[node-tools]
-  P --> C[19 jobs with<br>clusters of their own]
+  P --> C[21 jobs with<br>clusters of their own]
   U & N & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
   Q -->|yes, and it's main| I[publish<br>image, signature]
@@ -30,6 +30,8 @@ flowchart LR
 All jobs start at the same time, and none waits for another. A full run took 24 minutes on 29 December 2026, which is a little more than its slowest job.
 
 **A new push stops the run before it,** because its result wouldn't matter any more.
+
+**You can also start a run by hand,** with *Run workflow* on GitHub's page for the workflow. It does everything except publishing.
 
 **A commit with `[skip ci]` in its message doesn't start a run, so no image is published for it.** The program looks for the watcher's image of exactly its own commit. So the newest commit on `main` should always be one with a full run. Otherwise whoever installs that commit can't start the watcher from the wizard.
 

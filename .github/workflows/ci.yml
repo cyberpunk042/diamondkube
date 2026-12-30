@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch: # everything except publishing, started by hand
 permissions:
   contents: read
 concurrency:
