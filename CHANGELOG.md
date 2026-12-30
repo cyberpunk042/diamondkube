@@ -9,6 +9,7 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **[Better fixes for jobs](docs/apps.md#jobs-that-arent-running).** A job that has finished can't be looked into. Now the wizard can wait for its next run, and see which files it writes while it lasts. A job's last run also tells which copy of its image to use.
 - Fixed: the wizard never found the pods of a CronJob whose pods have no labels, even while they ran.
 - Fixed: opening a second saved setup could keep answers of the first one, if the second didn't mention them.
+- **The Nirmata agent is recognised.** Step 2 says when a Nirmata Service Agent runs here and opens pull requests with fixes. DiamondKube doesn't drive one: it needs an account at Nirmata, or your own language model and Git credentials.
 
 ## v0.2.0
 

@@ -25,7 +25,7 @@ DiamondKube doesn't protect anything by itself. It works with the tools that are
 | Sign images | [cosign with a key, or GitHub Actions](signatures.md) | | Notary, certificates, cloud key services |
 | Keep data | [CloudNativePG, RabbitMQ's operator, Strimzi](infrastructure.md#operators), and ordinary databases, caches and queues | Databases [outside the cluster](infrastructure.md), by their address | Closing what other operators run |
 | Tell people | [Slack, Resend, Prometheus with Alertmanager, Grafana](watching.md) | | |
-| Keep it in Git | [Argo CD](git.md#with-argo-cd), and any tool that applies a folder | Flux: apps that it manages are recognised | Objects for Flux in the export |
+| Keep it in Git | [Argo CD](git.md#with-argo-cd), and any tool that applies a folder | Flux: apps that it manages are recognised. The [Nirmata agent](#the-nirmata-agent): recognised in step 2, never driven | Objects for Flux in the export |
 
 **ingress-nginx is retired.** Kubernetes [stopped maintaining it in March 2026](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so new holes stay open. Your diamond says so if you still run it.
 
@@ -36,6 +36,10 @@ These get [exceptions](apps.md#tools-that-need-more) as small as possible, tied 
 These get [the connections](network.md#tools-such-as-cert-manager-and-vault) that their settings show: cert-manager, HashiCorp Vault, OpenBao, Vault Secrets Operator, External Secrets, Sealed Secrets, Argo CD, Flux, ExternalDNS, Velero, and everything that lets visitors in.
 
 CI checks these exceptions against the files that the makers publish. If a new version needs more, that test fails.
+
+## The Nirmata agent
+
+The [Nirmata agent](https://docs.nirmata.io/docs/ai/service-agents) watches Kyverno's reports, asks a language model for a fix, and opens a pull request with it. DiamondKube recognises one in step 2, and says whether it runs. It never drives one: the agent needs an account at Nirmata (or your own language model and Git credentials), and DiamondKube can't decide what it should fix. Its namespace is left alone.
 
 ## How we chose
 

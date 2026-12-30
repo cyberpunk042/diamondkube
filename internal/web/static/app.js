@@ -188,7 +188,7 @@ function choose() {
       ['Later', EXPLOITED.Later, 'Gives you two weeks to update each image. After that, new copies of it can’t start.'],
       ['Now', EXPLOITED.Now, 'New copies can’t start as soon as we know. An app can stop working when its pod moves to another node.']], !state.overview.scanner && state.choices.exploited === 'Off')
     + (state.overview.scanner ? '' : `<p class="text-sm ${state.choices.exploited === 'Off' ? 'text-slate-400' : 'text-amber-200'} -mt-4 mb-7">This needs a vulnerability scanner, which we can’t find here. ${state.choices.exploited === 'Off' ? 'Step 2 shows how to install one.' : 'Choose “Only tell me”, or install one as step 2 shows.'}</p>`)
-    + '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems.</p>';
+    + (state.overview.remediator ? '' : '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems. Step 2 recognises one where it runs.</p>');
 }
 
 // The details for image signatures: whose they must be, and from where images may come.

@@ -243,8 +243,9 @@ type Overview struct {
 	Kyverno    Tool               `json:"kyverno"`
 	Keeper     Tool               `json:"keeper"` // KubeArmor or Tetragon
 	KeeperName string             `json:"keeperName"`
-	Mesh       string             `json:"mesh"`    // Istio or Linkerd, if we can work with it
-	Scanner    string             `json:"scanner"` // finds known vulnerabilities. Empty if there's none
+	Mesh       string             `json:"mesh"`       // Istio or Linkerd, if we can work with it
+	Scanner    string             `json:"scanner"`    // finds known vulnerabilities. Empty if there's none
+	Remediator bool               `json:"remediator"` // a Nirmata Service Agent opens pull requests with fixes
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
 	Pieces     []Piece            `json:"pieces"`  // of infrastructure
@@ -364,6 +365,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		return nil, err
 	}
 	o.Scanner = c.scanner()
+	o.Remediator = c.remediator(ctx)
 	for _, gvr := range append([]schema.GroupVersionResource{accessGVR, encryptGVR}, linkerdGVRs...) {
 		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {
 			if ours(&x) {
@@ -432,6 +434,10 @@ func (c *Cluster) can(ctx context.Context, verb, group, resource string) (bool, 
 func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	var out []CheckItem
 	var missing []string
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range [][3]string{
 		{"create", policyGVR.Group, policyGVR.Resource}, {"update", policyGVR.Group, policyGVR.Resource},
 		{"delete", policyGVR.Group, policyGVR.Resource}, {"create", "", "pods"},
@@ -455,6 +461,10 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	} else {
 		i := installScanner()
 		out = append(out, CheckItem{Title: "Vulnerability scanner (optional)", Status: "warn", Detail: "Nothing looks for known vulnerabilities in your images. " + i.Text + " " + i.Risk, Help: i.Command})
+	}
+
+	if x := c.nirmataCheck(ctx, ws); x.Title != "" {
+		out = append(out, x)
 	}
 
 	net := CheckItem{Title: "Network rules (optional)", Status: "pass", Detail: "You can create them. Not every cluster follows them, so step 6 tests that with real connections."}
