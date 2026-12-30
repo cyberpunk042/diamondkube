@@ -10,6 +10,8 @@ get() { # GitHub sometimes answers 503
 get cnpg cloudnative-pg/cloudnative-pg/releases/download/v1.31.0/cnpg-1.31.0.yaml 8c21ba315125dc9b32f7c7e91dd25afd417b13865d5d4b1fd924b3387a404520
 get rabbit rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml 3ccd8a7c8a7f319ff21c444f3599829242f3cc1c18ae2dedea170cfcefeb8681
 get strimzi strimzi/strimzi-kafka-operator/releases/download/1.4.0/strimzi-cluster-operator-1.4.0.yaml 2d711caa09f0f61a079ecfbdca4389afe9fa68bce07794d1b92ff12781dea370
+# RabbitMQ's operator gets its certificate from cert-manager.
+helm install cert-manager cert-manager --repo https://charts.jetstack.io --version v1.22.0 -n cert-manager --create-namespace --set crds.enabled=true --wait --timeout 5m
 kubectl create namespace events
 kubectl create namespace data
 kubectl apply --server-side -f "$tmp/cnpg" -f "$tmp/rabbit"
