@@ -48,6 +48,9 @@
 //   - reach.go: which app could reach what, and how dangerous each one is
 //   - rights.go: what each app may do in Kubernetes, compared with an audit log
 //   - images.go, newer.go: where images come from, signatures, and newer versions
+//   - verify.go: checks a signature, with the same library as Kyverno
+//   - dial.go, forward.go: how to reach the cluster, and a service in it
+//   - dial_js.go, forward_js.go, verify_js.go: what's different in the browser demo
 //   - vuln.go, kev.go: what the scanner found, and which of it is really being used by attackers
 //
 // Working out the policies:

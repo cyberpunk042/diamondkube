@@ -187,6 +187,12 @@ func TestPipelineIsExplained(t *testing.T) {
 		if name == "publish" {
 			continue
 		}
+		if name == "pages" {
+			if !slices.Contains(job.Needs, "publish") {
+				t.Error("the demo could be published although a test failed")
+			}
+			continue
+		}
 		if !slices.Contains(pipeline.Jobs["publish"].Needs, name) {
 			t.Errorf("an image could be published although %s failed", name)
 		}

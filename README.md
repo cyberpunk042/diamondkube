@@ -6,7 +6,7 @@
 
 ![Your diamond: eight sides of your cluster's protection, and what to do first](docs/images/01-home.png)
 
-**[Follow the walkthrough](docs/walkthrough.md)** · [How it works](docs/how-it-works.md) · [All guides](#guides) · [An example shop, attacked and protected](https://github.com/cyberpunk042/diamondkube-example)
+**[Try it in your browser](https://cyberpunk042.github.io/diamondkube/)** · [Follow the walkthrough](docs/walkthrough.md) · [How it works](docs/how-it-works.md) · [All guides](#guides) · [An example shop, attacked and protected](https://github.com/cyberpunk042/diamondkube-example)
 
 **Status: young.** Every change is tested on real clusters with the real tools, also with six nodes of which some die, and with 2,000 apps. It hasn't been tried on a managed cloud cluster, so begin on a copy of yours. [What we tried, and what not](docs/production.md).
 
@@ -31,6 +31,10 @@
 It runs on your computer. It leaves no program in your cluster, unless you start the watcher.
 
 ## Try it
+
+**Without a cluster:** [open the demo](https://cyberpunk042.github.io/diamondkube/). It's the real program in your browser, next to a pretend cluster. Attack a small shop, protect it, and attack it again. Nothing is installed, and nothing leaves the page. [What's real in it, and what isn't](docs/demo.md).
+
+**On a cluster of yours:**
 
 You need Go 1.27, `kubectl` access to a test cluster, and Kyverno 1.20. Without Kyverno, the wizard shows the command that installs it. All other tools are optional.
 
@@ -75,6 +79,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | Guide | What's in it |
 |---|---|
 | [Walkthrough](docs/walkthrough.md) | From weak to tested in ten steps, with screenshots |
+| [The demo](docs/demo.md) | What to try in your browser, and what's real in it |
 | [How it works](docs/how-it-works.md) | The guards, the wizard's steps, and how it avoids breaking your apps |
 | [Your diamond](docs/diamond.md) | The eight sides and three levels |
 
@@ -108,4 +113,4 @@ DiamondKube finds out what's in your cluster, and adjusts.
 
 ## License
 
-[Apache 2.0](LICENSE). The bundled fonts keep their own license, the SIL Open Font License: [Inter](internal/web/static/inter-LICENSE.txt) and [JetBrains Mono](internal/web/static/jetbrains-mono-LICENSE.txt).
+[Apache 2.0](LICENSE). The browser demo contains [Kyverno's standard policies](internal/play/standard.yaml), by the Kyverno authors, under the same license. The bundled fonts keep their own license, the SIL Open Font License: [Inter](internal/web/static/inter-LICENSE.txt) and [JetBrains Mono](internal/web/static/jetbrains-mono-LICENSE.txt).

@@ -44,6 +44,7 @@ func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read kubeconfig: %w", err)
 	}
+	cfg.Dial = dial
 	cfg.UserAgent, cfg.QPS, cfg.Burst = managedBy, 100, 200
 	if kubeContext == "" {
 		raw, err := cc.RawConfig()

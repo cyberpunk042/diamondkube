@@ -17,9 +17,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // The kinds of provider.
@@ -124,98 +121,12 @@ var errMoved = errors.New("the service sent us to another address, and DiamondKu
 // provider picks the client for the chosen kind of service.
 func (s Settings) provider() provider {
 	if s.Kind == Claude {
-		o := []option.RequestOption{option.WithBaseURL(s.URL), option.WithHTTPClient(client()), option.WithMaxRetries(1)}
-		if s.Key != "" {
-			// Only this key, not whatever else the environment holds.
-			o = append(o, option.WithoutEnvironmentDefaults(), option.WithAPIKey(s.Key))
-		}
-		return &claude{anthropic.NewClient(o...), s}
+		return newClaude(s)
 	}
 	return &openAI{client(), s}
 }
 
-// claude talks to Anthropic, through its own library.
-type claude struct {
-	c anthropic.Client
-	s Settings
-}
-
-// problem turns an error of the library into one of our own sentences.
-func (p *claude) problem(err error) error {
-	var e *anthropic.Error
-	if errors.As(err, &e) && e.StatusCode != 0 {
-		return p.s.status(e.StatusCode, e.Message)
-	}
-	return p.s.network(err)
-}
-
-// models lists what this key may use, 200 at most.
-func (p *claude) models(ctx context.Context) (out []string, err error) {
-	l := p.c.Models.ListAutoPaging(ctx, anthropic.ModelListParams{Limit: anthropic.Int(100)})
-	for l.Next() && len(out) < 200 {
-		out = append(out, l.Current().ID)
-	}
-	if err := l.Err(); err != nil {
-		return nil, p.problem(err)
-	}
-	return out, nil
-}
-
-// ask sends one conversation and passes on the answer as it comes.
-func (p *claude) ask(ctx context.Context, system string, messages []string, emit func(string)) (bool, error) {
-	in := anthropic.BetaMessageNewParams{
-		Model: p.s.Model, MaxTokens: 16000,
-		System: []anthropic.BetaTextBlockParam{{Text: system}},
-		// Questions about attacks can trip a provider's safety check. Then Anthropic's own choice
-		// of another Claude model answers, instead of nobody.
-		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
-		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
-	}
-	for i, m := range messages {
-		text := []anthropic.BetaContentBlockParamUnion{anthropic.NewBetaTextBlock(m)}
-		if i%2 == 1 {
-			in.Messages = append(in.Messages, anthropic.BetaMessageParam{OfAssistant: &anthropic.BetaAssistantMessageParam{Content: text}})
-		} else {
-			in.Messages = append(in.Messages, anthropic.NewBetaUserMessage(text...))
-		}
-	}
-	cut, said, err := p.stream(ctx, in, emit)
-	var e *anthropic.Error
-	if errors.As(err, &e) && e.StatusCode == http.StatusBadRequest && !said { // not every model knows that option
-		in.Betas, in.Fallbacks = nil, anthropic.BetaFallbacksParamUnion{}
-		cut, _, err = p.stream(ctx, in, emit)
-	}
-	if err != nil && !errors.Is(err, errDeclined) {
-		err = p.problem(err)
-	}
-	return cut, err
-}
-
 var errDeclined = errors.New("the model declined to answer this. Try asking it in another way")
-
-// stream passes the answer on as it's written. cut means that it reached its longest, and said that at least
-// some of it was shown, so that trying again would repeat it.
-func (p *claude) stream(ctx context.Context, in anthropic.BetaMessageNewParams, emit func(string)) (cut, said bool, err error) {
-	s := p.c.Beta.Messages.NewStreaming(ctx, in)
-	defer s.Close()
-	for s.Next() {
-		switch e := s.Current().AsAny().(type) {
-		case anthropic.BetaRawContentBlockDeltaEvent:
-			if t, ok := e.Delta.AsAny().(anthropic.BetaTextDelta); ok {
-				said = true
-				emit(t.Text)
-			}
-		case anthropic.BetaRawMessageDeltaEvent:
-			switch e.Delta.StopReason {
-			case anthropic.BetaStopReasonMaxTokens:
-				cut = true
-			case anthropic.BetaStopReasonRefusal:
-				return cut, said, errDeclined
-			}
-		}
-	}
-	return cut, said, s.Err()
-}
 
 // openAI talks to everything that copied OpenAI's API, such as a model on your own computer.
 type openAI struct {

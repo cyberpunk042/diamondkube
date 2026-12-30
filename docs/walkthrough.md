@@ -6,6 +6,8 @@ This page goes through DiamondKube once, from a shop with weak apps to one that'
 
 **The screenshots are real.** [A script](../ui/capture.js) did everything on this page on one cluster, in this order, and took them. That cluster also has Cilium, Istio, Traefik and Trivy Operator. With only Kyverno, you can follow every step, but you won't get the question about Istio, or a gateway to choose in step 6.
 
+**No cluster at hand?** [The demo](https://cyberpunk042.github.io/diamondkube/) runs in your browser, with a small shop of its own.
+
 **Prefer to attack it yourself?** [The example shop](https://github.com/cyberpunk042/diamondkube-example) starts with seven real attacks that work, and ends with seven that don't.
 
 1. [Get ready](#1-get-ready)

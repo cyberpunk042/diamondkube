@@ -22,6 +22,7 @@ These pages go through the whole repository, file by file: what each one is for,
 | [Applying, testing and watching](code/applying.md) | Changing a cluster without cutting anyone off, attacking it, and the watcher |
 | [Judging the cluster](code/overview.md) | The diamond, several clusters, and the report |
 | [The program, the page and the smaller packages](code/packages.md) | The commands, the server, the page, learning, the language model and alerts |
+| [The browser demo](code/demo.md) | The pretend cluster, and how the program runs in a web page |
 | [The tests](code/tests.md) | What each test makes sure of |
 | [The pipeline](code/pipelines.md) | What each job of CI proves, how the image is published, and what to do when a job fails |
 | [The rest of the repository](code/repository.md) | Demo clusters, browser tests, and the documentation |
@@ -38,6 +39,7 @@ A test fails if a file is missing there.
 | [`internal/traffic`](../internal/traffic/doc.go) | Learns connections from Cilium and Calico | Only their two networks |
 | [`internal/assist`](../internal/assist/doc.go) | Talks to a language model, and cleans what goes in and out | No, on purpose |
 | [`internal/alert`](../internal/alert/doc.go) | Sends to Slack and email | No |
+| [`internal/play`](../internal/play/doc.go) | A pretend cluster in memory, for [the browser demo](demo.md) only | It plays Kubernetes |
 
 **Each package has a guide**, in its `doc.go`. It says how the parts work together, what must never happen there, and what each file is for. Start with [the one of `internal/guard`](../internal/guard/doc.go), which also explains the words that the code uses. Read them in your terminal:
 

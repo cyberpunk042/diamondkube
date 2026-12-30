@@ -6,6 +6,7 @@ A tool that promises protection has to prove it. So there are two kinds of tests
 
 - [Decisions](#decisions)
 - [Examples](#examples)
+- [The pretend cluster](#the-pretend-cluster)
 - [Real clusters](#real-clusters)
 - [The code itself](#the-code-itself)
 
@@ -87,6 +88,18 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`guard/example_test.go`](../../internal/guard/example_test.go) | A preview without a cluster, the digest that notices a change, and a refusal in plain words |
 | [`traffic/example_test.go`](../../internal/traffic/example_test.go) | A thousand connections become one line |
 | [`alert/example_test.go`](../../internal/alert/example_test.go) | A message whose text an attacker chose |
+
+## The pretend cluster
+
+[The browser demo](demo.md) has a cluster that's only pretend. If it behaved better than a real one, the demo would lie. So there are two answers to that. These tests check single parts:
+
+| File | What it makes sure of |
+|---|---|
+| [`inside_test.go`](../../internal/play/inside_test.go) | Network rules let through what Kubernetes says they should, down to ranges of ports and exceptions. Programs in a pod behave as in their image |
+| [`commands_test.go`](../../internal/play/commands_test.go) | The commands that a visitor can run do what Helm and `kubectl` would, and no others work |
+| [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
+
+And [`demo/pretend.sh`](../../demo/pretend.sh) runs 19 tests for *real* clusters, and three walks through the page, against the pretend one. They were written without knowing about it.
 
 ## Real clusters
 

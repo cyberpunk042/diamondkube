@@ -47,6 +47,32 @@ After changing the interface, rebuild its styles:
 npm --prefix ui ci && npm --prefix ui run build
 ```
 
+## The browser demo
+
+This builds [the demo](demo.md) into a folder, and walks through it in Chrome. It needs no cluster.
+
+```bash
+cmd/demo/build.sh ./dist/site && npm --prefix ui ci && npm --prefix ui run e2e-demo dist/site
+```
+
+To look at it yourself, serve that folder with any web server, and open the page that it names. A browser doesn't start it from a file.
+
+```bash
+python3 -m http.server --directory dist/site 8099
+```
+
+Its pretend cluster also works with `kubectl` and with the ordinary program. This starts it, and says how to connect:
+
+```bash
+go run ./cmd/demo
+```
+
+After changing the pretend cluster, see that tests for real ones still pass on it. That takes about two minutes, and needs `kubectl`:
+
+```bash
+demo/pretend.sh
+```
+
 ## The documentation
 
 The diagrams are drawn by `ui/diagrams.js`, each in a light and a dark version. After changing it, run this. CI fails if the files don't match, or if a link in the documentation leads nowhere.

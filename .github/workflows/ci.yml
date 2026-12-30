@@ -867,9 +867,30 @@ jobs:
           kubectl logs -n kubescape deployment/operator --tail=60 || true
 
   # The watcher's image. It only comes out when every test above passed.
+  # The demo in the browser, and whether its pretend cluster behaves like a real one
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - run: npm --prefix ui ci
+      - name: The tests for real clusters pass on the pretend one
+        run: demo/pretend.sh
+      - name: Build the demo, and walk through it in a browser
+        run: cmd/demo/build.sh "$RUNNER_TEMP/site" && npm --prefix ui run e2e-demo "$RUNNER_TEMP/site"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: screens-demo, path: shots, if-no-files-found: ignore}
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with: {path: "${{ runner.temp }}/site"}
+
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -899,3 +920,28 @@ jobs:
           cosign verify "$image" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" >/dev/null
           echo "Published and signed: $image"
+
+  # Puts the demo on the project's page, once everything else is green
+  pages:
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write # tells GitHub Pages which workflow this comes from
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Only the owner can turn Pages on. Until then there's nowhere to put it, which isn't a fault of this change.
+      - name: Is GitHub Pages on for this repository?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if said=$(gh api "repos/$GITHUB_REPOSITORY/pages" 2>&1); then echo "on=true" >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' <<<"$said"; then echo "::warning::The demo wasn't published. Turn on GitHub Pages first: Settings, Pages, Source: GitHub Actions."
+          else echo "$said"; exit 1; fi
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        if: steps.pages.outputs.on
+        id: deploy

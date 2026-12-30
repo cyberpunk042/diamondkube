@@ -25,5 +25,7 @@
 //
 //   - assist.go: the conversation
 //   - clean.go: what goes out and what comes in
-//   - provider.go: Claude, and every service with an API in the style of OpenAI
+//   - provider.go: who answers, and every service with an API in the style of OpenAI
+//   - claude.go: Claude, through Anthropic's own library
+//   - claude_js.go: the browser demo asks nobody, so it leaves that library out
 package assist

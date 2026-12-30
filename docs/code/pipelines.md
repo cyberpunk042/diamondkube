@@ -2,7 +2,7 @@
 
 # The pipeline
 
-There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). It answers one question for every change: *does what we promise still hold on real clusters, with real tools?* Only if every answer is yes does it publish the watcher's image.
+There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). It answers one question for every change: *does what we promise still hold on real clusters, with real tools?* Only if every answer is yes does it publish the watcher's image and [the browser demo](../demo.md).
 
 - [The way of a change](#the-way-of-a-change)
 - [What every cluster job does](#what-every-cluster-job-does)
@@ -21,10 +21,11 @@ There's one pipeline, in [`.github/workflows/ci.yml`](../../.github/workflows/ci
 flowchart LR
   P[Push to main,<br>or a pull request] --> U[unit]
   P --> N[node-tools]
+  P --> D[demo]
   P --> C[21 jobs with<br>clusters of their own]
-  U & N & C --> Q{All of them green?}
+  U & N & D & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
-  Q -->|yes, and it's main| I[publish<br>image, signature]
+  Q -->|yes, and it's main| I[publish<br>image, signature] --> G[pages<br>the browser demo]
 ```
 
 All jobs start at the same time, and none waits for another. A full run took 24 minutes on 29 December 2026, which is a little more than its slowest job.
@@ -61,6 +62,7 @@ The minutes come from the run of 29 December 2026. Five jobs run several times, 
 |---|---|---|
 | `unit` | 3 | Formatting, `go vet`, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
+| `demo` | 5 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |
 
 One vulnerability is let through by its number: cosign uses an old package that has no fixed version. Any other one fails the job.
 
@@ -187,6 +189,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 |---|---|---|
 | `unit` | All that need no cluster | |
 | `node-tools` | `TestPublishedToolsPass` | |
+| `demo` | 19 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
 | `kyverno` | All that need nothing but Kyverno | `e2e` |
 | `kubearmor` | `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
 | `tetragon` | `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
@@ -223,9 +226,11 @@ cosign verify ghcr.io/cyberpunk042/diamondkube:COMMIT --certificate-oidc-issuer 
 
 Replace `COMMIT` with the first 12 characters of the commit.
 
+After that, `pages` puts [the browser demo](../demo.md) on [the project's page](https://cyberpunk042.github.io/diamondkube/). It's exactly what the job `demo` built and tested. GitHub Pages has to be turned on first, by the owner: *Settings*, *Pages*, *Source: GitHub Actions*. Until then, the job leaves a warning and publishes nothing.
+
 ## Why you can trust it
 
-- **Few rights.** The pipeline may only read this repository. Only `publish` may also write packages and sign, and no other job sees that permission.
+- **Few rights.** The pipeline may only read this repository. Only `publish` may also write packages and sign, and only `pages` may change the project's page. No other job sees these permissions.
 - **The actions don't move.** Each one is named by its exact commit, because someone could move a version tag to other code. Istio and Kwok are checked against a checksum.
 - **No secrets.** There's no password or key stored for the pipeline. A pull request from a stranger can't steal what isn't there.
 - **The checkout keeps no credentials,** so nothing that runs later can push to the repository.

@@ -1,0 +1,300 @@
+# The shop of the browser demo: that of demo/shop.yaml, a few more apps, and a scanner with its reports. The
+# weaknesses are deliberate.
+apiVersion: v1
+kind: Namespace
+metadata: {name: payments}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: batch}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: data-eng}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: frontend}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: catalog}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: databases}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: trivy-system}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: vulnerabilityreports.aquasecurity.github.io}
+spec:
+  group: aquasecurity.github.io
+  scope: Namespaced
+  names: {plural: vulnerabilityreports, singular: vulnerabilityreport, kind: VulnerabilityReport}
+  versions: [{name: v1alpha1, served: true, storage: true}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: trivy-operator, namespace: trivy-system, labels: {app.kubernetes.io/name: "trivy-operator", app.kubernetes.io/version: "0.31.0"}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: "trivy-operator", app.kubernetes.io/version: "0.31.0"}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: "trivy-operator", app.kubernetes.io/version: "0.31.0"}}
+    spec:
+      containers:
+        - name: trivy-operator
+          image: mirror.gcr.io/aquasec/trivy-operator:0.31.0
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}, seccompProfile: {type: RuntimeDefault}}
+---
+# Writes to its own filesystem. Nobody can read from its settings that it needs the database, because the address is
+# in a secret
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout-api, namespace: payments}
+spec:
+  selector: {matchLabels: {app: checkout-api}}
+  template:
+    metadata: {labels: {app: checkout-api}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: api
+          image: docker.io/library/busybox:1.38.0
+          command: [sh, -c, "mkdir -p /tmp/cache /tmp/www && httpd -p 8080 -h /tmp/www && while true; do date > /tmp/cache/last; sleep 5; done"]
+          ports: [{containerPort: 8080}]
+          env: [{name: ORDERS_DB, valueFrom: {secretKeyRef: {name: orders-db, key: url}}}]
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false}
+---
+# Only the storefront uses this
+apiVersion: v1
+kind: Service
+metadata: {name: checkout-api, namespace: payments}
+spec:
+  selector: {app: checkout-api}
+  ports: [{port: 8080}]
+---
+# Runs as root
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: legacy-worker, namespace: batch}
+spec:
+  serviceName: legacy-worker
+  selector: {matchLabels: {app: legacy-worker}}
+  template:
+    metadata: {labels: {app: legacy-worker}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: worker
+          image: docker.io/library/busybox:1.38.0
+          command: [sh, -c, "sleep 1000000"]
+---
+# Uses the node's network
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: analytics-job, namespace: data-eng}
+spec:
+  schedule: "0 3 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          hostNetwork: true
+          containers:
+            - name: collect
+              image: docker.io/library/busybox:1.38.0
+              command: [sh, -c, "cat /proc/loadavg"]
+---
+# Meets every rule
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storefront, namespace: frontend}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: storefront}}
+  template:
+    metadata: {labels: {app: storefront}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: docker.io/library/busybox:1.38.0
+          command: [httpd, -f, -p, "8080", -h, /tmp]
+          env: [{name: CHECKOUT_URL, value: "http://checkout-api.payments:8080"}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+# Open to customers
+apiVersion: v1
+kind: Service
+metadata: {name: storefront, namespace: frontend}
+spec:
+  type: NodePort
+  selector: {app: storefront}
+  ports: [{port: 8080}]
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: orders-db, namespace: payments}
+stringData: {url: "postgres://orders@shop-db.databases:5432/orders"}
+---
+# It may do far more in Kubernetes than it needs
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: product-search, namespace: catalog}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: product-search, namespace: catalog}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects: [{kind: ServiceAccount, name: product-search, namespace: catalog}]
+---
+# It keeps its image's old library, which attackers are known to use
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: product-search, namespace: catalog}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: product-search}}
+  template:
+    metadata: {labels: {app: product-search}}
+    spec:
+      serviceAccountName: product-search
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: search
+          image: ghcr.io/example-shop/product-search:2.3.1
+          ports: [{containerPort: 9200}]
+          env: [{name: DATABASE_URL, value: "postgres://catalog@shop-db.databases:5432/catalog"}, {name: CACHE, value: "cache.databases:6379"}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: product-search, namespace: catalog}
+spec:
+  selector: {app: product-search}
+  ports: [{port: 9200}]
+---
+# A database and a cache that the shop runs itself
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shop-db, namespace: databases}
+spec:
+  serviceName: shop-db
+  selector: {matchLabels: {app: shop-db}}
+  template:
+    metadata: {labels: {app: shop-db}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:18.1
+          ports: [{containerPort: 5432}]
+          env: [{name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: shop-db, key: password}}}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shop-db, namespace: databases}
+spec:
+  selector: {app: shop-db}
+  ports: [{port: 5432}]
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: shop-db, namespace: databases}
+stringData: {password: not-a-real-password}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cache, namespace: databases}
+spec:
+  selector: {matchLabels: {app: cache}}
+  template:
+    metadata: {labels: {app: cache}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 999, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: redis
+          image: docker.io/library/redis:8.4.0
+          ports: [{containerPort: 6379}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cache, namespace: databases}
+spec:
+  selector: {app: cache}
+  ports: [{port: 6379}]
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: replicaset-product-search, namespace: catalog}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: ghcr.io}
+  artifact: {repository: example-shop/product-search, tag: "2.3.1"}
+  vulnerabilities:
+    - {vulnerabilityID: CVE-2021-44228, severity: CRITICAL, title: "log4j-core: Remote code execution in Log4j 2.x", resource: org.apache.logging.log4j:log4j-core, installedVersion: "2.14.1", fixedVersion: "2.15.0"}
+    - {vulnerabilityID: CVE-2021-45105, severity: MEDIUM, title: "log4j-core: Endless recursion", resource: org.apache.logging.log4j:log4j-core, installedVersion: "2.14.1", fixedVersion: "2.17.0"}
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: replicaset-trivy-operator, namespace: trivy-system}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: mirror.gcr.io}
+  artifact: {repository: aquasec/trivy-operator, tag: "0.31.0"}
+  vulnerabilities: []
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: replicaset-checkout-api, namespace: payments}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: docker.io}
+  artifact: {repository: library/busybox, tag: "1.38.0"}
+  vulnerabilities: []
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: cronjob-analytics-job, namespace: data-eng}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: docker.io}
+  artifact: {repository: library/busybox, tag: "latest"}
+  vulnerabilities: []
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: statefulset-shop-db, namespace: databases}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: docker.io}
+  artifact: {repository: library/postgres, tag: "18.1"}
+  vulnerabilities: []
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: VulnerabilityReport
+metadata: {name: replicaset-cache, namespace: databases}
+report:
+  updateTimestamp: "@NOW@"
+  scanner: {name: Trivy, vendor: Aqua Security, version: 0.70.0}
+  registry: {server: docker.io}
+  artifact: {repository: library/redis, tag: "8.4.0"}
+  vulnerabilities: []

@@ -241,9 +241,15 @@ What goes out, and what comes in. `scrub()` takes out what looks like a secret, 
 
 [`internal/assist/provider.go`](../../internal/assist/provider.go)
 
-Who answers: Claude through Anthropic's own library, or any service with an API like OpenAI's, such as a model on your own computer. `Validate()` refuses an address where others could read along.
+Who answers: [Claude](#claudego), or any service with an API like OpenAI's, such as a model on your own computer. `Validate()` refuses an address where others could read along.
 
 **Good to know:** a redirect is never followed, because it would send the facts somewhere that you didn't agree to. And `quiet()` makes sure that no error shows your key.
+
+### claude.go
+
+[`internal/assist/claude.go`](../../internal/assist/claude.go)
+
+Claude, through Anthropic's own library. In [the browser demo](demo.md), [`claude_js.go`](../../internal/assist/claude_js.go) takes its place. The demo asks nobody, so it doesn't need to carry the library along.
 
 ### doc.go
 

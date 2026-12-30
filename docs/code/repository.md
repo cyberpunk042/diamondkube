@@ -46,6 +46,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`audited.sh`](../../demo/audited.sh) | Makes the audit policy and the key for `audited-kind.yaml`. Run it first |
 | [`sign.sh`](../../demo/sign.sh) | Fills a registry with images that are signed, unsigned, or signed by a stranger, and makes the keys |
 | [`node-tools.sh`](../../demo/node-tools.sh) | Downloads what the makers of tools like Longhorn publish. It installs nothing: a test reads the files |
+| [`pretend.sh`](../../demo/pretend.sh) | Runs tests for real clusters against the pretend one of [the browser demo](demo.md) |
 | [`size.sh`](../../demo/size.sh) | Adds 200 pretend nodes and 2,000 pretend apps. Kwok plays the nodes, and everything else is real |
 
 ## The folder ui
@@ -65,6 +66,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`e2e-holes.js`](../../ui/e2e-holes.js) | From a known hole to a cluster that refuses it, with a newer image at the end |
 | [`e2e-watch.js`](../../ui/e2e-watch.js) | Starts the watcher, deletes a rule and opens shells. A stand-in for Slack counts the messages |
 | [`e2e-ask.js`](../../ui/e2e-ask.js) | The page where you ask, with a stand-in for a model that works for an attacker. The cluster must not change |
+| [`e2e-demo.js`](../../ui/e2e-demo.js) | [The browser demo](demo.md), as a visitor would. It also makes sure that nothing leaves the page. Give it an address, and it tests the published one |
 
 ### Small checks
 
@@ -132,6 +134,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`reports.md`](../reports.md) | The report for auditors |
 | [`tools.md`](../tools.md) | Which tools it knows, and which were tested |
 | [`limits.md`](../limits.md) | What it can't do. Read this before you trust it |
+| [`demo.md`](../demo.md) | The demo in your browser: what's real in it, and what isn't |
 | [`plan.md`](../plan.md) | Why it was built this way, and what comes next |
 | [`check-access.yaml`](../check-access.yaml) | An account that may only read, for running `diamondkube check` every night |
 
@@ -146,6 +149,7 @@ Each of these starts the real program and a real Chrome, and clicks like a perso
 | [`code/applying.md`](applying.md) | The files that apply, test and watch |
 | [`code/overview.md`](overview.md) | The files that judge a cluster |
 | [`code/packages.md`](packages.md) | The program, the page and the smaller packages |
+| [`code/demo.md`](demo.md) | The browser demo, and its pretend cluster |
 | [`code/tests.md`](tests.md) | Every test |
 | [`code/pipelines.md`](pipelines.md) | The pipeline, job by job |
 | [`code/repository.md`](repository.md) | This page |
@@ -168,7 +172,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | [`learning-light.svg`](../images/learning-light.svg), [`learning-dark.svg`](../images/learning-dark.svg) | Learning from real connections |
 | [`watching-light.svg`](../images/watching-light.svg), [`watching-dark.svg`](../images/watching-dark.svg) | The watcher, and who hears from it |
 
-The screenshots come from real clusters:
+[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. All other screenshots come from real clusters:
 
 | Screenshot | It shows |
 |---|---|

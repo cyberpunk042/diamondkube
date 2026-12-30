@@ -1,5 +1,5 @@
 module.exports = {
-  content: ['../internal/web/static/*.{html,js}'],
+  content: ['../internal/web/static/*.{html,js}', '../cmd/demo/page/demo.js'],
   theme: { extend: {
     fontFamily: {
       sans: ['Inter', 'system-ui', 'sans-serif'],

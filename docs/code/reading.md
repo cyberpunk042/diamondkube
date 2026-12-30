@@ -91,6 +91,12 @@ Which images run, where they come from, and who signed them. It also writes the 
 - Docker Hub has several names for the same image. `placePattern()` matches all of them. Otherwise a rule could be avoided by another spelling.
 - Kyverno only uses registry passwords from its own namespace. Your own `docker login` isn't used in the preview either, because then the preview would say yes where Kyverno says no.
 
+### verify.go
+
+[`internal/guard/verify.go`](../../internal/guard/verify.go)
+
+Checks who signed an image. `newVerifier()` prepares it once from your answers, either a key or an identity, and `verify()` then checks one image after the other. It has a file of its own because the library behind it is large, and [the browser demo](demo.md) does without it.
+
 ### newer.go
 
 [`internal/guard/newer.go`](../../internal/guard/newer.go)
@@ -164,6 +170,26 @@ The first half needs only the cluster: `Rights()` lists the accounts with their 
 - An audit log can hold whole objects, also secrets. Only the parts that say who did what are read, and nothing is kept.
 - A role that was measured gets a `fingerprint()`. If someone changes it later, it no longer counts as measured.
 - `secretsAtRest()` finds out whether Kubernetes encrypts what it stores, from numbers that the API server reports about itself. It asks for a single secret, so that there's something to count, and drops it without looking.
+
+## The way in
+
+### dial.go
+
+[`internal/guard/dial.go`](../../internal/guard/dial.go)
+
+How a connection to the cluster opens. Here that's nothing special, so `dial` is empty.
+
+### forward.go
+
+[`internal/guard/forward.go`](../../internal/guard/forward.go)
+
+`forward()` reaches a service in the cluster like `kubectl port-forward`, with your own permissions. Listening to Cilium and Calico needs it.
+
+### dial_js.go, forward_js.go and verify_js.go
+
+[`dial_js.go`](../../internal/guard/dial_js.go), [`forward_js.go`](../../internal/guard/forward_js.go) and [`verify_js.go`](../../internal/guard/verify_js.go) take the places of the three files above in [the browser demo](demo.md). Go picks them by their name. The first connects within the program, because the pretend cluster is there too. The others say that a web page can't do this.
+
+**Good to know:** these three are the only differences between the core in the demo and the one that you run.
 
 ## What really happens
 

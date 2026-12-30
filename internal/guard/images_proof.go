@@ -6,11 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
-	ociremote "github.com/sigstore/cosign/v3/pkg/oci/remote"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -86,35 +82,4 @@ func (c *Cluster) proveSigned(ctx context.Context, ps Snapshot, namespaces []str
 		return done("not-tested", "No app uses an image that must be signed.")
 	}
 	return done("invalid", "None of your own images was accepted, so a refusal would prove nothing. "+last)
-}
-
-// signatureOf returns an image's exact address, and that of the signature stored next to it.
-func signatureOf(ctx context.Context, image string, opts []remote.Option) (string, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	ref, err := name.ParseReference(image)
-	if err != nil {
-		return "", "", err
-	}
-	opts = append(slices.Clone(opts), remote.WithContext(ctx))
-	d, err := remote.Head(ref, opts...)
-	if err != nil {
-		return "", "", err
-	}
-	exact := ref.Context().Digest(d.Digest.String())
-	if l, err := ociremote.Referrers(exact, "", ociremote.WithRemoteOptions(opts...)); err == nil {
-		for _, m := range l.Manifests {
-			if strings.HasPrefix(m.ArtifactType, "application/vnd.dev.sigstore.bundle") {
-				return exact.String(), ref.Context().Digest(m.Digest.String()).String(), nil
-			}
-		}
-	}
-	tag, err := ociremote.SignatureTag(exact, ociremote.WithRemoteOptions(opts...))
-	if err != nil {
-		return "", "", err
-	}
-	if d, err = remote.Head(tag, opts...); err != nil {
-		return "", "", fmt.Errorf("%s has no signature", image)
-	}
-	return exact.String(), tag.Context().Digest(d.Digest.String()).String(), nil
 }
