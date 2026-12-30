@@ -113,7 +113,8 @@ async function main() {
   const rolled = kc('rollout status -n catalog deployment/catalog --timeout=120s');
   ok('the newer image starts', /successfully rolled out/.test(rolled), rolled);
   for (let i = 0; i < 100; i++) { v = await holes(); if (v.apps.find(a => a.name === 'catalog').scanned) break; await sleep(3); }
-  ok('the scanner agrees that it’s better', v.apps.find(a => a.name === 'catalog').exploited === 0, JSON.stringify(v.apps[0]));
+  const now = v.apps.find(a => a.name === 'catalog');
+  ok('the scanner agrees that it’s better', now.scanned && now.exploited === 0, JSON.stringify(now));
   // The watcher compares everything every 15 minutes, and when it starts. It remembers what it said.
   kc('delete pod -n diamondkube -l app.kubernetes.io/name=diamondkube-watcher');
   ok('the watcher says that they’re gone', await wait('No longer in your apps', 100) === 1, all() + kc('logs -n diamondkube deployment/diamondkube-watcher --tail=20'));
