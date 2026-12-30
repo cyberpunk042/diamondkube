@@ -393,6 +393,7 @@ jobs:
           test -n "$command"
           echo "$command"
           eval "$command --wait --timeout 5m"
+          kubectl rollout status daemonset/tetragon -n kube-system --timeout=5m # Helm is content before the only pod is ready
       - name: Start the demo shop
         run: |
           kubectl apply -f demo/shop.yaml

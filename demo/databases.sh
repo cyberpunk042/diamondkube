@@ -46,7 +46,7 @@ spec: {instances: 2, storage: {size: 1Gi}}
 apiVersion: rabbitmq.com/v1beta1
 kind: RabbitmqCluster
 metadata: {name: bus, namespace: data}
-spec: {replicas: 2, resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: "2", memory: 1Gi}}, persistence: {storage: "0"}}
+spec: {replicas: 3, resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: "2", memory: 1Gi}}, persistence: {storage: "0"}}
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool

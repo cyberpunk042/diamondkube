@@ -13,6 +13,9 @@ chmod +x "$tmp/linkerd"
 "$tmp/linkerd" install "$@" | kubectl apply --server-side -f -
 for part in identity destination proxy-injector; do kubectl rollout status -n linkerd "deployment/linkerd-$part" --timeout=5m; done
 for ns in payments frontend batch; do kubectl annotate namespace "$ns" linkerd.io/inject=enabled --overwrite; done
+# If nobody answers yet, Kubernetes starts pods without a proxy, and says nothing.
+adds_proxy() { kubectl run probe -n payments --image=probe --dry-run=server -o yaml | grep linkerd-proxy >/dev/null; }
+for try in $(seq 45); do adds_proxy && break; [ "$try" -lt 45 ]; sleep 2; done
 # A proxy only comes with a new pod.
 kubectl rollout restart -n payments deployment/checkout-api
 kubectl rollout restart -n frontend deployment/storefront

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -87,26 +86,6 @@ func TestDatabasesOnTheCluster(t *testing.T) {
 		return string(b)
 	}
 	postgres := func() string { return status("postgresql.cnpg.io", "v1", "clusters", "data", "orders") }
-	replica := pod("data", "cnpg.io/cluster=orders,cnpg.io/instanceRole=replica").Name
-	// It's made again from nothing, by a job. The operator can be quick enough to start a new pod on the old disk
-	// while that's going away, so take the pod away until the disk is gone.
-	kubectl(t, "", "delete", "-n", "data", "pvc/"+replica, "--wait=false")
-	eventually(t, "the disk goes away", func() (bool, string) {
-		kubectl(t, "", "delete", "-n", "data", "pod/"+replica, "--ignore-not-found", "--timeout=60s")
-		v, err := c.kube.CoreV1().PersistentVolumeClaims("data").Get(ctx, replica, metav1.GetOptions{})
-		return apierrors.IsNotFound(err), fmt.Sprint(v.Finalizers, err)
-	})
-	broker := pod("events", "strimzi.io/name=stream-kafka")
-	kubectl(t, "", "delete", "-n", "events", "pod/"+broker.Name)
-	node := pod("data", "app.kubernetes.io/name=bus")
-	kubectl(t, "", "delete", "-n", "data", "pod/"+node.Name)
-	kubectl(t, `
-apiVersion: kafka.strimzi.io/v1
-kind: KafkaTopic
-metadata: {name: made-behind-the-rules, namespace: events, labels: {strimzi.io/cluster: stream}}
-spec: {partitions: 1, replicas: 1}`, "apply", "-f", "-")
-	defer kubectl(t, "", "delete", "-n", "events", "kafkatopic/made-behind-the-rules", "--wait=false")
-
 	wait := func(what string, f func() (bool, string)) {
 		t.Helper()
 		var why string
@@ -120,12 +99,35 @@ spec: {partitions: 1, replicas: 1}`, "apply", "-f", "-")
 		}
 		t.Errorf("%s: not after 6 minutes: %.900s", what, why)
 	}
-	wait("PostgreSQL has a new copy", func() (bool, string) {
-		_, err := c.kube.CoreV1().Pods("data").Get(ctx, replica, metav1.GetOptions{})
-		s := postgres()
-		return err != nil && strings.Contains(s, `"readyInstances":2`) && strings.Contains(s, "Cluster in healthy state"), s
+	// One copy goes with its disk, and a new one is made from nothing: a job fetches the data from the other.
+	kubectl(t, "", "patch", "-n", "data", "cluster.postgresql.cnpg.io/orders", "--type=merge", "-p", `{"spec":{"instances":1}}`)
+	wait("PostgreSQL is alone", func() (bool, string) {
+		l, err := c.kube.CoreV1().PersistentVolumeClaims("data").List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=orders"})
+		return err == nil && len(l.Items) == 1 && strings.Contains(postgres(), `"readyInstances":1`), postgres()
 	})
-	wait("RabbitMQ has both nodes", func() (bool, string) {
+	kubectl(t, "", "patch", "-n", "data", "cluster.postgresql.cnpg.io/orders", "--type=merge", "-p", `{"spec":{"instances":2}}`)
+	kubectl(t, "", "delete", "-n", "events", "--wait=false", "pod/"+pod("events", "strimzi.io/name=stream-kafka").Name)
+	node := pod("data", "app.kubernetes.io/name=bus")
+	kubectl(t, "", "delete", "-n", "data", "--wait=false", "pod/"+node.Name) // it only leaves while the other two can do without it
+	kubectl(t, `
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata: {name: made-behind-the-rules, namespace: events, labels: {strimzi.io/cluster: stream}}
+spec: {partitions: 1, replicas: 1}`, "apply", "-f", "-")
+	defer kubectl(t, "", "delete", "-n", "events", "kafkatopic/made-behind-the-rules", "--wait=false")
+
+	healthy := func(s string) bool {
+		return strings.Contains(s, `"readyInstances":2`) && strings.Contains(s, "Cluster in healthy state")
+	}
+	wait("PostgreSQL has a new copy", func() (bool, string) { return healthy(postgres()), postgres() })
+	// Now the one that writes stops, so the new copy takes over.
+	first := pod("data", "cnpg.io/cluster=orders,cnpg.io/instanceRole=primary").Name
+	kubectl(t, "", "delete", "-n", "data", "--wait=false", "pod/"+first)
+	wait("the new copy takes over", func() (bool, string) {
+		s := postgres()
+		return healthy(s) && !strings.Contains(s, `"currentPrimary":"`+first+`"`), s
+	})
+	wait("RabbitMQ has all three nodes", func() (bool, string) {
 		x, err := c.kube.CoreV1().Pods("data").Get(ctx, node.Name, metav1.GetOptions{})
 		if err != nil || !ready(x) || x.UID == node.UID {
 			return false, fmt.Sprint(err)
@@ -135,7 +137,7 @@ spec: {partitions: 1, replicas: 1}`, "apply", "-f", "-")
 			Running []string `json:"running_nodes"`
 		}
 		_ = json.Unmarshal([]byte(r.out), &s)
-		return len(s.Running) == 2, r.out + fmt.Sprint(r.err)
+		return len(s.Running) == 3, r.out + fmt.Sprint(r.err)
 	})
 	wait("Kafka runs again, and makes a topic", func() (bool, string) {
 		s := status("kafka.strimzi.io", "v1", "kafkatopics", "events", "made-behind-the-rules")

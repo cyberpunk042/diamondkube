@@ -48,8 +48,8 @@ So DiamondKube only closes a database where CI does exactly that with the real t
 
 | Operator | What CI takes away |
 |---|---|
-| [CloudNativePG](https://cloudnative-pg.io) | A copy of PostgreSQL with its disk. A job copies the data to a new one |
-| [RabbitMQ's cluster operator](https://github.com/rabbitmq/cluster-operator) | One of two nodes, which has to join again |
+| [CloudNativePG](https://cloudnative-pg.io) | A copy of PostgreSQL with its disk. A job copies the data to a new one. Then the first one stops, and the new one takes over |
+| [RabbitMQ's cluster operator](https://github.com/rabbitmq/cluster-operator) | One of three nodes, which has to join again |
 | [Strimzi](https://strimzi.io) | Kafka's broker. After that the operator makes a topic |
 
 **With any other operator, the namespace stays open** to connections from inside the cluster, and the preview says so. Cloud keys are still protected.

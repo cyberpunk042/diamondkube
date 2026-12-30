@@ -128,7 +128,7 @@ Linkerd has rules of another kind, so it gets a job of its own. The shop joins t
 
 ### databases: what an operator does weeks later
 
-A database that's closed too far works at first. It fails when a copy is lost, and the new one can't get the data. So the job closes everything and then takes a copy away from each database: PostgreSQL loses one with its disk, RabbitMQ a node, and Kafka its broker. The operators have to repair that behind the rules, while a stranger still gets no answer.
+A database that's closed too far works at first. It fails when a copy is lost, and the new one can't get the data. So the job closes everything and then takes a copy away from each database: PostgreSQL loses one with its disk, gets a new one, and then has to switch to it. RabbitMQ loses a node, and Kafka its broker. The operators have to repair that behind the rules, while a stranger still gets no answer.
 
 ### istio: two ways to build the mesh
 
