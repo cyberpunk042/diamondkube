@@ -1,6 +1,7 @@
 // Walks through the browser demo, as a visitor would. It needs no cluster: the page has its own.
 // usage: node e2e-demo.js FOLDER, with what cmd/demo/build.sh wrote. Or an address, to test the published one.
 const { chromium } = require('playwright-core');
+const { spawnSync } = require('child_process');
 const fs = require('fs'), http = require('http'), path = require('path');
 const shots = path.join(__dirname, '../shots');
 let failed = 0;
@@ -53,7 +54,17 @@ async function main() {
   await next(); ok('Kyverno and KubeArmor are ready', /Kyverno\s+Ready/.test(await text()) && /can block on every node/.test(await text()), await text());
   await next(); await p.check('input[name=runtime][value=Block]'); await p.check('input[name=network][value=Deny]');
   await next(); ok('the preview blocks no app that runs now', /Nothing would be blocked/.test(await text()), await text());
-  await click('fixes'); await click('saveFixes');
+  await click('fixes');
+  const take = async what => { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-do=${what}]`)]); await idle(); return [d.suggestedFilename(), await d.path()]; };
+  const names = file => { const z = fs.readFileSync(file); let at = z.readUInt32LE(z.length - 6), out = []; for (let n = z.readUInt16LE(z.length - 12); n--; at += 46 + z.readUInt16LE(at + 28) + z.readUInt16LE(at + 30) + z.readUInt16LE(at + 32)) out.push(z.toString('utf8', at + 46, at + 46 + z.readUInt16LE(at + 28))); return out; };
+  const [fixesName, fixes] = await take('fixesZip');
+  ok('you can download the fixes', fixesName === 'diamondkube-fixes.zip' && names(fixes).includes('diamondkube-fixes/README.md') && names(fixes).length > 3, names(fixes).join());
+  await click('saveFixes');
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.click('#fix-commands + [data-do=copy]'); await p.waitForFunction(() => document.getElementById('announce').textContent === 'Copied');
+  ok('a command can be copied', /^kubectl patch /.test(await p.evaluate(() => navigator.clipboard.readText())));
+  await p.click('[data-do=jump][data-i=apps]'); await p.waitForFunction(() => Math.abs(document.getElementById('apps').getBoundingClientRect().top) < 200);
+  ok('you can jump to the apps', await p.evaluate(() => document.activeElement.id === 'apps'));
   ok('it writes the fixes', await p.evaluate(() => state.fixes.length) > 2 && !(await p.evaluate(() => state.error)), await p.evaluate(() => state.error));
   await shot('1-preview');
   await next(); const start = Date.now(); await click('apply');
@@ -63,33 +74,40 @@ async function main() {
   const proof = await p.evaluate(() => [state.proof, state.runtimeProof, state.networkProof].map(l => l.map(x => x.outcome)));
   ok('no attack gets through', proof.every(l => l.includes('blocked') && l.every(o => ['blocked', 'absent', 'not-tested'].includes(o))), JSON.stringify(proof));
   await shot('2-prove'); await p.screenshot({ path: `${shots}/demo-cover.png` }); // the picture in docs/demo.md
-  await next(); await click('keep'); await click('export'); await click('exportNow');
-  ok('it saves and exports', /Written to \/home\/demo\/diamondkube-infra/.test(await text()), await text());
+  await next(); const [infraName, infra] = await take('exportZip'), all = names(infra);
+  ok('you can download the whole setup', infraName === 'diamondkube-infra.zip' && ['diamondkube.yaml', 'kustomization.yaml', 'diamondkube.lock', 'README.md'].every(n => all.includes('diamondkube-infra/' + n)) && all.some(n => n.includes('/fixes/')) && !all.some(n => n.includes('kubeconfig')), all.join('\n'));
+  ok('it doesn’t offer to save on the pretend computer', !await p.isVisible('[data-do=keep]'));
+  await shot('3-finish'); await p.locator('[data-do=exportZip]').locator('xpath=ancestor::div[contains(@class,"panel")]').screenshot({ path: `${shots}/demo-download.png` }); // the picture in docs/git.md
   await p.fill('[name=slack]', 'https://hooks.slack.com/services/x').catch(() => {});
   await p.evaluate(() => { state.alerts.slack = 'https://hooks.slack.com/services/x'; }); await click('watchTest');
   ok('it admits that it can’t send messages', /no connection to the outside/.test(await p.evaluate(() => state.error)), await p.evaluate(() => state.error));
-  const [d] = await Promise.all([p.waitForEvent('download'), p.click('#demo-files')]);
-  const zip = fs.readFileSync(await d.path()).toString('latin1');
-  ok('you can take the files with you', ['diamondkube.yaml', 'diamondkube-infra/kustomization.yaml', 'diamondkube-fixes/'].every(n => zip.includes(n)) && !zip.includes('kubeconfig'), String(zip.length));
 
-  await p.click('h1 [data-do=home]'); await idle(); await shot('3-home');
+  await p.click('h1 [data-do=home]'); await idle(); await shot('4-home');
   const level = id => p.evaluate(x => state.diamond.facets.find(f => f.id === x).level, id);
   const runIt = async () => { const b = p.locator('button', { hasText: 'Run it in the demo' }); await b.click(); await p.waitForFunction(() => /Done|Error/.test(document.querySelector('#content [role=status].font-mono')?.textContent)); return p.innerText('#content [role=status].font-mono'); };
   const look = async () => { await p.click('button:has-text("Look again")'); await idle(); };
   await p.click('li [data-do=facet][data-i=starting]');
   let said = await runIt();
   ok('a visitor can run the command that it shows', /12 policies, which only report/.test(said), said);
-  await shot('4-run'); await look(); await p.click('li [data-do=facet][data-i=starting]'); said = await runIt(); await look();
+  await shot('5-run'); await look(); await p.click('li [data-do=facet][data-i=starting]'); said = await runIt(); await look();
   ok('Kyverno’s standard policies block now', /which block/.test(said) && await level('starting') > 0, said + '\n' + await text());
   await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="3"]'); await idle(); await next();
   await click('fixes'); await click('saveFixes'); said = await runIt();
   ok('the fixes can be put to use', /cronjob\.batch\/analytics-job patched/.test(said) && !/Error/.test(said), said);
-  await click('retest'); await p.click('h1 [data-do=home]'); await idle(); await shot('5-better');
+  await click('retest'); await p.click('h1 [data-do=home]'); await idle(); await shot('6-better');
   ok('the diamond got better', await level('network') > 0 && await level('running') > 0, await p.evaluate(() => state.diamond.facets.map(f => `${f.id} ${f.level} ${f.next?.text}`).join('\n')));
   await click('auditReport'); ok('the auditor’s report is there', await p.evaluate(() => state.report.report.standards.length) > 1);
   await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="5"]'); await click('undo');
   ok('Undo takes everything away', /Undone/.test(await text()), await text());
   ok('nothing left the page', !outside.length, outside.join('\n'));
+  await p.click('[data-do=step][data-i="1"]'); await idle();
+  const setup = spawnSync('unzip', ['-p', infra, 'diamondkube-infra/diamondkube.yaml']).stdout;
+  await p.reload(); await p.waitForFunction(() => state.diamond && !state.busy, null, { timeout: 120000 }); await p.click('.btn-main[data-do=step]'); await idle();
+  await p.setInputFiles('[name=setup]', { name: 'notes.yaml', mimeType: 'text/yaml', buffer: Buffer.from('a: 1\n') }); await idle();
+  ok('it refuses a file that isn’t a setup', /isn't a saved setup/.test(await p.evaluate(() => state.error)), await p.evaluate(() => state.error));
+  await p.setInputFiles('[name=setup]', { name: 'diamondkube.yaml', mimeType: 'text/yaml', buffer: setup }); await idle();
+  ok('it starts from a setup that you downloaded', await p.evaluate(() => !state.error && state.choices.runtime === 'Block' && state.choices.network === 'Deny') && /Step 3 starts with your answers/.test(await text()), await p.evaluate(() => state.error + JSON.stringify(state.choices)));
+  await shot('7-again');
   const real = errors.filter(e => !/status of 400/.test(e));
   ok('the browser reported no errors', !real.length, real.join('\n'));
 

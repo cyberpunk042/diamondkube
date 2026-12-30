@@ -7,7 +7,13 @@
   <img alt="Export writes files, you review and commit them, and Argo CD keeps the cluster like the repository. If someone deletes a rule in the cluster, Argo CD puts it back." src="images/gitops-light.svg">
 </picture>
 
-After saving, step 7 also shows **Keep it all in your infrastructure repository**. It lists the files first, and writes them only after you agree. Or use a command, with any folder:
+![The last step, right after a download](images/download.png)
+
+There are three ways to get the same files:
+
+- **Download everything**, in step 7, gives you a `.zip`. Unpack it into your repository. Nothing has to be saved first.
+- **Save on this computer**, and then **See the files**, writes a folder next to your saved setup. It lists the files first, and writes them only after you agree.
+- **A command** writes into any folder. It needs your saved setup, and suits a folder that's already in Git:
 
 ```bash
 diamondkube export ../infra/kubernetes-protection
@@ -26,7 +32,7 @@ diamondkube export ../infra/kubernetes-protection
 | `README.md` | How to use the folder |
 
 - **The same setup gives the same files,** so Git shows only real changes. Add `-dry-run` to only see them.
-- **It never overwrites your edits.** If someone changed a file, it names the file and writes nothing at all.
+- **It never overwrites your edits.** This also counts for a download that you unpacked and changed. If someone changed a file, it names the file and writes nothing at all.
 - **No secrets.** The folder's own README says how to make the watcher's. But also no settings you changed in Kyverno, KubeArmor or Tetragon, because those can hold secrets.
 - **It only writes files.** You look at them and commit them.
 
@@ -43,7 +49,7 @@ kubectl apply -f argocd/application.yaml
 - **Argo CD then guards the rules.** If someone changes or deletes one in the cluster, it puts it back. It also deletes a policy that you delete from the folder.
 - **From then on, change things in Git.** If you turn on something else in the wizard, Argo CD undoes it until you export, commit and push.
 - **Nothing is cut off on the way.** Rules that open something are applied first, and rules that close come last.
-- **The address comes from your folder's Git settings,** without any password in it. If there is none, the folder's README says what to fill in. A private repository needs its own access in Argo CD.
+- **The address comes from your folder's Git settings,** without any password in it. A download can't know them. If there is none, the folder's README says what to fill in. A private repository needs its own access in Argo CD.
 
 Argo CD itself is closed like [other tools](network.md#deny-by-default). It brings strict network rules of its own, such as who may use its Redis. DiamondKube keeps those, and adds what they lack: a limit on where Argo CD connects to.
 

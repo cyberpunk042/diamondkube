@@ -21,7 +21,7 @@ The pretend cluster has a small shop with weak spots. This takes about ten minut
 3. **Open the wizard.** Choose *Block* for running apps, and *Deny by default* for the network.
 4. **Look at the preview.** It shows which apps would break, and one connection that no setting mentions: `checkout-api` keeps its database's address in a Secret. Let the wizard write the fixes.
 5. **Turn it on, and attack it.** All three tests in step 6 really try to break in.
-6. **Take the files with you.** *Download its files* gives you the saved setup, the fixes and the exported folder, as DiamondKube wrote them.
+6. **Take the files with you.** *Download everything* in step 7 gives you a real `.zip`: the policies, the fixes and your answers. Later you can open its `diamondkube.yaml` in step 1, to start where you stopped.
 7. **Go on.** Under *Starting apps* and next to the fixes, *Run it in the demo* carries out the command that you'd otherwise run in a terminal.
 
 *Undo* puts everything back. So does reloading the page, because nothing is stored.

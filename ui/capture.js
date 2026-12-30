@@ -87,8 +87,8 @@ async function main() {
     const bad = await p.evaluate(() => [...state.proof, ...state.networkProof].filter(x => !['blocked', 'absent', 'not-tested'].includes(x.outcome)));
     must('every attack was refused', !bad.length, JSON.stringify(bad));
     await shot('09-prove');
-    await click('#next'); await click('[data-do=keep]'); await click('[data-do=export]');
-    await shot('10-keep');
+    await click('#next'); await click('[data-do=keep]'); await click('[data-do=exportZip]');
+    await shot('10-keep', null, 370);
     await click('h1 [data-do=home]'); await click('li [data-do=facet][data-i=network]');
     await shot('11-home-after', null, 1130);
     await click('[data-do=asks]');

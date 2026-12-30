@@ -144,7 +144,7 @@ Builds the folder that goes to GitHub Pages. It takes DiamondKube's page as it i
 
 [`cmd/demo/page/demo.js`](../../cmd/demo/page/demo.js)
 
-Sits between the page and the program. It takes over `fetch` for the page's own questions, shows the loading screen and the bar at the top, adds the button *Run it in the demo*, and packs the files for the download.
+Sits between the page and the program. It takes over `fetch` for the page's own questions, shows the loading screen and the bar at the top, and adds the button *Run it in the demo*. It hides *Save on this computer*, because that would mean the pretend one.
 
 **Good to know:** what needs the internet is refused right here, before anything is sent to the program. So nobody types a key for nothing.
 

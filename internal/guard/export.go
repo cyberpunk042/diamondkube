@@ -449,8 +449,6 @@ func writeExport(root *os.Root, files map[string]string, plan []ExportFile) erro
 		}
 		return root.Rename(t, p)
 	}
-	lock := &strings.Builder{}
-	lock.WriteString("# What DiamondKube's last export wrote. Keep it in Git with the rest.\n")
 	for _, f := range plan {
 		p := filepath.FromSlash(f.Path)
 		switch f.State {
@@ -458,7 +456,6 @@ func writeExport(root *os.Root, files map[string]string, plan []ExportFile) erro
 			if err := root.Remove(p); err != nil {
 				return err
 			}
-			continue
 		case FileNew, FileChanged:
 			mode := os.FileMode(0o644)
 			if strings.HasSuffix(p, ".sh") {
@@ -468,14 +465,22 @@ func writeExport(root *os.Root, files map[string]string, plan []ExportFile) erro
 				return err
 			}
 		}
-		fmt.Fprintf(lock, "%s  %s\n", hash([]byte(files[f.Path])), f.Path)
 	}
-	return put(lockFile, lock.String(), 0o644)
+	return put(lockFile, lockText(files), 0o644)
 }
 
-// Export writes a saved setup as files for an infrastructure repository. Without write, it only
-// says what it would do. fixes is the folder with saved fixes, if there is one.
-func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, write bool) ([]ExportFile, error) {
+// lockText is the lock file for these files.
+func lockText(files map[string]string) string {
+	b := &strings.Builder{}
+	b.WriteString("# What DiamondKube's last export wrote. Keep it in Git with the rest.\n")
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(b, "%s  %s\n", hash([]byte(files[p])), p)
+	}
+	return b.String()
+}
+
+// setupFiles makes every file of an export. Some depend on what the cluster runs now, such as the watcher.
+func (c *Cluster) setupFiles(ctx context.Context, r *Record, patches map[string]string, place gitPlace) (map[string]string, error) {
 	if ok, err := c.Is(ctx, r); err != nil {
 		return nil, err
 	} else if !ok {
@@ -485,21 +490,6 @@ func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, writ
 	if err != nil {
 		return nil, err
 	}
-	patches := map[string]string{}
-	entries, err := os.ReadDir(fixes)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	for _, e := range entries {
-		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".yaml" {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(fixes, e.Name()))
-		if err != nil {
-			return nil, err
-		}
-		patches[e.Name()] = string(b)
-	}
 	watcher, err := c.exportWatcher(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("export the watcher: %w", err)
@@ -508,9 +498,19 @@ func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, writ
 	if home, err := c.argoHome(ctx); err != nil {
 		return nil, err
 	} else if home != "" {
-		argo = argoApplication(home, repositoryOf(ctx, dir))
+		argo = argoApplication(home, place)
 	}
-	files, err := exportFiles(r, install, patches, watcher, argo)
+	return exportFiles(r, install, patches, watcher, argo)
+}
+
+// Export writes a saved setup as files for an infrastructure repository. Without write, it only
+// says what it would do. fixes is the folder with saved fixes, if there is one.
+func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, write bool) ([]ExportFile, error) {
+	patches, err := savedFixes(fixes)
+	if err != nil {
+		return nil, err
+	}
+	files, err := c.setupFiles(ctx, r, patches, repositoryOf(ctx, dir))
 	if err != nil {
 		return nil, err
 	}

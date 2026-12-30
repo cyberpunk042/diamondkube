@@ -67,6 +67,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |
 | [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
 | [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
+| [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
 | [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |
 | [`alertmanager_test.go`](../../internal/guard/alertmanager_test.go) | Whether an alert would really reach someone |
 

@@ -30,7 +30,7 @@ const state = {
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
   choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', outside: [] },
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
-  file: null, savedTo: '', exported: null, // the file with your setup
+  file: null, savedTo: '', zipped: '', fixesZip: '', exported: null, // the file with your setup, and your downloads
   watcher: null, alerts: { via: 'slack', slack: '', key: '', from: '', to: '', daily: '08:00', tested: '', change: false }, // who to tell. The secrets are only kept until they're sent
   signer: 'key', // how images are signed: key or github
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
@@ -118,6 +118,7 @@ function connect() {
       ${tile('Apps', o.workloads, 'Outside system namespaces')}${tool('Kyverno', o.kyverno)}${tool(o.keeper.installed ? o.keeperName : 'KubeArmor or Tetragon', o.keeper)}</div>
     ${state.file?.answers ? `<p class="mb-6 p-4 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-100 break-words">Step 3 starts with your answers from <span class="font-mono">${esc(state.file.path)}</span>.</p>` : ''}
     ${state.file?.problem ? `<p class="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200 break-words">Your saved answers weren’t used: ${esc(state.file.problem)}</p>` : ''}
+    <p class="-mt-2 mb-6 text-sm text-slate-400">Did you do this before? <label class="text-cyan-300 hover:underline cursor-pointer rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-300">Open your diamondkube.yaml<input type="file" name="setup" accept=".yaml,.yml" class="sr-only"></label> to start from its answers.</p>
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">Namespaces</h3>
       ${o.namespaces.map(n => `<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
         <div><span class="font-mono text-cyan-300">${esc(n.name)}</span> <span class="text-xs text-slate-400 ml-2">${count(n.workloads, 'app')}</span></div>
@@ -276,7 +277,7 @@ function connections() {
   const p = state.plan;
   if (!denies()) return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
-  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
+  return `<div class="panel p-5 mb-5 scroll-mt-6" id="connections" data-jump="Connections"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
     <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no rules unless you choose that below. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
         <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', n.apps?.length ? 'A rule for each app' : 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
@@ -412,10 +413,10 @@ function fixBar() {
   if (!state.fixes) return box('Let the wizard write the fixes', `It looks inside one running pod of each weak app, to see who the app runs as and which files it writes. It only reads, and your apps stay as they are.`, '<button data-do="fixes" class="btn-main">Write the fixes</button>');
   const some = state.fixes.filter(f => f.patch), solved = state.fixes.filter(f => f.patch && !f.left.length).length, at = state.fixesAt;
   return box(`The fixes would solve ${solved} of ${count(weak, 'weak app')}`, solved === weak ? 'Read what to check for each app below.' : 'The others need a decision from you. Each app below says which.',
-    some.length ? `<button data-do="saveFixes" class="btn-main">${at ? 'Save again' : `Save ${count(some.length, 'fix', 'fixes')}`}</button>` : '',
+    some.length ? `<div class="flex flex-wrap gap-2"><button data-do="fixesZip" class="btn-soft">Download</button><button data-do="saveFixes" class="btn-main">${at ? 'Save again' : `Save ${count(some.length, 'fix', 'fixes')}`}</button></div>` : '',
     at ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(at.path)}</span>. If you use Kustomize, list the files under <span class="font-mono">patches</span>. To try them directly:</p>
       <pre id="fix-commands" class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-all">${esc(some.filter(f => !['Job', 'Pod'].includes(f.kind)).map(f => `kubectl patch ${f.kind.toLowerCase()} -n ${f.namespace} ${f.name} --patch-file ${at.path.replace(/.*[\\/]/, '')}/${at.files[f.file]}`).join('\n'))}</pre>
-      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : '');
+      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : state.fixesZip ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.fixesZip)}. Its README has the commands.</p>` : '');
 }
 
 // One fix as a patch, and whether the cluster accepted it when we tried.
@@ -441,7 +442,8 @@ function preview() {
   const fix = w && fixFor(w);
   const listed = w && state.choices.auditNamespaces.includes(w.namespace);
   const now = blockedNow(), side = now ? chip('red', `${count(now, 'app')} would be blocked`) : p.blocked ? chip('amber', `${count(p.blocked, 'app')} would be blocked later`) : chip('green', 'Nothing would be blocked');
-  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side) + fixBar() + trial()
+  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
+    + '<nav id="jump" aria-label="On this page" class="flex flex-wrap items-center gap-2 mb-5"></nav>' + fixBar() + trial()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
     + infrastructure() + links()
@@ -449,7 +451,7 @@ function preview() {
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
     + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
-    + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4"><div class="md:col-span-5 space-y-2.5">
+    + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4 scroll-mt-6" id="apps" data-jump="Your apps"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
         <span class="block text-xs text-slate-400 mt-1">${esc(r.namespace)} · ${esc(r.kind)}</span></button>`).join('')}</div>
@@ -549,18 +551,19 @@ function finish() {
     <p class="text-sm text-slate-400 mt-4">Not covered: ${uncovered().join(', ')}.</p>`;
 }
 
-// Save the setup, so that a check can compare it with the cluster later.
+// Take the setup along, so that a check can compare it with the cluster later.
 function keepIt() {
   const name = state.savedTo.split(/[\\/]/).pop();
   return `<div class="panel p-5 mb-6"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Will this still be true in a month?</h3>
-    <p class="text-sm text-slate-400 mt-1">Save your setup and keep the file in Git. Then one command tells you if a rule was removed or weakened, or if a new app isn’t covered.</p></div>
-    <button data-do="keep" class="btn-main">${state.savedTo ? 'Save again' : 'Save my setup'}</button></div>
-    ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>
-      <pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">diamondkube check${name === 'diamondkube.yaml' ? '' : ' -file ' + esc(name)}</pre>
-      <p class="text-xs text-slate-400 mt-2">The file holds no secrets, but it does show your apps’ names and what protects them.</p>
-      ${watchIt()}
-      ${exportIt()}` : ''}</div>`;
+    <p class="text-sm text-slate-400 mt-1">Download it all, and keep it in Git: the policies, the tools’ versions, your fixes and your answers. Then one command tells you if a rule was removed or weakened, or if a new app isn’t covered.</p></div>
+    <div class="flex flex-wrap gap-2"><button data-do="keep" class="btn-soft">${state.savedTo ? 'Save again' : 'Save on this computer'}</button><button data-do="exportZip" class="btn-main">Download everything</button></div></div>
+    ${state.zipped ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.zipped)}. Unpack it into your infrastructure repository, and commit it. Its README says how to apply it with kubectl, Argo CD or Flux. From that folder, run:</p>${command('diamondkube check')}` : ''}
+    ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>${command('diamondkube check' + (name === 'diamondkube.yaml' ? '' : ' -file ' + name))}` : ''}
+    <p class="text-xs text-slate-400 mt-3">There are no secrets in it, but it does show your apps’ names and what protects them.</p>
+    ${watchIt()}
+    ${state.savedTo ? exportIt() : ''}</div>`;
 }
+const command = text => `<pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">${esc(text)}</pre>`;
 
 // The watcher: how it's doing, or the form to start it.
 function watchIt() {
@@ -608,8 +611,8 @@ function exportIt() {
   const x = state.exported, by = s => x.files.filter(f => f.state === s), edited = x ? by('edited') : [];
   const todo = x ? x.files.filter(f => f.state !== 'same') : [];
   const LABEL = { new: ['green', 'New'], changed: ['amber', 'Changed'], gone: ['red', 'Removed'], edited: ['red', 'Edited by someone'] };
-  return `<div class="mt-5 pt-5 border-t border-slate-800"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Keep it all in your infrastructure repository</h3>
-    <p class="text-sm text-slate-400 mt-1">Export the policies, the tools’ versions and your saved fixes as files. Apply them with kubectl, or point Argo CD or Flux at the folder.</p></div>
+  return `<div class="mt-5 pt-5 border-t border-slate-800"><div class="flex flex-wrap items-start justify-between gap-4"><div class="max-w-xl"><h3 class="font-semibold">Write it into your infrastructure repository</h3>
+    <p class="text-sm text-slate-400 mt-1">The same files, in a folder on this computer. You see first what would change, and it never overwrites your edits.</p></div>
     <button data-do="export" class="btn-soft">${x ? 'Look again' : 'See the files'}</button></div>
     ${!x ? '' : x.written ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Written to <span class="font-mono">${esc(x.path)}</span>. Look at the changes, then commit them. For another folder: <span class="font-mono">diamondkube export FOLDER</span></p>`
       : !todo.length ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Nothing changed since your last export to <span class="font-mono">${esc(x.path)}</span>.</p>`
@@ -631,7 +634,7 @@ function reportText() {
     + `\n## Not covered\n\n${uncovered().map(u => `- ${u}`).join('\n')}\n`;
 }
 
-// Gives you a text as a download.
+// Gives you a text, or a whole file, as a download.
 function save(name, text) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text]));
@@ -652,11 +655,33 @@ const LOAD = {
 // Starts from the answers of an earlier save, if there is one for this cluster.
 async function useSaved() {
   state.file = await call('saved', null, 'GET');
-  if (!state.file.answers) return;
+  if (state.file.answers) useAnswers();
+}
+
+// Takes over the answers in state.file.
+function useAnswers() {
   Object.assign(state.choices, state.file.answers);
   state.choices.mesh ||= 'Off';
   state.choices.exploited ||= 'Off';
   state.signer = state.choices.signGitHub ? 'github' : 'key';
+}
+
+// Starts from the answers in a file that you picked. It can be any earlier download.
+const openSetup = file => file && run('Reading your setup…', async () => {
+  const r = await fetch('api/open', { method: 'POST', headers: { 'X-DiamondKube-Token': token }, body: file }), v = await r.json();
+  if (!r.ok) throw new Error(v.error);
+  state.file = { path: file.name, answers: v };
+  useAnswers();
+  state.plan = null;
+  state.reached = Math.min(state.reached, 3);
+});
+
+// Asks for a .zip, and gives it to you as a download.
+async function getZip(path, name) {
+  const r = await request(path, {});
+  if (!r.ok) throw new Error((await r.json()).error);
+  save(name + '.zip', await r.blob());
+  return name + '.zip';
 }
 
 // Computes the preview. Results of tests are dropped if it differs from what was applied.
@@ -693,7 +718,7 @@ async function applyPlan() {
   const end = await lines(r, e => { state.log.push(e); state.percent = e.percent; render(); });
   if (!end) throw new Error('The connection was lost. Open step 1 to see what is on now.');
   if (end.error) { state.percent = 0; throw new Error(end.error); }
-  state.applied = state.plan.digest; state.canUndo = true; state.savedTo = ''; state.exported = null; state.proof = state.runtimeProof = state.networkProof = null;
+  state.applied = state.plan.digest; state.canUndo = true; state.savedTo = state.zipped = ''; state.exported = null; state.proof = state.runtimeProof = state.networkProof = null;
 }
 
 // What Ask worked out under other rules is no longer true.
@@ -784,7 +809,7 @@ const ACTIONS = {
     forget();
     const log = [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }];
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
-    Object.assign(state, { applied: null, canUndo: false, savedTo: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
+    Object.assign(state, { applied: null, canUndo: false, savedTo: '', zipped: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher and the learner. What it learned stays.') && run('Removing…', async () => {
     await call('remove', {});
@@ -792,6 +817,7 @@ const ACTIONS = {
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
   }),
+  exportZip: () => run('Packing your setup…', async () => { state.zipped = await getZip('export-zip', 'diamondkube-infra'); }),
   keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; state.exported = null; }),
   watchLook: () => run(...LOAD[7]),
   watchChange: () => { state.alerts.change = true; render(); },
@@ -807,12 +833,15 @@ const ACTIONS = {
   watchStop: () => confirm('Remove the watcher? Nothing will check your cluster by itself any more.') && run('Removing…', async () => { state.watcher = await call('watcher-remove', {}); state.exported = null; }),
   export: () => run('Comparing…', async () => { state.exported = await call('export', { write: false }); }),
   exportNow: () => run('Writing…', async () => { state.exported = await call('export', { write: true }); }),
-  fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; }),
+  fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; state.fixesZip = ''; }),
+  fixesZip: () => run('Packing…', async () => { state.fixesZip = await getZip('fixes-zip', 'diamondkube-fixes'); }),
   saveFixes: () => run('Saving…', async () => { state.fixesAt = await call('save-fixes', {}); }),
   retest: () => run(...LOAD[4]),
   prove: () => run('Running test attacks…', async () => { state.proof = await call('prove', {}); }),
   proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   proveNetwork: () => run('Trying connections… This can take a minute.', async () => { state.networkProof = await call('prove-network', {}); }),
+  copy: (_, button) => copy(button),
+  jump: ({ i }) => { const e = $(i); e.tabIndex = -1; e.focus({ preventScroll: true }); e.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
   yaml: () => { $('yaml-text').textContent = state.plan.yaml; $('yaml').showModal(); },
   download: () => save('diamondkube-policies.yaml', state.plan.yaml),
   report: () => save('diamondkube-report.md', reportText()),
@@ -842,12 +871,13 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-do]');
-  if (b && !b.disabled) ACTIONS[b.dataset.do](b.dataset);
+  if (b && !b.disabled) ACTIONS[b.dataset.do](b.dataset, b);
 });
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site' || name === 'range') return;
   if (name === 'rights-log') return readLog(e.target.files);
+  if (name === 'setup') return openSetup(e.target.files[0]);
   if (name.startsWith('link-')) {
     live[name.slice(5)] = value.trim();
     if (name === 'link-to' || name === 'link-from') { live.problem = ''; render(); document.querySelector(`[name=${name}]`).focus({ preventScroll: true }); } // its ports, or a place outside
@@ -976,6 +1006,31 @@ function steps() {
   }).join('');
 }
 
+const COPY = '<svg aria-hidden="true" viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const COPIED = '<svg aria-hidden="true" viewBox="0 0 24 24" class="w-4 h-4 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+
+// Every command gets a button that copies it, and a long page gets buttons that jump to its parts.
+function extras() {
+  for (const pre of $('content').querySelectorAll('pre')) {
+    const box = document.createElement('div');
+    box.className = 'relative';
+    pre.replaceWith(box);
+    pre.classList.add('!pr-11');
+    box.append(pre);
+    box.insertAdjacentHTML('beforeend', `<button data-do="copy" aria-label="Copy" title="Copy" class="absolute bottom-1.5 right-1.5 p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">${COPY}</button>`);
+  }
+  const parts = [...$('content').querySelectorAll('[data-jump]')];
+  if ($('jump') && parts.length > 1) $('jump').innerHTML = '<span class="text-xs text-slate-400">Jump to</span>' + parts.reverse().map(e => `<button data-do="jump" data-i="${e.id}" class="btn-soft !py-1.5 !text-xs">${esc(e.dataset.jump)}</button>`).join('');
+}
+
+// Puts the command above a button into your clipboard.
+async function copy(button) {
+  await navigator.clipboard.writeText(button.previousElementSibling.textContent);
+  button.innerHTML = COPIED;
+  $('announce').textContent = 'Copied';
+  setTimeout(() => { button.innerHTML = COPY; }, 1500);
+}
+
 // Writes the page from the state. The button that you used keeps the focus, so the keyboard keeps working.
 function render() {
   const active = document.activeElement?.dataset?.do && { ...document.activeElement.dataset };
@@ -993,6 +1048,7 @@ function render() {
     ${LOAD[state.step] ? '<button data-do="retry" class="btn-soft !py-1.5">Try again</button>' : ''}</div>`;
   const working = state.busy && `<div class="mb-5 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-200">${esc(state.busy)}</div>`;
   $('content').innerHTML = (working || '') + (problem || '') + (state.step ? VIEWS[state.step - 1]() : home());
+  extras();
   if ($('announce').textContent !== (state.busy || state.error)) $('announce').textContent = state.busy || state.error;
 
   $('yaml-button').hidden = !state.plan;

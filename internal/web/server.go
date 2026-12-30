@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -93,7 +94,10 @@ func New(c *guard.Cluster, kubeconfig, token, host, file string) http.Handler {
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
+	mux.HandleFunc("POST /api/open", s.api(s.open))
 	mux.HandleFunc("POST /api/export", s.slow(s.export))
+	mux.HandleFunc("POST /api/export-zip", s.slow(s.exportZip))
+	mux.HandleFunc("POST /api/fixes-zip", s.slow(func(*http.Request) (any, error) { return zipped(guard.ZipFixes(FixesFolder, s.fixes)) }))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
 	mux.HandleFunc("POST /api/save-fixes", s.api(s.saveFixes))
@@ -203,9 +207,25 @@ func (s *Server) within(limit time.Duration, f func(*http.Request) (any, error))
 			fail(w, status, err)
 			return
 		}
+		if b, ok := v.(download); ok {
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(b)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
+}
+
+// download is a .zip for the page to save, instead of an answer in JSON.
+type download []byte
+
+// zipped makes a download of a .zip.
+func zipped(b []byte, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return download(b), nil
 }
 
 // decode reads a request. It refuses fields that don't exist: a typo must not silently mean "off".
@@ -450,6 +470,41 @@ func (s *Server) saved(r *http.Request) (any, error) {
 	return out, nil
 }
 
+// open reads a saved setup that someone picked in the browser, and returns its answers to start from.
+func (s *Server) open(r *http.Request) (any, error) {
+	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 32<<20))
+	if err != nil {
+		return nil, badInput{err}
+	}
+	record, err := guard.ParseRecord(b)
+	if err != nil {
+		return nil, badInput{fmt.Errorf("that isn't a saved setup: %w", err)}
+	}
+	if same, err := s.cluster.Is(r.Context(), record); err != nil {
+		return nil, err
+	} else if !same {
+		return nil, badInput{errors.New("that setup was saved for another cluster. Its answers name apps and addresses that this one may not have")}
+	}
+	return record.Answers, nil
+}
+
+// current is the setup that this program turned on, or else the one that was saved.
+func (s *Server) current() (*guard.Record, error) {
+	if s.record != nil {
+		return s.record, nil
+	}
+	return guard.LoadRecord(s.file)
+}
+
+// exportZip gives the whole setup as a download. Nothing is saved on this computer.
+func (s *Server) exportZip(r *http.Request) (any, error) {
+	record, err := s.current()
+	if err != nil {
+		return nil, err
+	}
+	return zipped(s.cluster.ExportZip(r.Context(), record, ExportFolder, filepath.Join(filepath.Dir(s.file), FixesFolder), s.fixes))
+}
+
 // save writes what was applied to the file, for the check later.
 func (s *Server) save(*http.Request) (any, error) {
 	if !s.mu.TryLock() {
@@ -538,7 +593,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	_ = out.Encode(map[string]any{"done": true})
 }
 
-// watcher installs the watcher, or changes it. It uses the saved setup.
+// watcher installs the watcher, or changes it. It gets the setup that is on.
 func (s *Server) watcher(r *http.Request) (any, error) {
 	var in guard.WatcherWish
 	if err := decode(r, &in); err != nil {
@@ -555,11 +610,11 @@ func (s *Server) watcher(r *http.Request) (any, error) {
 	for _, x := range to {
 		names = append(names, x.Name())
 	}
-	saved, err := guard.LoadRecord(s.file)
+	setup, err := s.current()
 	if err != nil {
 		return nil, err
 	}
-	if err := s.cluster.InstallWatcher(r.Context(), saved, in, names); err != nil {
+	if err := s.cluster.InstallWatcher(r.Context(), setup, in, names); err != nil {
 		return nil, err
 	}
 	return s.cluster.WatcherState(r.Context())

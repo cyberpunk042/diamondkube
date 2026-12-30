@@ -54,6 +54,7 @@ Every address of the API, listed in `New()` next to what answers it. The handler
 **Good to know**
 
 - `slow()` lets only one change or test run at a time.
+- An answer is JSON, or a `.zip` if the handler returns a `download`.
 - If you close the tab while something is applied, it still finishes. A cluster that's half changed would be worse.
 - `decode()` refuses fields that it doesn't know. Otherwise a typo in a name could silently mean "off".
 

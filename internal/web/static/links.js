@@ -52,7 +52,7 @@ function links() {
   const door = isDoor(live.from), doorName = id => p.doors.find(d => d.id === id)?.title || id;
   const away = live.to === OUTSIDE && !door, ports = ids.find(a => a.id === live.to)?.ports || [], sites = Object.entries(state.choices.sites || {}).flatMap(([k, l]) => l.map(s => [k, s]));
   const note = l => (l.problem ? `<p class="text-sm text-amber-200 mt-1">This doesn’t work now. ${esc(l.problem)}</p>` : '') + (l.notes || []).map(n => `<p class="text-sm text-slate-400 mt-1">${esc(n)}</p>`).join('') + (l.seen ? '<p class="text-sm text-slate-400 mt-1">We saw it.</p>' : '');
-  return `<div class="panel p-5 mb-5"><h3 class="font-semibold">Open a connection</h3>
+  return `<div class="panel p-5 mb-5 scroll-mt-6" id="open-connection" data-jump="Open a connection"><h3 class="font-semibold">Open a connection</h3>
     <p class="text-sm text-slate-400 mt-1">Pick two sides, and we write the rules for both${state.choices.mesh === 'Off' ? '' : ', also when only one of them is in the mesh'}. The port is the one that the app itself listens on.</p>
     <div class="flex flex-wrap items-end gap-2 mt-4">${pick('from', 'From', (p.doors.length ? `<optgroup label="Visitors, by the name of your site">${p.doors.map(d => option(d.id, d.title, 'from')).join('')}</optgroup>` : '') + option(ANYONE, 'Everyone, also outside the cluster', 'from') + apps('from') + `<optgroup label="Every app of a namespace">${spaces.map(s => option(s, s, 'from')).join('')}</optgroup>`)}
       ${pick('to', 'To', (denies() && !door ? option(OUTSIDE, 'A place outside the cluster', 'to') : '') + apps('to'))}
@@ -89,7 +89,7 @@ function infrastructure() {
       : `<p class="text-sm text-amber-200 mt-3">It would be cut off. ${esc(p.byNameWhy || '')} So open its address instead: pick “A place outside the cluster” under “Open a connection”.</p>` : ''}`;
   const row = x => `<li class="py-4"><div class="flex flex-wrap items-center gap-2"><span class="font-mono text-sm text-cyan-300 break-all">${esc(x.where === 'outside' ? x.name : appOf(x.id))}</span>${chip('grey', x.product)}${x.runner ? chip('grey', 'Run by ' + x.runner) : ''}${x.public && x.ports.length ? chip('red', 'Open outside the cluster') : ''}</div>${x.where === 'outside' ? outside(x) : inside(x)}</li>`;
   const data = p.pieces.filter(x => x.ports.length), here = data.filter(x => x.where !== 'outside'), away = data.filter(x => x.where === 'outside'), tools = p.pieces.filter(x => !x.ports.length);
-  return `<div class="panel p-5 mb-5" id="infrastructure"><h3 class="font-semibold">Your infrastructure</h3>
+  return `<div class="panel p-5 mb-5 scroll-mt-6" id="infrastructure" data-jump="Infrastructure"><h3 class="font-semibold">Your infrastructure</h3>
     <p class="text-sm text-slate-400 mt-1">What your apps stand on. We recognise it by its images, and by addresses in your apps’ settings. An address in a Secret stays hidden from us: we never read those, and only see which app reads which one.</p>
     ${here.length ? `<h4 class="label mt-5">Databases, queues and storage in the cluster</h4><ul class="divide-y divide-slate-800">${here.map(row).join('')}</ul>` : ''}
     ${away.length ? `<h4 class="label mt-5">Outside the cluster</h4><ul class="divide-y divide-slate-800">${away.map(row).join('')}</ul>` : ''}

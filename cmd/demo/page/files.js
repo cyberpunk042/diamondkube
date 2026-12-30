@@ -96,9 +96,6 @@ globalThis.fs = (() => {
       done(null, v);
     };
   }
-  // saved lists what the program wrote into its folder, for you to download.
-  api.saved = () => [...nodes].filter(([p, n]) => !n.dir && p.startsWith(HOME + '/') && !p.endsWith('/kubeconfig'))
-    .map(([p, n]) => ({ name: p.slice(HOME.length + 1), data: n.data.slice(), run: !!(n.mode & 0o100) }));
   return api;
 })();
 

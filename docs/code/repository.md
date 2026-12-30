@@ -188,7 +188,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | [`learning-light.svg`](../images/learning-light.svg), [`learning-dark.svg`](../images/learning-dark.svg) | Learning from real connections |
 | [`watching-light.svg`](../images/watching-light.svg), [`watching-dark.svg`](../images/watching-dark.svg) | The watcher, and who hears from it |
 
-[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. All other screenshots come from real clusters:
+[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png). All other screenshots come from real clusters:
 
 | Screenshot | It shows |
 |---|---|

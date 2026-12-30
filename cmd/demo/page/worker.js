@@ -13,10 +13,9 @@ globalThis.demoFailed = why => tell('failed', { why });
 
 const stops = new Map(); // by the number of the request
 onmessage = ({ data: m }) => {
-  if (m.kind === 'files') { tell('files', { id: m.id, files: fs.saved() }); return; }
   if (m.kind === 'stop') { stops.get(m.id)?.(); return; }
   if (m.kind === 'run') { demoRun(m.lines, said => tell('ran', { id: m.id, said })); return; }
-  stops.set(m.id, demoAsk(m.method, m.path, m.headers, new TextEncoder().encode(m.body ?? ''), (x, headers) => {
+  stops.set(m.id, demoAsk(m.method, m.path, m.headers, m.body instanceof Uint8Array ? m.body : new TextEncoder().encode(m.body ?? ''), (x, headers) => {
     if (x === null) { stops.delete(m.id); tell('end', { id: m.id }); } else if (typeof x === 'number') tell('start', { id: m.id, status: x, headers });
     else tell('data', { id: m.id, data: x }, [x.buffer]);
   }));

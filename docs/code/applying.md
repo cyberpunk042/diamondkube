@@ -101,6 +101,12 @@ Writes your setup as files for an infrastructure repository: the policies in fol
 - It never contains a secret. `secretHelp()` explains what you have to add yourself.
 - Which charts are installed is read from labels, and not from Helm's own records, which can hold passwords.
 
+### zip.go
+
+[`internal/guard/zip.go`](../../internal/guard/zip.go)
+
+Packs the same files for a download. `ExportZip()` adds the lock file, so a folder that you unpacked counts as an earlier export: the next one updates it, and still notices your edits. Fixes that you didn't save are in there too. If you saved one, that file wins, because you may have changed it. `ZipFixes()` packs only the fixes, with a README that has the commands.
+
 ## Watching it
 
 ### watch.go

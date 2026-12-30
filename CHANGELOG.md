@@ -2,6 +2,13 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- **Download everything as a `.zip`** in the last step, without saving first. The fixes in step 4 can be downloaded too.
+- **Open a saved setup in the browser,** to start from its answers.
+- **Every command has a button to copy it,** and the preview has buttons that jump to its parts.
+- In the demo, picking an audit log works now. Before, the file never reached the program.
+
 ## v0.1.0
 
 30 December 2026. The first release.

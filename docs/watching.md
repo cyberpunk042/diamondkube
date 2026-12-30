@@ -11,7 +11,7 @@ Protection that nobody watches goes away without a sound. There are two ways to 
 
 ## The check
 
-Clusters change. Someone deletes a policy to fix an urgent problem, or adds an app that nothing covers. In step 7, **Save my setup** writes `diamondkube.yaml` to the folder where you started the wizard. Keep it in Git, and run this next to it:
+Clusters change. Someone deletes a policy to fix an urgent problem, or adds an app that nothing covers. In step 7, **Save on this computer** writes `diamondkube.yaml` to the folder where you started the wizard. Keep it in Git, and run this next to it:
 
 ```bash
 diamondkube check

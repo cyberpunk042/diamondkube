@@ -900,6 +900,26 @@ func (c *Cluster) tryFix(ctx context.Context, w Workload, patch string) (accepte
 	return "no", err.Error()
 }
 
+// savedFixes reads the patches that SaveFixes wrote, by the names of their files.
+func savedFixes(dir string) (map[string]string, error) {
+	out := map[string]string{}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".yaml" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		out[e.Name()] = string(b)
+	}
+	return out, nil
+}
+
 // SaveFixes writes the patches to a folder. It never replaces a file. It returns the names of the
 // files that hold them, in the same order as the patches.
 func SaveFixes(dir string, fixes []Fix) (map[string]string, error) {

@@ -152,7 +152,7 @@ Each refusal names the policy that did it. DiamondKube also tries to connect to 
 
 The report counts what was really tested: **25 of 25 test attacks were stopped.** Another 7 couldn't be tried here. They don't count as stopped, and step 6 gives the reason for each.
 
-Click **Save my setup**. It writes `diamondkube.yaml`, with your answers and the exact policies. Keep it in Git. From then on, one command compares your cluster with it:
+Click **Download everything**. You get a `.zip` with the policies, the fixes, and `diamondkube.yaml`: your answers and the exact policies. Unpack it into your Git repository. From then on, one command in that folder compares your cluster with it. **Save on this computer** writes only `diamondkube.yaml`, next to the program:
 
 ```bash
 ./diamondkube check

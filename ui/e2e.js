@@ -130,6 +130,12 @@ async function main() {
   ok('no test pod or namespace is left', !/diamondkube-test-\S+ +Active/.test(kc('get namespaces')) && !kc('get pods -A --field-selector=metadata.namespace!=kube-system -o name').includes('diamondkube-test'), kc('get namespaces,pods -A'));
   await shot('6-prove');
   await next(); ok('the report counts real results', /[1-9]\d* of [1-9]/.test(await text()), await text());
+  // The download needs no saving first, and holds the same as the folder that the program writes.
+  const down = path.join(shots, 'diamondkube-download'); fs.rmSync(down, { recursive: true, force: true });
+  const [zip] = await Promise.all([p.waitForEvent('download'), p.click('[data-do=exportZip]')]); await idle();
+  await zip.saveAs(down + '.zip'); const unpacked = spawnSync('unzip', ['-q', down + '.zip', '-d', down], { encoding: 'utf8' });
+  const got = path.join(down, 'diamondkube-infra'), saw = spawnSync(program, ['check', '-file', path.join(got, 'diamondkube.yaml')], { encoding: 'utf8' });
+  ok('everything can be downloaded, and the check reads it', !fs.existsSync(file) && unpacked.status === 0 && saw.status === 0 && /Still protected/.test(saw.stdout), unpacked.stderr + saw.stdout + saw.stderr);
   await p.click('[data-do=keep]'); await idle();
   ok('the setup is saved', (await text()).includes('Saved to ' + file) && fs.existsSync(file), await text());
   await p.click('[data-do=export]'); await idle();
@@ -137,6 +143,8 @@ async function main() {
   ok('it shows the files before it writes any', /policies\/network\/payments\/.*New/s.test(await text()) && !fs.existsSync(infra), await text());
   await p.click('[data-do=exportNow]'); await idle();
   ok('everything is exported', (await text()).includes('Written to ' + infra) && fs.existsSync(path.join(infra, 'kustomization.yaml')), await text());
+  const differ = spawnSync('diff', ['-r', got, infra], { encoding: 'utf8' });
+  ok('the download is the same as the folder', differ.status === 0, differ.stdout + differ.stderr);
   const rebuilt = kc(`apply -k ${infra}`);
   ok('kubectl accepts the exported folder', /diamondkube-/.test(rebuilt), rebuilt);
   await shot('7-finish');

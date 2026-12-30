@@ -82,6 +82,7 @@
 //   - watch.go, watcher.go: the check that never sleeps, and putting it into the cluster
 //   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them
 //   - export.go: everything as files for Git
+//   - zip.go: the same files, packed for a download
 //
 // The overview:
 //
