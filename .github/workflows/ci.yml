@@ -535,6 +535,7 @@ jobs:
           kubectl get pods,networkpolicies -A
           kubectl get events -A --sort-by=.lastTimestamp | tail -60
           kubectl get clusters.postgresql.cnpg.io,rabbitmqclusters,kafkas,kafkatopics -A -o yaml | tail -200 || true
+          for n in 0 1 2; do kubectl logs -n data "bus-server-$n" -c rabbitmq --tail=40 || true; done
           for x in cnpg-system/cnpg-controller-manager rabbitmq-system/rabbitmq-cluster-operator events/strimzi-cluster-operator; do kubectl logs -n "${x%/*}" "deployment/${x#*/}" --tail=30 || true; done
 
   # A cluster whose network is Cilium: websites by name, and Kubernetes by what it is

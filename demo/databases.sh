@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a real PostgreSQL, RabbitMQ and Kafka, each by its operator, and an ordinary Redis. For tests: small, and
-# they keep nothing.
+# with public passwords.
 set -euo pipefail
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 get() { # GitHub sometimes answers 503
@@ -46,7 +46,7 @@ spec: {instances: 2, storage: {size: 1Gi}}
 apiVersion: rabbitmq.com/v1beta1
 kind: RabbitmqCluster
 metadata: {name: bus, namespace: data}
-spec: {replicas: 3, resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: "2", memory: 1Gi}}, persistence: {storage: "0"}}
+spec: {replicas: 3, resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {cpu: "2", memory: 1Gi}}, persistence: {storage: 1Gi}}
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
