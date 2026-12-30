@@ -27,8 +27,38 @@ jobs:
         with:
           args: run --timeout 10m ./...
           version: v2.16.0
-      - run: go test -race ./...
-      # cosign needs an old PGP package that has no fixed version. Any other finding fails.
+      # Coverage floors: measured 2026-12-30 (root 15.9%, guard 46.4%, web 47.9%,
+      # play 74.3%, alert 84.6%, assist 89.1%, traffic 88.6%). Ratchets, not
+      # targets: a drop below means a test was lost. cmd/demo and
+      # internal/traffic/hubble are excluded: generated or browser-only code.
+      - name: Tests, with coverage floors
+        run: |
+          go test -race -count=1 -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out > coverage.txt
+          cat coverage.txt
+          check() {
+            # Sum covered statements over total statements for one package.
+            pkg="$1"; floor="$2"
+            # Coverage blocks are "file:range numStmt count": a block counts
+            # as covered when its count (field 3) is above zero.
+            # Skip generated files, which no test can reach.
+            got=$(awk -v p="$pkg" '$1 ~ p && $1 !~ /\.pb\.go:/ { t += $2; if ($3 > 0) c += $2 } END { printf "%.1f", (t > 0 ? 100 * c / t : 0) }' coverage.out)
+            if [ "$(awk -v a="$got" -v b="$floor" 'BEGIN { print (a < b) ? 1 : 0 }')" = 1 ]; then
+              echo "$pkg coverage $got% is below its floor of $floor%" >&2; exit 1
+            fi
+            echo "$pkg coverage $got% (floor $floor%)"
+          }
+          check 'github.com/cyberpunk042/diamondkube/main.go' 15.0
+          check 'github.com/cyberpunk042/diamondkube/internal/guard/' 46.0
+          check 'github.com/cyberpunk042/diamondkube/internal/web/' 47.0
+          check 'github.com/cyberpunk042/diamondkube/internal/play/' 74.0
+          check 'github.com/cyberpunk042/diamondkube/internal/alert/' 84.0
+          check 'github.com/cyberpunk042/diamondkube/internal/assist/' 89.0
+          check 'github.com/cyberpunk042/diamondkube/internal/traffic/' 88.0
+      # cosign's library needs an old PGP package with no fixed version
+      # (GO-2026-5932); it is whitelisted by id only. The 2026-12-30 bump to
+      # cosign v3.1.7 made govulncheck report no vulnerabilities at all, so
+      # the whitelist is a fallback, not a finding anyone has accepted.
       - name: No other known vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -48,7 +78,7 @@ jobs:
       - name: Shell scripts, no unchecked word splitting
         run: |
           if ! command -v shellcheck > /dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; fi
-          shellcheck demo/*.sh release/*.sh internal/guard/kev.sh
+          shellcheck demo/*.sh release/*.sh cmd/demo/build.sh internal/guard/kev.sh
       - name: The documentation's diagrams match their source, and its links work
         run: node ui/diagrams.js && git diff --exit-code docs/images && node ui/links.js && node ui/actions.js
 

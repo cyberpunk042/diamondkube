@@ -288,13 +288,20 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 		s := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
 			"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": data}}
 		mark(s)
-		if old.Name != "" { // what isn't used any more must go
-			if err := core.Secrets(WatcherSpace).Delete(ctx, WatcherSecret, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-				return err
-			}
-		}
+		// Apply first, then clear stale keys: deleting first would leave the
+		// watcher with no secret at all if the apply fails.
 		if err := put(s); err != nil {
 			return err
+		}
+		if old.Name != "" { // what isn't used any more must go
+			for k := range old.Data {
+				if _, kept := data[k]; !kept {
+					s.Object["stringData"] = map[string]any{k: ""}
+					if err := put(s); err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 	for _, o := range slices.Concat([]*unstructured.Unstructured{setup}, parts[1:], mon.parts) {
