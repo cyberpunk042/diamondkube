@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 // linkerdNetwork is the same cluster as meshNetwork, with Linkerd instead of Istio.
@@ -157,7 +158,7 @@ func TestLinkerdLinksAndRest(t *testing.T) {
 		}
 	}
 	r := by["payments"]
-	for _, want := range []string{defaultPolicy + "=deny", `kubectl patch deployment api -n payments -p '{"spec":{"template":{"spec":{"containers":[{"name":"a","ports":[{"containerPort":8080},{"containerPort":9001},{"containerPort":9002},{"containerPort":9003}]}]}}}}'`} {
+	for _, want := range []string{defaultPolicy + "=deny " + closedNote + "= --overwrite", `kubectl patch deployment api -n payments -p '{"spec":{"template":{"spec":{"containers":[{"name":"a","ports":[{"containerPort":8080},{"containerPort":9001},{"containerPort":9002},{"containerPort":9003}]}]}}}}'`} {
 		if !strings.Contains(r.RestFix, want) {
 			t.Errorf("no %s in %s", want, r.RestFix)
 		}
@@ -202,6 +203,35 @@ func TestLinkerdForeignRules(t *testing.T) {
 		m := linkerdNetwork().linkerd
 		if m.limits(x.o); (m.rules["shop"] != "") != x.stops {
 			t.Errorf("%s: %q", x.o.GetKind(), m.rules["shop"])
+		}
+	}
+}
+
+// Whoever followed our commands gets no answer without our rules, so they have to stay until that's undone.
+func TestUndoKeepsLinkerdAnswering(t *testing.T) {
+	server := func(ns string) *unstructured.Unstructured {
+		return linkerdObject(serverGVR, "Server", ns, "x", map[string]any{})
+	}
+	for name, x := range map[string]struct {
+		notes   map[string]string
+		started string
+		to      Snapshot
+		want    string
+	}{
+		"closed with our commands":  {map[string]string{closedNote: "", defaultPolicy: "deny"}, "deny", nil, "kubectl annotate namespace shop " + defaultPolicy + "-\nkubectl rollout restart"},
+		"it had another setting":    {map[string]string{closedNote: "all-authenticated"}, "deny", nil, defaultPolicy + "=all-authenticated --overwrite"},
+		"opened, but not restarted": {map[string]string{closedNote: ""}, "deny", nil, defaultPolicy + "-"},
+		"opened again":              {map[string]string{closedNote: ""}, "all-unauthenticated", nil, ""},
+		"a team's own setting":      {map[string]string{defaultPolicy: "deny"}, "deny", nil, ""},
+		"our rules stay":            {map[string]string{closedNote: ""}, "deny", Snapshot{server("shop")}, ""},
+	} {
+		c := &Cluster{kube: kubefake.NewClientset(
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "shop", Annotations: x.notes}},
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "shop"}, Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "linkerd-proxy",
+				Env: []corev1.EnvVar{{Name: "LINKERD2_PROXY_INBOUND_DEFAULT_POLICY", Value: x.started}}}}}})}
+		err := c.stillAnswer(t.Context(), Snapshot{server("shop"), server("gone")}, x.to)
+		if got := fmt.Sprint(err); (err != nil) != (x.want != "") || !strings.Contains(got, x.want) && err != nil {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }

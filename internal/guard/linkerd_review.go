@@ -276,7 +276,7 @@ func judgeLinkerd(ctx context.Context, v *view, f *Facet, m *linkerd) error {
 	f.say(Good, "Calls are denied unless a rule allows them.")
 	if len(rest) > 0 {
 		f.say(Gap, "Ports that nobody mentions stay open in: %s.", few3(rest))
-		fix = "kubectl annotate namespace " + rest[0] + " " + defaultPolicy + "=deny --overwrite\n" + restartAll(rest[0])
+		fix = m.closeRest(rest[0], "deny")
 	}
 	if len(byNamespace) > 0 {
 		f.say(Gap, "Callers are allowed by their namespace, not one app at a time: %s.", few3(byNamespace))

@@ -3,6 +3,7 @@
 package guard
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"slices"
@@ -121,7 +122,7 @@ func TestLinkerdOnTheCluster(t *testing.T) {
 		kubectl(t, "", "delete", "namespace", "mesh-plain", "mesh-other", "--wait=false")
 		kubectl(t, "", "delete", "-n", "payments", "deployment/mesh-nosy", "deployment/mesh-ledger", "deployment/mesh-db", "service/mesh-ledger", "service/mesh-db",
 			"serviceaccount/mesh-nosy", "serviceaccount/mesh-ledger", "serviceaccount/mesh-db")
-		kubectl(t, "", "annotate", "namespace", "payments", defaultPolicy+"-")
+		kubectl(t, "", "annotate", "namespace", "payments", defaultPolicy+"-", closedNote+"-")
 	})
 	kubectl(t, linkerdShop, "apply", "-f", "-")
 	settled := func(restart bool) {
@@ -346,13 +347,27 @@ spec: {podSelector: {matchLabels: {app: mesh-db}}, port: 3306, accessPolicy: all
 	}
 	kubectl(t, "", "delete", "servers.policy.linkerd.io", "-n", "payments", "hole")
 
+	// Without our rules, payments would refuse every call now. So Undo has to say how to open it first.
+	err = c.CanRestore(ctx, nil)
+	if err == nil {
+		t.Fatal("Undo would cut payments off")
+	}
+	_, open, _ := strings.Cut(err.Error(), "\n")
+	t.Log(open)
+	cmd = exec.Command("bash", "-ec", open)
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	settled(false)
+	eventually(t, "payments can be undone", func() (bool, string) { err := c.CanRestore(ctx, nil); return err == nil, fmt.Sprint(err) })
 	if err := c.Restore(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := c.managed(ctx); err != nil || len(left) > 0 {
 		t.Errorf("Undo left %d rules: %v", len(left), left)
 	}
-	if !asks("mesh-other", "other", "checkout-api.payments", "8080") {
-		t.Error("Undo doesn't open everything again")
-	}
+	eventually(t, "Undo opens everything again", func() (bool, string) {
+		return asks("mesh-other", "other", "checkout-api.payments", "8080"), "no answer"
+	})
 }

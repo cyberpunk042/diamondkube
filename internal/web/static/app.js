@@ -989,7 +989,7 @@ function render() {
     + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
-  const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words min-w-0">${esc(state.error)}</span>
+  const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words whitespace-pre-line min-w-0">${esc(state.error)}</span>
     ${LOAD[state.step] ? '<button data-do="retry" class="btn-soft !py-1.5">Try again</button>' : ''}</div>`;
   const working = state.busy && `<div class="mb-5 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-sm text-cyan-200">${esc(state.busy)}</div>`;
   $('content').innerHTML = (working || '') + (problem || '') + (state.step ? VIEWS[state.step - 1]() : home());

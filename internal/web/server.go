@@ -596,6 +596,9 @@ func (s *Server) undoLast(r *http.Request) (any, error) {
 		if !s.undo {
 			return errors.New("there is nothing to undo since the wizard started")
 		}
+		if err := s.cluster.CanRestore(ctx, s.before); err != nil {
+			return err
+		}
 		_, end, err := s.cluster.PauseWatcher(ctx)
 		if err != nil {
 			return err
@@ -610,6 +613,9 @@ func (s *Server) undoLast(r *http.Request) (any, error) {
 // remove takes out every policy, and our programs with them. What was learned stays, as that took days.
 func (s *Server) remove(r *http.Request) (any, error) {
 	return s.restore(r, func(ctx context.Context) error {
+		if err := s.cluster.CanRestore(ctx, nil); err != nil {
+			return err
+		}
 		if err := s.cluster.RemoveWatcher(ctx); err != nil {
 			return err
 		}

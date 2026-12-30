@@ -43,11 +43,13 @@ The choices, the evidence and the test are the same. These points differ:
 
 ```sh
 kubectl patch deployment db -n shop -p '{"spec":{"template":{"spec":{"containers":[{"name":"db","ports":[{"containerPort":3306}]}]}}}}'
-kubectl annotate namespace shop config.linkerd.io/default-inbound-policy=deny --overwrite
+kubectl annotate namespace shop config.linkerd.io/default-inbound-policy=deny diamondkube.io/linkerd-default-before= --overwrite
 kubectl rollout restart deployment,statefulset,daemonset -n shop
 ```
 
 The first command is only there for an app whose own definition doesn't name the port that others use. Without it, Linkerd looks up the rule when a call comes in, and refuses that call until it knows. After a few quiet seconds, that starts again. For a database, this would look like a failure that comes and goes.
+
+**Undo comes in two steps after that.** Linkerd now refuses every call that no rule allows, so without our rules the namespace would stop answering. The second note in the command above remembers what the setting was before. Undo sees that, changes nothing, and gives you the commands that open the namespace again. After those, it works as usual. The same happens if you turn service identity off. If Argo CD or something else puts the rules in place, follow the same order.
 
 **The address of a health check answers everyone.** If an app's health check asks `/healthz`, Linkerd lets anyone ask exactly that address on that port, whatever the rules say. Without this, Kubernetes couldn't check the app. So don't show anything secret there.
 

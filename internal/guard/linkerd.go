@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -39,6 +40,7 @@ const (
 	linkerdConfig = "config.linkerd.io/"
 
 	defaultPolicy = linkerdConfig + "default-inbound-policy"
+	closedNote    = "diamondkube.io/linkerd-default-before" // on a namespace: what that was before our commands closed the rest
 
 	anyonePolicy = policyPrefix + "anyone"        // whoever can't prove who they are
 	proxyPolicy  = policyPrefix + "proxy-metrics" // the port where each proxy shows its own numbers
@@ -355,6 +357,71 @@ func strictDefault(p string) bool {
 	return p == "deny" || p == "all-authenticated" || p == "cluster-authenticated"
 }
 
+// CanRestore says whether the cluster's apps can live without our rules, before anything is taken away.
+//
+// If someone followed our commands and closed the ports that nobody mentions, Linkerd refuses each call that no
+// rule allows, and ours are those rules. Without them, the whole namespace would stop answering.
+func (c *Cluster) CanRestore(ctx context.Context, to Snapshot) error {
+	now, err := c.managed(ctx)
+	if err != nil {
+		return err
+	}
+	return c.stillAnswer(ctx, now, to)
+}
+
+// stillAnswer returns an error if a namespace would stop answering when our rules go from now to another state.
+func (c *Cluster) stillAnswer(ctx context.Context, now, to Snapshot) error {
+	loses := map[string]bool{}
+	for _, o := range now {
+		if o.GetKind() == "Server" {
+			loses[o.GetNamespace()] = true
+		}
+	}
+	for _, o := range to {
+		if o.GetKind() == "Server" {
+			delete(loses, o.GetNamespace())
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(loses)) {
+		ns, err := c.kube.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read namespace %s: %w", name, err)
+		}
+		was, ours := ns.Annotations[closedNote]
+		if !ours { // it was like that before us, or it isn't closed
+			continue
+		}
+		pods, err := c.kube.CoreV1().Pods(name).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return fmt.Errorf("list pods in %s: %w", name, err)
+		}
+		if !slices.ContainsFunc(pods.Items, func(p corev1.Pod) bool { return p.DeletionTimestamp == nil && strictDefault(startedWith(&p)) }) {
+			continue
+		}
+		back := defaultPolicy + "-"
+		if was != "" {
+			back = defaultPolicy + "=" + was + " --overwrite"
+		}
+		return fmt.Errorf("nothing was changed, because %s would stop answering. You closed the ports there that nobody mentions, so Linkerd refuses every call without a rule, and these are its rules. Open them again first, wait until the apps have restarted, and then try again:\nkubectl annotate namespace %s %s\n%s", name, name, back, restartAll(name))
+	}
+	return nil
+}
+
+// startedWith is what a pod's proxy does on a port without a rule. It learns that once, when it starts.
+func startedWith(p *corev1.Pod) string {
+	for _, x := range slices.Concat(p.Spec.Containers, p.Spec.InitContainers) {
+		for _, e := range x.Env {
+			if x.Name == "linkerd-proxy" && e.Name == "LINKERD2_PROXY_INBOUND_DEFAULT_POLICY" {
+				return e.Value
+			}
+		}
+	}
+	return ""
+}
+
 // linkerdFor works out Linkerd's rules for every namespace that has apps.
 func linkerdFor(ws []Workload, c Choices, n *Network) ([]NamespaceMesh, []*unstructured.Unstructured) {
 	m, out := n.linkerd, []NamespaceMesh{}
@@ -630,7 +697,7 @@ func (m *linkerd) rest(ns string, ws []Workload, r NamespaceMesh, gates map[stri
 	}
 	if len(open) > 0 {
 		why = "Our rules cover every port that an app or a service names. If one of these apps also listens on a port that nobody mentions, that one stays open: " + few3(open) + "."
-		steps = append(steps, "kubectl annotate namespace "+ns+" "+defaultPolicy+"="+want+" --overwrite", restartAll(ns))
+		steps = append(steps, m.closeRest(ns, want))
 	} else if len(lost) == 0 {
 		return "", ""
 	}
@@ -640,6 +707,16 @@ func (m *linkerd) rest(ns string, ws []Workload, r NamespaceMesh, gates map[stri
 		why += " First, the definition of " + few3(unnamed) + " has to name the port that others use, or Linkerd would refuse some of those calls too."
 	}
 	return why, strings.Join(steps, "\n")
+}
+
+// closeRest are the commands that change what happens to ports without a rule. They note what it was before, so
+// that CanRestore can tell our doing from a team's own.
+func (m *linkerd) closeRest(ns, want string) string {
+	was, ok := m.spaces[ns][closedNote]
+	if !ok {
+		was = m.spaces[ns][defaultPolicy]
+	}
+	return "kubectl annotate namespace " + ns + " " + defaultPolicy + "=" + want + " " + closedNote + "=" + was + " --overwrite\n" + restartAll(ns)
 }
 
 // namePorts is the command that adds ports to an app's own definition. It's empty if nobody can patch that.

@@ -146,6 +146,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return nil, nil, errors.New(k.name + " isn't ready. See step 2, or turn off runtime protection in step 3")
 		}
 	}
+	if err := c.CanRestore(ctx, p.policies); err != nil {
+		return nil, nil, err
+	}
 	emit(Event{"ok", "The cluster still matches your preview.", 10})
 
 	before, err := c.managed(ctx)

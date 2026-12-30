@@ -227,6 +227,7 @@ flowchart LR
 
 - `protocol()` repeats Linkerd's list of ports where the app speaks first. A rule replaces that list, and MySQL would break without it.
 - `usual()` says what happens to a port without a rule. That was fixed when the pod started, so `rest()` can only tell you how to change it. It also finds the apps that have to name a port first.
+- `CanRestore()` stops Undo before it cuts a namespace off. Whoever closed the ports that nobody mentions needs our rules, because Linkerd refuses everything else there. `closeRest()` leaves a note for that.
 - `limits()` finds rules that someone else made. Where two name the same port, Linkerd uses the older one, so we leave such a namespace alone.
 - Every call between apps in the mesh arrives at port 4143. `overMesh()` adds that to our network rules, and `reachLinkerd()` opens the way to its control plane.
 
