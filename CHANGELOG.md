@@ -13,6 +13,10 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **A saved setup that exists but won't parse is an error, not "not saved".** `diamondkube report`, `diamondkube clusters` and the fleet view say so instead of quietly reporting the cluster as unsaved.
 - **The EKS test cluster can be fenced.** `deploy/cloud/eks` takes an `api_cidrs` variable; empty stays open (a throwaway cluster), set it to your own address to keep the API off the internet.
 - **Signature checks for key-signed images now ask for a public-log entry only when you ask.** Set `DIAMONDKUBE_REQUIRE_TLOG=1` to require one; the default (no log entry) is unchanged from v0.2.0, and `docs/limits.md` says so.
+- **The wizard uses the watcher image by its exact digest, and says so plainly.** The program does not check the image's signature itself; `docs/watching.md` keeps the `cosign verify` command for anyone who wants the check. `DIAMONDKUBE_IMAGE` overrides the pin entirely, for your own builds only.
+- **The saved setup file is private to your account** (`0600` instead of `0644`).
+- **A Claude address that isn't Anthropic's no longer inherits your environment's key.** With no key typed, only `api.anthropic.com` may use `ANTHROPIC_API_KEY` from the environment.
+- **KubeArmor is installed at a pinned version** (1.7.8), like Tetragon and Kyverno.
 
 ## v0.2.0
 
