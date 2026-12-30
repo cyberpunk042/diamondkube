@@ -27,7 +27,7 @@ func TestDeletedAppsArentBroken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, there := apps["old/web"]; there || !apps["shop/web"] || len(apps) != 2 {
+	if _, there := apps["old/web"]; there || !apps["shop/web"].work() || apps["shop/broken"].work() || len(apps) != 2 {
 		t.Error(apps)
 	}
 }
@@ -68,5 +68,33 @@ func TestWatcherJustStarted(t *testing.T) {
 	}
 	if s := state(old, just, old); s.Waiting != 1 {
 		t.Errorf("a message can't be sent for an hour: %+v", s)
+	}
+}
+
+// An app that someone updates or makes bigger while we watch isn't broken. One that loses a copy is.
+func TestUpdatesArentBroken(t *testing.T) {
+	for _, x := range []struct {
+		name             string
+		before, now      copies
+		broken, starting bool
+	}{
+		{"nothing happens", copies{2, 2, false}, copies{2, 2, false}, false, false},
+		{"an update adds a copy first", copies{1, 1, false}, copies{1, 2, false}, false, true},
+		{"an update takes one away first", copies{4, 4, false}, copies{3, 5, true}, false, true},
+		{"an update of the only copy", copies{1, 1, false}, copies{0, 1, true}, false, true},
+		{"it gets bigger", copies{2, 2, false}, copies{2, 5, false}, false, true},
+		{"it gets smaller", copies{3, 3, false}, copies{1, 1, false}, false, false},
+		{"it loses a copy", copies{2, 2, false}, copies{1, 2, false}, true, false},
+		{"it loses the last one", copies{1, 1, false}, copies{0, 1, false}, true, false},
+		{"it didn't work before", copies{0, 1, false}, copies{0, 1, false}, false, false},
+		{"it was turned off", copies{1, 1, false}, copies{0, 0, false}, true, false},
+	} {
+		broken, starting := compare(map[string]copies{"a/b": x.before}, map[string]copies{"a/b": x.now})
+		if (broken != "") != x.broken || (starting != "") != x.starting {
+			t.Errorf("%s: broken %q, starting %q", x.name, broken, starting)
+		}
+	}
+	if b, s := compare(map[string]copies{"a/b": {1, 1, false}}, nil); b+s != "" {
+		t.Error("a deleted app isn't broken:", b, s)
 	}
 }

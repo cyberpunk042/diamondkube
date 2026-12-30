@@ -51,7 +51,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 |---|---|
 | [`runtime_test.go`](../../internal/guard/runtime_test.go) | A guard holds back when the app's definition shows that it needs the thing |
 | [`tetragon_test.go`](../../internal/guard/tetragon_test.go) | Apps share policies, one that only watches can stop nothing, and a policy that didn't load is noticed |
-| [`running_test.go`](../../internal/guard/running_test.go) | An app that someone is deleting isn't blamed on us, and a watcher that just started isn't called broken |
+| [`running_test.go`](../../internal/guard/running_test.go) | An app that someone is deleting, updating or making bigger isn't blamed on us, and a watcher that just started isn't called broken |
 
 ### Judging and watching
 
@@ -105,6 +105,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
 | [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
+| [`undo_cluster_test.go`](../../internal/guard/undo_cluster_test.go) | Undo puts every rule back, even if someone deleted one of the namespaces since |
 | [`infra_cluster_test.go`](../../internal/guard/infra_cluster_test.go) | Real databases lose a copy behind closed doors, and their operators make a new one |
 | [`mesh_cluster_test.go`](../../internal/guard/mesh_cluster_test.go) | A real Istio, in both modes: attacks from outside the mesh, and from an app in it |
 | [`egress_cluster_test.go`](../../internal/guard/egress_cluster_test.go) | One website for one app through Istio's gateway, and tries to reach another one |

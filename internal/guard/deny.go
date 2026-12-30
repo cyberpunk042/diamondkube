@@ -451,9 +451,35 @@ func celString(s string) string {
 	return string(b)
 }
 
-// running lists the apps that work now, and how often each of their pods restarted.
-func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts map[string]int32, err error) {
-	apps, restarts = map[string]bool{}, map[string]int32{}
+// copies says how many copies of an app exist, how many of them work, and whether someone is replacing
+// them with newer ones.
+type copies struct {
+	ready, all int32
+	updating   bool
+}
+
+// work says whether every copy works, and there is one.
+func (c copies) work() bool { return c.ready > 0 && c.ready >= c.all }
+
+// compare finds the first app that worked before and lost a copy since. Or else the first one that isn't
+// complete yet because someone updates it or makes it bigger. That's no sign that our rules broke it.
+func compare(before, now map[string]copies) (broken, starting string) {
+	for _, k := range slices.Sorted(maps.Keys(before)) {
+		is, exists := now[k]
+		switch {
+		case !before[k].work() || !exists || is.work():
+		case !is.updating && (is.ready == 0 || is.ready < before[k].ready):
+			return k, ""
+		case starting == "":
+			starting = k
+		}
+	}
+	return "", starting
+}
+
+// running lists the apps, and how often each of their pods restarted.
+func (c *Cluster) running(ctx context.Context) (apps map[string]copies, restarts map[string]int32, err error) {
+	apps, restarts = map[string]copies{}, map[string]int32{}
 	o := metav1.ListOptions{}
 	// An app that someone is deleting stops by itself. That's not because of our rules.
 	nss, err := c.kube.CoreV1().Namespaces().List(ctx, o)
@@ -472,7 +498,7 @@ func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts m
 		if leaving[d.Namespace] || d.DeletionTimestamp != nil {
 			continue
 		}
-		apps[d.Namespace+"/"+d.Name] = d.Status.ReadyReplicas > 0 && d.Status.ReadyReplicas >= d.Status.Replicas
+		apps[d.Namespace+"/"+d.Name] = copies{d.Status.ReadyReplicas, d.Status.Replicas, d.Status.UpdatedReplicas < d.Status.Replicas}
 	}
 	sets, err := c.kube.AppsV1().StatefulSets("").List(ctx, o)
 	if err != nil {
@@ -482,7 +508,7 @@ func (c *Cluster) running(ctx context.Context) (apps map[string]bool, restarts m
 		if leaving[s.Namespace] || s.DeletionTimestamp != nil {
 			continue
 		}
-		apps[s.Namespace+"/"+s.Name] = s.Status.ReadyReplicas > 0 && s.Status.ReadyReplicas >= s.Status.Replicas
+		apps[s.Namespace+"/"+s.Name] = copies{s.Status.ReadyReplicas, s.Status.Replicas, s.Status.UpdatedReplicas < s.Status.Replicas}
 	}
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, o)
 	if err != nil {
@@ -539,9 +565,16 @@ func starved(p corev1.Pod) (limit string, yes bool) {
 // watchFor is long enough for three failed health checks at Kubernetes' usual pace.
 const watchFor = 40 * time.Second
 
+// startWithin is how much longer new copies may take, if an app gets some while we watch.
+const startWithin = 80 * time.Second
+
 // stillWorks watches the apps after a change, and names the first one that breaks.
-func (c *Cluster) stillWorks(ctx context.Context, before map[string]bool, restarts map[string]int32) error {
-	for end := time.Now().Add(watchFor); time.Now().Before(end); {
+func (c *Cluster) stillWorks(ctx context.Context, before map[string]copies, restarts map[string]int32) error {
+	end, starting := time.Now().Add(watchFor), ""
+	for late := end.Add(startWithin); time.Now().Before(end) || starting != ""; {
+		if starting != "" && time.Now().After(late) {
+			return fmt.Errorf("%s got new copies while we watched, and they don't start. Our rules may be why", starting)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -551,13 +584,12 @@ func (c *Cluster) stillWorks(ctx context.Context, before map[string]bool, restar
 		if err != nil {
 			return fmt.Errorf("we couldn't see whether your apps still work: %w", err)
 		}
-		for _, k := range slices.Sorted(maps.Keys(before)) {
-			if ok, exists := now[k]; before[k] && exists && !ok {
-				if m := c.outOfMemory(ctx, k); m != "" {
-					return errors.New(m)
-				}
-				return fmt.Errorf("%s stopped working after the change", k)
+		var k string
+		if k, starting = compare(before, now); k != "" {
+			if m := c.outOfMemory(ctx, k); m != "" {
+				return errors.New(m)
 			}
+			return fmt.Errorf("%s stopped working after the change", k)
 		}
 		for _, k := range slices.Sorted(maps.Keys(again)) {
 			if was, known := restarts[k]; known && again[k] > was {

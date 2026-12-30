@@ -141,7 +141,7 @@ The levels build on each other, and each one has its file: separate namespaces (
 
 "Deny by default": a namespace refuses everything that isn't on its list, coming in and going out.
 
-`exits()` lists what a namespace may still connect to, each with a reason. `denyAll()` closes it. `forNewNamespaces()` has Kyverno give every future namespace the same start. And `stillWorks()` watches the apps for 40 seconds after a change, and names the first one that breaks.
+`exits()` lists what a namespace may still connect to, each with a reason. `denyAll()` closes it. `forNewNamespaces()` has Kyverno give every future namespace the same start. And `stillWorks()` watches the apps for 40 seconds after a change, and names the first one that breaks. If someone updates an app just then, it waits up to 80 seconds longer for the new copies, and doesn't raise the alarm.
 
 **Good to know**
 

@@ -192,7 +192,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	stray := slices.DeleteFunc(slices.Clone(before), func(o *unstructured.Unstructured) bool { return !isTemporary(o.GetName()) })
 	before = slices.DeleteFunc(before, func(o *unstructured.Unstructured) bool { return isTemporary(o.GetName()) })
 	way := passageFor(before, p.policies)
-	var apps map[string]bool
+	var apps map[string]copies
 	var restarts map[string]int32
 	var parts map[string]bool
 	watch := (p.Choices.denies() && !p.Choices.Trial) || p.Choices.Mesh != MeshOff
@@ -214,8 +214,8 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		staying[o.GetNamespace()] = true
 	}
 	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
-		// A namespace that we have no rules for any more may be going away.
-		if err := c.put(ctx, x); err != nil && (staying[x.GetNamespace()] || !apierrors.IsForbidden(err)) {
+		// A namespace that we have no rules for any more may be going away, or gone.
+		if err := c.put(ctx, x); err != nil && (staying[x.GetNamespace()] || !(apierrors.IsForbidden(err) || spaceGone(err))) {
 			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
 		return nil
@@ -625,7 +625,18 @@ func passageFor(from, to []*unstructured.Unstructured) passage {
 // connected until then.
 func (p passage) last(o *unstructured.Unstructured) bool { return p.closed[addsUp(o)] }
 
+// spaceGone says whether something can't be written because its namespace was deleted, or is being deleted.
+func spaceGone(err error) bool {
+	var s apierrors.APIStatus
+	if apierrors.IsNotFound(err) && errors.As(err, &s) {
+		d := s.Status().Details
+		return d != nil && d.Kind == "namespaces"
+	}
+	return apierrors.HasStatusCause(err, corev1.NamespaceTerminatingCause)
+}
+
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
+// A namespace that was deleted since then needs no rules, and mustn't keep the others from getting theirs.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	now, err := c.managed(ctx)
 	if err != nil {
@@ -633,7 +644,7 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	}
 	way := passageFor(now, before)
 	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
-		if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) { // the namespace may be going away
+		if err := c.put(ctx, x); err != nil && !apierrors.IsForbidden(err) && !spaceGone(err) {
 			return fmt.Errorf("prepare %s: %w", x.GetNamespace(), err)
 		}
 		return nil
@@ -658,7 +669,7 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 		if cur := is[key(o)]; cur != nil && asWanted(clean, cur) {
 			return nil
 		}
-		if err := c.put(ctx, clean); err != nil {
+		if err := c.put(ctx, clean); err != nil && !spaceGone(err) {
 			return fmt.Errorf("restore %s: %w", o.GetName(), err)
 		}
 		return nil
