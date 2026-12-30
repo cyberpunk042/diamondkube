@@ -35,7 +35,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 ### Starting apps, and the fixes
 
 - A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
-- Fixes can only be based on what an app did since its container last started. The wizard can't look inside apps that aren't running, such as scheduled jobs, or images without tools like `find`. Then it says so.
+- Fixes can only be based on what an app did since its container last started. For a Job or a CronJob, the wizard looks inside its newest pod that finished, while the node still keeps it. It can't look inside apps that never ran, or images without tools like `find`. Then it says so.
 - Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.
 
 ### Images and vulnerabilities
