@@ -14,7 +14,7 @@ const kc = (args, input) => {
 let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log((pass ? 'ok    ' : 'FAIL  ') + name + (pass ? '' : '\n      ' + detail)); };
 
-const deployment = (name, command) => `---
+const deployment = (name, command, dns = 'ClusterFirst') => `---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: ${name}, namespace: books}
@@ -24,6 +24,7 @@ spec:
     metadata: {labels: {app: ${name}}}
     spec:
       terminationGracePeriodSeconds: 0
+      dnsPolicy: ${dns}
       containers:
         - name: c
           image: docker.io/rancher/mirrored-library-busybox:1.38.0
@@ -50,7 +51,7 @@ apiVersion: v1
 kind: Service
 metadata: {name: ledger, namespace: books}
 spec: {selector: {app: ledger}, ports: [{port: 7070}]}
-` + deployment('ledger', 'nc -lk -p 7070 -e cat') + deployment('writer', 'while true; do sleep 1000 | nc $HOST 7070; sleep 1; done') + deployment('stranger', 'sleep 100000') + FRONT;
+` + deployment('ledger', 'nc -lk -p 7070 -e cat') + deployment('writer', 'while true; do sleep 1000 | nc $HOST 7070; sleep 1; done') + deployment('stranger', 'sleep 100000') + deployment('asker', 'sleep 100000', 'Default') + FRONT;
 const connects = async (from, want) => { // a new rule can take a moment, so wait for what should be
   for (let i = 0; i < 8; i++) {
     const got = !kc(`exec -n books deployment/${from} -- nc -z -w 2 ledger 7070`).startsWith('FAILED');
@@ -65,7 +66,7 @@ async function main() {
   const put = kc('apply -f -', BOOKS);
   if (put.includes('FAILED')) throw new Error(put);
   process.on('exit', () => { kc('delete ns books --wait=false'); kc('delete ingressclass e2e-front'); });
-  for (const d of ['ledger', 'writer', 'stranger']) kc(`rollout status -n books deployment/${d} --timeout=90s`);
+  for (const d of ['ledger', 'writer', 'stranger', 'asker']) kc(`rollout status -n books deployment/${d} --timeout=90s`);
   ok('before, a stranger can connect', await connects('stranger', true));
   const server = spawn(path.join(root, 'diamondkube'), ['-file', path.join(shots, 'diamondkube.yaml')], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => server.kill());
@@ -129,6 +130,12 @@ async function main() {
   const box = 'input[name=site][data-ns="books/Deployment/writer"]';
   await p.fill(box, '203.0.113.0/24:5432'); await p.press(box, 'Enter'); await idle();
   ok('one app gets an address outside', (await app('writer')).sites.join() === '203.0.113.0/24:5432' && !(await app('stranger')).sites, await text());
+  const blind = () => p.evaluate(() => (state.plan.network.find(n => n.namespace === 'books').blind || []).join());
+  ok('it names the app that asks its node for names', await blind() === 'asker' && /doesn’t show which those are: asker\. Allow that server for each app above, such as 10\.0\.0\.2:53/.test(await text()) && await p.locator('summary', { hasText: 'Unknown name server' }).count() === 1, await text());
+  await p.locator('details', { hasText: 'doesn’t show which those are' }).last().screenshot({ path: `${shots}/02-names.png` });
+  const server53 = 'input[name=site][data-ns="books/Deployment/asker"]';
+  await p.fill(server53, '10.0.0.2:53'); await p.press(server53, 'Enter'); await idle();
+  ok('and stops once you name the server', !await blind() && /protocol: UDP[^]{0,120}cidr: 10\.0\.0\.2\/32/.test(await p.evaluate(() => state.plan.yaml)), await text());
   await p.fill(box, '0.0.0.0/0'); await p.press(box, 'Enter'); await idle();
   ok('the whole internet isn’t an address', /large part of the whole internet/.test(await text()) && (await app('writer')).sites.length === 1, await text());
   ok('the cluster’s own namespaces stay open until you choose', await p.evaluate(() => state.plan.system.length > 0 && state.plan.system.every(s => !s.on)));
