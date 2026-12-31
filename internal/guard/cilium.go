@@ -55,6 +55,8 @@ type cilium struct {
 	wide    bool   // it takes rules for the whole cluster
 	noNames string // why it can't allow websites by name
 	pods    bool   // a range of addresses includes pods here
+	nodes   bool   // and nodes
+	always  bool   // an app that no rule is about may do nothing
 }
 
 // readCilium returns nil on a cluster without Cilium.
@@ -113,7 +115,8 @@ func (x *cilium) settings(s map[string]string) {
 	if s["enable-l7-proxy"] == "false" {
 		x.noNames = "Cilium could allow single websites by name, but the part that reads names is off here (enable-l7-proxy)."
 	}
-	x.pods = strings.Contains(s["policy-cidr-match-mode"], "pods")
+	x.pods, x.nodes = strings.Contains(s["policy-cidr-match-mode"], "pods"), strings.Contains(s["policy-cidr-match-mode"], "nodes")
+	x.always = s["enable-policy"] == "always"
 }
 
 // canRefuseOne reads from the rule's own definition whether it has the setting for that.

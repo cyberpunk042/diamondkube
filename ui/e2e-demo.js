@@ -49,6 +49,9 @@ async function main() {
   await p.click('[data-do=facet][data-i=vulnerabilities]'); await click('holes');
   ok('one app has a vulnerability that attackers use', /CVE-2021-44228/.test(await text()), await text());
 
+  await p.click('h1 [data-do=home]'); await idle(); await p.click('[data-do=asks]'); await idle(); await p.click('nav [data-do=asks][data-i=paths]'); await idle();
+  ok('it draws how an attack would go on', await p.locator('svg [data-do=pathPick]').count() > 2 && /step by step/i.test(await text()), await text());
+  await shot('0-paths');
   await p.click('h1 [data-do=home]'); await idle(); await p.click('.btn-main[data-do=step]'); await idle();
   ok('it finds the apps', /We found 10 apps/.test(await text()), await text());
   await next(); ok('Kyverno and KubeArmor are ready', /Kyverno\s+Ready/.test(await text()) && /can block on every node/.test(await text()), await text());

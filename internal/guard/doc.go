@@ -47,6 +47,9 @@
 //   - ways.go: gateways and Ingress controllers, and ways in for visitors
 //   - learn.go: listens to the network for days, see package traffic
 //   - reach.go: which app could reach what, and how dangerous each one is
+//   - verdict.go, selector.go: yes, no or "can't know", and how Calico picks apps
+//   - reach_calico.go, reach_cilium.go, reach_mesh.go: the rules that others add to Kubernetes' own
+//   - paths.go: the easiest ways from outside to what an attacker wants
 //   - rights.go: what each app may do in Kubernetes, compared with an audit log
 //   - cloud.go, cloud_aws.go, cloud_other.go: from an app into your cloud account, and what it may do there
 //   - ai.go: apps with AI in them, and what a stranger's text could make them do

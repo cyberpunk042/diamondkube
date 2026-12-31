@@ -71,6 +71,9 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`legacy_test.go`](../../internal/guard/legacy_test.go) | Which versions of Kyverno still run old policies, which of those should block, and that a warning is told once |
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
+| [`verdict_test.go`](../../internal/guard/verdict_test.go) | How Calico, Cilium, Istio and Linkerd decide, one example for each of their habits |
+| [`reach_speed_test.go`](../../internal/guard/reach_speed_test.go) | Asking about every pair of apps stays fast |
+| [`paths_test.go`](../../internal/guard/paths_test.go) | The way with the fewest holes wins, a password makes the next step easy, and each cut counts the right ones |
 | [`cloud_test.go`](../../internal/guard/cloud_test.go) | What a policy of AWS allows on everything of a kind, who may take a role, the files of three clouds, keys that never end, and that Amazon's agent stays reachable |
 | [`ai_test.go`](../../internal/guard/ai_test.go) | Which apps have AI in them, which model servers have a login, when the three dangerous things come together, and that the rule and the preview agree on what a sandbox is |
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
@@ -93,6 +96,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
 | [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502 |
+| [`cluster_test.go`](../../internal/web/cluster_test.go) | Each question of the page gets its answer from the demo's pretend cluster, all the way through the Kubernetes API |
 
 ## Examples
 
@@ -167,6 +171,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`nirmata_cluster_test.go`](../../internal/guard/nirmata_cluster_test.go) | With no Nirmata agent, step 2 says nothing. With its kind installed by a throwaway CRD and one Remediator, step 2 names it and warns while its pods are absent |
 | [`fix_cluster_test.go`](../../internal/guard/fix_cluster_test.go) | A fixed app starts and works while the rules are on. An app that needs root is root in its pod, and an ordinary user on the node |
 | [`reach_cluster_test.go`](../../internal/guard/reach_cluster_test.go) | What we say an app can reach is what it really reaches |
+| [`verdict_cluster_test.go`](../../internal/guard/verdict_cluster_test.go) | Up to a dozen sets of rules for each network and mesh, one after the other. For every pair of apps and every port, a real web request must end the way we say |
 | [`rights_cluster_test.go`](../../internal/guard/rights_cluster_test.go) | An app keeps only the permissions that the real audit log shows, and nothing else |
 | [`diamond_cluster_test.go`](../../internal/guard/diamond_cluster_test.go) | The diamond follows what really changes, and never calls something protected too early |
 | [`report_cluster_test.go`](../../internal/guard/report_cluster_test.go) | The report before and after the rules |

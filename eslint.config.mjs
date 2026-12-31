@@ -76,6 +76,8 @@ const shared = {
   rights: 'writable', accountName: 'readonly', rightsView: 'readonly', aiView: 'readonly', sandboxQuestion: 'readonly',
   // cloud.js
   cloudView: 'readonly', readExport: 'readonly',
+  // paths.js
+  pathsView: 'readonly',
   RIGHTS_ACTIONS: 'readonly', readLog: 'readonly',
   // runs.js
   RUN_STATE: 'readonly', runsAsking: 'writable', RUN_ACTIONS: 'readonly',

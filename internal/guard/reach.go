@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/netip"
@@ -53,30 +54,79 @@ type Target struct {
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
-	Ports     string `json:"ports"` // such as "8080", or "any port"
+	Ports     string `json:"ports"` // such as "8080", "any port", or "any port except 9000"
 }
 
-// podNet is what a network rule can see of an app.
-type podNet struct {
-	ns     string
-	labels labels.Set
-	ips    []netip.Addr
-	host   bool // it uses its node's network, so no rule applies to it
-	ports  []corev1.ContainerPort
-}
-
-// netRules are the cluster's ordinary network rules.
+// netRules are the rules that say who may connect. The ordinary ones of Kubernetes are here. Calico and Cilium have
+// more, and follow these too.
 type netRules struct {
-	by map[string][]networkingv1.NetworkPolicy
+	by map[string][]netPolicy
 	ns map[string]labels.Set
-	// cloudShut has the namespaces where Cilium refuses the cloud's credentials for us.
-	cloudShut map[string]bool
+	// own is set if the cluster's network has rules of its own.
+	own networkRules
+	// mesh has the rules of a service mesh.
+	mesh *meshRules
+	// In Cilium, a range of addresses doesn't mean pods or nodes.
+	noPods, noNodes bool
+	// guessed has the apps where a rule couldn't be worked out completely.
+	guessed map[string]bool
+	// What doesn't change between two questions is only worked out once.
+	parsed map[*metav1.LabelSelector]labels.Selector
+	named  applied[wire] // the ports that rules mention, by app
+}
+
+// netPolicy is an ordinary network rule, with its selector read once.
+type netPolicy struct {
+	networkingv1.NetworkPolicy
+	pods    labels.Selector
+	in, out bool
+}
+
+// newPolicy reads one.
+func newPolicy(p networkingv1.NetworkPolicy) netPolicy {
+	pods, err := metav1.LabelSelectorAsSelector(&p.Spec.PodSelector)
+	if err != nil {
+		pods = labels.Nothing()
+	}
+	return netPolicy{p, pods, slices.Contains(p.Spec.PolicyTypes, networkingv1.PolicyTypeIngress), slices.Contains(p.Spec.PolicyTypes, networkingv1.PolicyTypeEgress)}
+}
+
+// about tells whether it limits an app in one direction.
+func (p netPolicy) about(x *podNet, out bool) bool {
+	return (out && p.out || !out && p.in) && p.pods.Matches(x.labels)
 }
 
 // matches tells whether a selector picks these labels. One that can't be read picks nothing.
-func matches(s *metav1.LabelSelector, l labels.Set) bool {
-	x, err := metav1.LabelSelectorAsSelector(s)
-	return err == nil && x.Matches(l)
+func (r *netRules) matches(s *metav1.LabelSelector, l labels.Set) bool {
+	x := r.parsed[s]
+	if x == nil {
+		var err error
+		if x, err = metav1.LabelSelectorAsSelector(s); err != nil {
+			x = labels.Nothing()
+		}
+		if r.parsed == nil {
+			r.parsed = map[*metav1.LabelSelector]labels.Selector{}
+		}
+		r.parsed[s] = x
+	}
+	return x.Matches(l)
+}
+
+// mentioned are the ports that the rules about an app mention.
+func (r *netRules) mentioned(x *podNet, out bool) []wire {
+	k := side{x, out}
+	l, ok := r.named[k]
+	if !ok {
+		if r.named == nil {
+			r.named = applied[wire]{}
+		}
+		l = r.rules().ports(x, out)
+		if r.mesh != nil && !out {
+			l = append(l, r.mesh.ports(x)...)
+		}
+		r.named[k] = l
+	}
+	return l
 }
 
 // inBlock tells whether an address is in a rule's range, and not in one of its holes.
@@ -90,10 +140,10 @@ func inBlock(b *networkingv1.IPBlock, ip netip.Addr) bool {
 
 // peer tells whether a rule means this app. A range of addresses counts for apps too. Some network
 // plugins leave them out, but then an attacker reaches less than we say, not more.
-func (r *netRules) peer(ps []networkingv1.NetworkPolicyPeer, home string, x podNet) bool {
+func (r *netRules) peer(ps []networkingv1.NetworkPolicyPeer, home string, x *podNet) bool {
 	return len(ps) == 0 || slices.ContainsFunc(ps, func(p networkingv1.NetworkPolicyPeer) bool {
 		if p.IPBlock != nil {
-			return slices.ContainsFunc(x.ips, func(ip netip.Addr) bool { return inBlock(p.IPBlock, ip) })
+			return (x.ns == "" || x.host && !r.noNodes || !x.host && !r.noPods) && slices.ContainsFunc(x.ips, func(ip netip.Addr) bool { return inBlock(p.IPBlock, ip) })
 		}
 		if x.host || x.ns == "" { // an address outside, or an app that goes by its node's address
 			return false
@@ -102,16 +152,17 @@ func (r *netRules) peer(ps []networkingv1.NetworkPolicyPeer, home string, x podN
 			if x.ns != home {
 				return false
 			}
-		} else if !matches(p.NamespaceSelector, r.ns[x.ns]) {
+		} else if !r.matches(p.NamespaceSelector, r.ns[x.ns]) {
 			return false
 		}
-		return p.PodSelector == nil || matches(p.PodSelector, x.labels)
+		return p.PodSelector == nil || r.matches(p.PodSelector, x.labels)
 	})
 }
 
 // portIn tells whether a rule's list of ports has this one. No list means every port, and a name means
 // whatever the pod calls that.
-func portIn(ps []networkingv1.NetworkPolicyPort, x podNet, protocol corev1.Protocol, port int32) bool {
+func portIn(ps []networkingv1.NetworkPolicyPort, x *podNet, w wire) bool {
+	protocol, port := w.protocol, w.port
 	return len(ps) == 0 || slices.ContainsFunc(ps, func(p networkingv1.NetworkPolicyPort) bool {
 		if p.Protocol != nil && *p.Protocol != protocol || p.Protocol == nil && protocol != corev1.ProtocolTCP {
 			return false
@@ -120,9 +171,7 @@ func portIn(ps []networkingv1.NetworkPolicyPort, x podNet, protocol corev1.Proto
 		case p.Port == nil:
 			return true
 		case p.Port.Type == intstr.String:
-			return slices.ContainsFunc(x.ports, func(c corev1.ContainerPort) bool {
-				return c.Name == p.Port.StrVal && c.ContainerPort == port && (c.Protocol == protocol || c.Protocol == "" && protocol == corev1.ProtocolTCP)
-			})
+			return x.calls(p.Port.StrVal, w)
 		case p.EndPort != nil:
 			return port >= p.Port.IntVal && port <= *p.EndPort
 		}
@@ -130,134 +179,181 @@ func portIn(ps []networkingv1.NetworkPolicyPort, x podNet, protocol corev1.Proto
 	})
 }
 
-// out tells whether an app may open this connection, and in whether the other side takes it.
-// With no rule about an app, everything is allowed.
-func (r *netRules) out(from, to podNet, protocol corev1.Protocol, port int32) bool {
-	if from.host {
-		return true
+// limits tells whether an ordinary rule is about an app in one direction, and whether one allows this connection.
+func (r *netRules) limits(x, other *podNet, w wire, out bool) (limited, allowed bool) {
+	to := x
+	if out {
+		to = other
 	}
-	limited := false
-	for _, p := range r.by[from.ns] {
-		if !slices.Contains(p.Spec.PolicyTypes, networkingv1.PolicyTypeEgress) || !matches(&p.Spec.PodSelector, from.labels) {
+	for _, p := range r.by[x.ns] {
+		if !p.about(x, out) {
 			continue
 		}
 		limited = true
-		if slices.ContainsFunc(p.Spec.Egress, func(e networkingv1.NetworkPolicyEgressRule) bool {
-			return r.peer(e.To, p.Namespace, to) && portIn(e.Ports, to, protocol, port)
+		if out && slices.ContainsFunc(p.Spec.Egress, func(e networkingv1.NetworkPolicyEgressRule) bool {
+			return r.peer(e.To, p.Namespace, other) && portIn(e.Ports, to, w)
+		}) || !out && slices.ContainsFunc(p.Spec.Ingress, func(e networkingv1.NetworkPolicyIngressRule) bool {
+			return r.peer(e.From, p.Namespace, other) && portIn(e.Ports, to, w)
 		}) {
-			return true
+			return true, true
 		}
 	}
-	return !limited
+	return limited, false
 }
 
-// in tells whether the receiving side lets a connection in. Without any rule for a pod, everything may.
-// Once there is one, only what some rule allows.
-func (r *netRules) in(from, to podNet, protocol corev1.Protocol, port int32) bool {
-	if to.host || from.host {
-		return true // a node may always connect to its own pods
+// kubeRules are Kubernetes' own rules, on a network that has no others.
+type kubeRules struct{ *netRules }
+
+func (k kubeRules) out(from, to *podNet, w wire) verdict {
+	limited, allowed := k.limits(from, to, w, true)
+	return says(from.host || !limited || allowed) // no rule holds on the node's network
+}
+
+func (k kubeRules) in(from, to *podNet, w wire) verdict {
+	limited, allowed := k.limits(to, from, w, false)
+	return says(to.host || from.host || !limited || allowed) // a node may always connect to its own pods
+}
+
+// rules are the ones that this cluster's network follows.
+func (r *netRules) rules() networkRules {
+	if r.own != nil {
+		return r.own
 	}
-	limited := false
-	for _, p := range r.by[to.ns] {
-		if !slices.Contains(p.Spec.PolicyTypes, networkingv1.PolicyTypeIngress) || !matches(&p.Spec.PodSelector, to.labels) {
-			continue
-		}
-		limited = true
-		if slices.ContainsFunc(p.Spec.Ingress, func(e networkingv1.NetworkPolicyIngressRule) bool {
-			return r.peer(e.From, p.Namespace, from) && portIn(e.Ports, to, protocol, port)
-		}) {
-			return true
-		}
+	return kubeRules{r}
+}
+
+// connects tells whether one app can connect to another: the network on both sides must agree, and then the mesh.
+func (r *netRules) connects(from, to *podNet, w wire) verdict {
+	n := r.rules()
+	if r.mesh == nil || w.protocol != corev1.ProtocolTCP {
+		return both(n, from, to, w)
 	}
-	return !limited
+	return anyOf(viaMesh(from, to, w.port), func(way callVia) verdict {
+		seen := wire{w.protocol, way.port}
+		if v := both(n, from, to, seen); v != no {
+			return min(v, r.mesh.takes(from, to, w, way.proven))
+		}
+		return no
+	})
+}
+
+// both asks the network at the two ends. If the first says no, the second doesn't matter.
+func both(n networkRules, from, to *podNet, w wire) verdict {
+	v := n.in(from, to, w)
+	if v != no {
+		v = min(v, n.out(from, to, w))
+	}
+	return v
 }
 
 // anyPort stands for all the ports that no app or rule mentions.
 const anyPort = 47123
 
-// ports says on which ports one app can connect to another, or returns "".
-func (r *netRules) ports(from, to podNet) string {
-	open := func(protocol corev1.Protocol, port int32) bool {
-		return r.out(from, to, protocol, port) && r.in(from, to, protocol, port)
+// between says on which ports one app can connect to another, or returns "".
+func (r *netRules) between(from, to *podNet) string {
+	open := func(w wire) bool {
+		v := r.connects(from, to, w)
+		if v == maybe {
+			r.guessed[from.id] = true
+		}
+		return v != no
 	}
-	if open(corev1.ProtocolTCP, anyPort) {
+	rest := open(wire{corev1.ProtocolTCP, anyPort})
+	if rest && r.own == nil && r.mesh == nil { // Kubernetes' own rules can't refuse a single port
 		return "any port"
 	}
-	type one struct {
-		protocol corev1.Protocol
-		port     int32
-	}
-	var try []one
+	var try []wire
 	for _, c := range to.ports {
-		p := c.Protocol
-		if p == "" {
-			p = corev1.ProtocolTCP
-		}
-		try = append(try, one{p, c.ContainerPort})
+		try = append(try, wire{cmp.Or(c.Protocol, corev1.ProtocolTCP), c.ContainerPort})
 	}
 	// Apps don't have to name their ports, so also try the ones that rules mention.
-	for _, l := range [][]networkingv1.NetworkPolicy{r.by[from.ns], r.by[to.ns]} {
-		for _, p := range l {
-			var all []networkingv1.NetworkPolicyPort
-			for _, e := range p.Spec.Egress {
-				all = append(all, e.Ports...)
-			}
-			for _, e := range p.Spec.Ingress {
-				all = append(all, e.Ports...)
-			}
-			for _, x := range all {
-				if x.Port != nil && x.Port.Type == intstr.Int {
-					protocol := corev1.ProtocolTCP
-					if x.Protocol != nil {
-						protocol = *x.Protocol
-					}
-					try = append(try, one{protocol, x.Port.IntVal})
-				}
-			}
-		}
-	}
-	slices.SortFunc(try, func(a, b one) int { return int(a.port) - int(b.port) })
-	var out []string
-	for _, x := range try {
-		if !open(x.protocol, x.port) {
+	try = append(append(try, r.mentioned(from, true)...), r.mentioned(to, false)...)
+	slices.SortFunc(try, func(a, b wire) int { return cmp.Or(cmp.Compare(a.port, b.port), cmp.Compare(a.protocol, b.protocol)) })
+	var some, shut []string
+	for _, w := range slices.Compact(try) {
+		// These two are the mesh's own doors. Behind them it asks about the real port, which is also on the list.
+		if to.mesh != "" && (w.port == tunnelPort || w.port == linkerdPort) {
 			continue
 		}
-		s := strconv.Itoa(int(x.port))
-		if x.protocol != corev1.ProtocolTCP {
-			s += " (" + string(x.protocol) + ")"
+		s := strconv.Itoa(int(w.port))
+		if w.protocol != corev1.ProtocolTCP {
+			s += " (" + string(w.protocol) + ")"
 		}
-		if !slices.Contains(out, s) {
-			out = append(out, s)
+		if open(w) {
+			some = append(some, s)
+		} else {
+			shut = append(shut, s)
 		}
 	}
-	return strings.Join(out, ", ")
+	switch {
+	case !rest:
+		return strings.Join(some, ", ")
+	case len(shut) > 0:
+		return "any port except " + strings.Join(shut, ", ")
+	}
+	return "any port"
+}
+
+func (k kubeRules) ports(x *podNet, out bool) []wire { return k.netRules.ports(x, out) }
+
+// ports are the ones that ordinary rules about an app mention.
+func (r *netRules) ports(x *podNet, out bool) (l []wire) {
+	for _, p := range r.by[x.ns] {
+		if !p.about(x, out) {
+			continue
+		}
+		var all []networkingv1.NetworkPolicyPort
+		for _, e := range p.Spec.Egress {
+			if out {
+				all = append(all, e.Ports...)
+			}
+		}
+		for _, e := range p.Spec.Ingress {
+			if !out {
+				all = append(all, e.Ports...)
+			}
+		}
+		for _, x := range all {
+			if x.Port != nil && x.Port.Type == intstr.Int {
+				w := wire{corev1.ProtocolTCP, x.Port.IntVal}
+				if x.Protocol != nil {
+					w.protocol = *x.Protocol
+				}
+				l = append(l, w)
+			}
+		}
+	}
+	return l
+}
+
+func (k kubeRules) outside(from *podNet) bool { return k.netRules.outside(from) }
+
+// outside tells whether an ordinary rule lets an app connect to some addresses on the internet.
+func (r *netRules) outside(from *podNet) bool {
+	return slices.ContainsFunc(r.by[from.ns], func(p netPolicy) bool {
+		return p.about(from, true) && slices.ContainsFunc(p.Spec.Egress, func(e networkingv1.NetworkPolicyEgressRule) bool {
+			return slices.ContainsFunc(e.To, func(x networkingv1.NetworkPolicyPeer) bool { return x.IPBlock != nil && isPublic(x.IPBlock.CIDR) })
+		})
+	})
 }
 
 // internet says how much outside the cluster an app may connect to.
-func (r *netRules) internet(from podNet) string {
-	public := podNet{ips: []netip.Addr{netip.MustParseAddr("1.1.1.1")}}
-	if r.out(from, public, corev1.ProtocolTCP, anyPort) || r.out(from, public, corev1.ProtocolTCP, 443) && r.out(from, public, corev1.ProtocolTCP, 80) {
+func (r *netRules) internet(from *podNet) string {
+	public := &podNet{ips: []netip.Addr{netip.MustParseAddr("1.1.1.1")}}
+	out := func(port int32) bool { return r.rules().out(from, public, wire{corev1.ProtocolTCP, port}) == yes }
+	switch {
+	case out(anyPort), out(443) && out(80):
 		return "all"
-	}
-	some := r.out(from, public, corev1.ProtocolTCP, 443)
-	for _, p := range r.by[from.ns] {
-		if !matches(&p.Spec.PodSelector, from.labels) {
-			continue
-		}
-		for _, e := range p.Spec.Egress {
-			some = some || slices.ContainsFunc(e.To, func(x networkingv1.NetworkPolicyPeer) bool {
-				if x.IPBlock == nil {
-					return false
-				}
-				c, err := netip.ParsePrefix(x.IPBlock.CIDR)
-				return err == nil && !c.Addr().IsPrivate() && !c.Addr().IsLinkLocalUnicast()
-			})
-		}
-	}
-	if some {
+	case out(443), r.rules().outside(from):
 		return "some"
 	}
 	return "none"
+}
+
+// cloud tells whether an app can ask for the credentials of its node.
+func (r *netRules) cloud(from *podNet) bool {
+	at := &podNet{ips: []netip.Addr{netip.MustParseAddr(cloudAddress)}}
+	return r.rules().out(from, at, wire{corev1.ProtocolTCP, 80}) != no
 }
 
 // power is a permission in Kubernetes that gives an attacker more than the app itself.
@@ -440,19 +536,35 @@ var helping = map[string]string{
 const firstTargets = 15
 
 // Reaches works that out for every app. It only reads.
-func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) { return c.reaches(ctx, "") }
+func (c *Cluster) Reaches(ctx context.Context) ([]Reach, error) {
+	s, err := c.survey(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	return s.all, nil
+}
 
 // ReachOf returns every app that one app can connect to.
 func (c *Cluster) ReachOf(ctx context.Context, app string) ([]Target, error) {
-	l, err := c.reaches(ctx, app)
-	if err != nil || len(l) == 0 {
+	s, err := c.survey(ctx, app)
+	if err != nil || len(s.all) == 0 {
 		return []Target{}, err
 	}
-	return l[0].Apps, nil
+	return s.all[0].Apps, nil
 }
 
-// reaches works it out for one app completely, or for all of them in short.
-func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
+// survey is everything we worked out about who reaches what.
+type survey struct {
+	ws    []Workload
+	net   *Network
+	rules *netRules
+	nets  []*podNet // in the order of ws
+	all   []Reach
+	next  [][]int32 // the apps that each app can connect to, by their place in ws
+}
+
+// survey works it out for one app completely, or for all of them in short.
+func (c *Cluster) survey(ctx context.Context, only string) (*survey, error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, err
@@ -478,19 +590,19 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
 	}
-	nets, in := make([]podNet, len(ws)), bySpace(pods.Items)
+	nets, in := make([]*podNet, len(ws)), bySpace(pods.Items)
 	for i, w := range ws {
 		if nets[i], err = netOf(w, in[w.Namespace]); err != nil {
 			return nil, err
 		}
 	}
-	out, from := []Reach{}, make([]int, len(ws))
+	out, from, next := []Reach{}, make([]int, len(ws)), make([][]int32, len(ws))
 	for i, w := range ws {
 		if only != "" && only != w.id() {
 			continue
 		}
 		x := Reach{Namespace: w.Namespace, Kind: w.Kind, Name: w.Name, Outside: n.outsideOf(w), Helps: []string{}, Stops: append([]string{}, stops[i]...),
-			Secrets: secretsOf(w), Apps: []Target{}, Of: len(ws) - 1, AnyPort: true, Kubernetes: []string{}, Token: g.token(w), Unsure: append([]string{}, unsure(w.Namespace)...)}
+			Secrets: secretsOf(w), Apps: []Target{}, Of: len(ws) - 1, AnyPort: true, Kubernetes: []string{}, Token: g.token(w)}
 		bad, err := breaks(w)
 		if err != nil {
 			return nil, err
@@ -509,9 +621,10 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 			if i == j {
 				continue
 			}
-			if p := r.ports(nets[i], nets[j]); p != "" {
+			if p := r.between(nets[i], nets[j]); p != "" {
 				x.Count++
 				from[j]++
+				next[i] = append(next[i], int32(j))
 				x.AnyPort = x.AnyPort && p == "any port"
 				if only != "" || x.Count <= firstTargets {
 					x.Apps = append(x.Apps, Target{ws[j].Namespace, ws[j].Kind, ws[j].Name, p})
@@ -519,8 +632,10 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 			}
 		}
 		x.Internet = r.internet(nets[i])
-		cloud := podNet{ips: []netip.Addr{netip.MustParseAddr(cloudAddress)}}
-		x.Cloud = r.out(nets[i], cloud, corev1.ProtocolTCP, 80) && (nets[i].host || !r.cloudShut[w.Namespace])
+		x.Cloud = r.cloud(nets[i])
+		if x.Unsure = append([]string{}, unsure...); r.guessed[w.id()] {
+			x.Unsure = append([]string{"Some rules ask for more than the cluster shows, such as the path of a request. We counted those as open, so it may reach less than this."}, x.Unsure...)
+		}
 		out = append(out, x)
 	}
 	if only == "" {
@@ -528,7 +643,7 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 			out[i].From = from[i]
 		}
 	}
-	return out, nil
+	return &survey{ws, n, r, nets, out, next}, nil
 }
 
 // bySpace sorts pods by their namespace, so that nobody has to look through all of them for each app.
@@ -541,12 +656,12 @@ func bySpace(pods []corev1.Pod) map[string][]corev1.Pod {
 }
 
 // netOf collects what network rules look at: an app's labels, ports, and the addresses of its pods.
-func netOf(w Workload, pods []corev1.Pod) (podNet, error) {
+func netOf(w Workload, pods []corev1.Pod) (*podNet, error) {
 	var spec corev1.PodSpec
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(w.Full()["spec"].(map[string]any), &spec); err != nil {
-		return podNet{}, fmt.Errorf("read %s: %w", w.Name, err)
+		return nil, fmt.Errorf("read %s: %w", w.Name, err)
 	}
-	x := podNet{ns: w.Namespace, labels: w.Labels, host: spec.HostNetwork}
+	x := &podNet{id: w.id(), ns: w.Namespace, labels: w.Labels, host: spec.HostNetwork, account: account(w), notes: w.Annotations}
 	for _, c := range spec.Containers {
 		x.ports = append(x.ports, c.Ports...)
 	}
@@ -558,6 +673,15 @@ func netOf(w Workload, pods []corev1.Pod) (podNet, error) {
 		if p.Namespace != w.Namespace || !mine.Matches(labels.Set(p.Labels)) {
 			continue
 		}
+		switch {
+		case x.host:
+		case inLinkerd(&p):
+			x.mesh, x.fallback = linked, startedWith(&p)
+		case p.Annotations["ambient.istio.io/redirection"] == "enabled":
+			x.mesh = ambient
+		case inMesh(&p):
+			x.mesh = sidecar
+		}
 		for _, a := range p.Status.PodIPs {
 			if ip, err := netip.ParseAddr(a.IP); err == nil {
 				x.ips = append(x.ips, ip)
@@ -567,9 +691,9 @@ func netOf(w Workload, pods []corev1.Pod) (podNet, error) {
 	return x, nil
 }
 
-// netRules reads the network rules, and says for each namespace what it couldn't take into account.
-func (c *Cluster) netRules(ctx context.Context) (*netRules, func(ns string) []string, error) {
-	r := &netRules{by: map[string][]networkingv1.NetworkPolicy{}, ns: map[string]labels.Set{}, cloudShut: map[string]bool{}}
+// netRules reads every rule about connections, and says what stays uncertain about all of it.
+func (c *Cluster) netRules(ctx context.Context) (*netRules, []string, error) {
+	r := &netRules{by: map[string][]netPolicy{}, ns: map[string]labels.Set{}, guessed: map[string]bool{}}
 	nss, err := c.kube.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list namespaces: %w", err)
@@ -577,68 +701,59 @@ func (c *Cluster) netRules(ctx context.Context) (*netRules, func(ns string) []st
 	for _, x := range nss.Items {
 		r.ns[x.Name] = x.Labels
 	}
-	all := []string{"This is worked out from the rules. Only the wizard's test of real connections shows whether this cluster's network follows them."}
-	if x, err := c.readCilium(ctx); err != nil {
+	unsure := []string{"This is worked out from the rules. Only the wizard's test of real connections shows whether this cluster's network follows them."}
+	if r.mesh, err = c.meshRules(ctx); err != nil {
+		return nil, nil, err
+	}
+	x, err := c.readCilium(ctx)
+	if err != nil {
 		return nil, nil, err
 	} else if x != nil && x.off != "" { // then everything is open
-		all = []string{x.off + " So we counted no network rules."}
-		return r, func(string) []string { return all }, nil
+		return r, []string{x.off + " So we counted no network rules."}, nil
 	}
 	l, err := c.kube.NetworkingV1().NetworkPolicies("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("list network policies: %w", err)
 	}
 	for _, p := range l.Items {
-		r.by[p.Namespace] = append(r.by[p.Namespace], p)
+		r.by[p.Namespace] = append(r.by[p.Namespace], newPolicy(p))
 	}
-	by, once := map[string][]string{}, map[string]bool{}
-	note := func(ns, text string) {
-		if !once[ns+text] {
-			once[ns+text] = true
-			by[ns] = append(by[ns], text)
+	if x != nil {
+		r.noPods, r.noNodes = !x.pods, !x.nodes
+		if r.own, err = c.readCiliumRules(ctx, r, x); err != nil {
+			return nil, nil, err
 		}
-	}
-	const (
-		calico = "Calico's own rules also apply, and aren't counted here. It may reach more or less than this."
-		cilium = "Cilium's own rules also apply, and aren't counted here. It may reach more or less than this."
-	)
-	if _, err := c.each(ctx, ciliumGVR, func(o unstructured.Unstructured) {
-		switch {
-		case !ours(&o):
-			note(o.GetNamespace(), cilium)
-		case o.GetName() == cloudPolicy:
-			r.cloudShut[o.GetNamespace()] = true
-		case o.GetName() == sitesPolicy:
-			note(o.GetNamespace(), "It may also connect to the websites that you allowed by name.")
-		case strings.HasPrefix(o.GetName(), appPrefix):
-			note(o.GetNamespace(), "Some apps here may also connect to Kubernetes itself, or to websites that you allowed for them.")
-		case o.GetName() == reachPolicy:
-			note(o.GetNamespace(), "It may also connect to Kubernetes itself, and to apps on their node's network that it needs.")
-		}
-	}); err != nil {
+	} else if own, err := c.readCalico(ctx, r); err != nil {
 		return nil, nil, err
+	} else if own != nil {
+		r.own = own
 	}
-	kinds := map[schema.GroupVersionResource]string{ciliumWideGVR: cilium}
-	for _, k := range []string{calicoGVR.Resource, networkGVR.Resource} { // for the whole cluster, and for a namespace
-		if gvr, ok := c.calicoReads(k); ok {
-			kinds[gvr] = calico
-		}
-	}
-	for gvr, text := range kinds {
-		if _, err := c.each(ctx, gvr, func(o unstructured.Unstructured) {
-			if _, forNodes, _ := unstructured.NestedMap(o.Object, "spec", "nodeSelector"); !ours(&o) && !calicoOwn(o) && !forNodes {
-				note(o.GetNamespace(), text)
+	for _, kind := range []string{"clusternetworkpolicies", "adminnetworkpolicies", "baselineadminnetworkpolicies"} {
+		for _, version := range []string{"v1", "v1beta1", "v1alpha2", "v1alpha1"} {
+			some := false
+			if served, err := c.each(ctx, schema.GroupVersionResource{Group: "policy.networking.k8s.io", Version: version, Resource: kind}, func(unstructured.Unstructured) { some = true }); err != nil {
+				return nil, nil, err
+			} else if some {
+				unsure = append(unsure, "This cluster also has network rules for administrators ("+kind+"). Those aren't counted here, so it may reach more or less than this.")
+			} else if !served {
+				continue
 			}
-		}); err != nil {
-			return nil, nil, err
+			break
 		}
 	}
-	for _, gvr := range []schema.GroupVersionResource{accessGVR, serverGVR} {
-		if _, err := c.each(ctx, gvr, func(o unstructured.Unstructured) {
-			note("", "The service mesh also limits who may call. That isn't counted here, so it may reach less than this.")
-		}); err != nil {
-			return nil, nil, err
-		}
+	return r, unsure, nil
+}
+
+// meshRules reads the service mesh's rules, or returns nil if there's no mesh.
+func (c *Cluster) meshRules(ctx context.Context) (*meshRules, error) {
+	if !c.serves(accessGVR) && !c.serves(serverGVR) {
+		return nil, nil
 	}
-	return r, func(ns string) []string { return slices.Concat(by[""], by[ns], all) }, nil
+	root := "istio-system"
+	if m, err := c.istioNow(ctx); err != nil {
+		return nil, err
+	} else if m != nil {
+		root = m.root
+	}
+	return c.readMesh(ctx, root)
 }

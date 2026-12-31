@@ -1,0 +1,77 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cyberpunk042/diamondkube/internal/guard"
+	"github.com/cyberpunk042/diamondkube/internal/play"
+)
+
+// clusterHandler builds the routes on the pretend cluster of the demo. It speaks the Kubernetes API, so the whole
+// way from the page to the cluster is the real one.
+func clusterHandler(t *testing.T) *Server {
+	t.Helper()
+	c, err := play.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := httptest.NewServer(c)
+	t.Cleanup(api.Close)
+	file := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(file, play.Kubeconfig(api.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := testHandler(t)
+	s.kubeconfig = file
+	if s.cluster, err = guard.Connect(file, ""); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Every question of the page gets an answer about this cluster, and none about what isn't there.
+func TestQuestionsReachTheCluster(t *testing.T) {
+	h := clusterHandler(t).routes()
+	for path, part := range map[string]string{
+		"/api/diamond":         `"facets"`,
+		"/api/overview":        `"workloads":10`,
+		"/api/vulnerabilities": `CVE-2021-44228`,
+		"/api/refused":         `[`,
+		"/api/reach":           `"name":"storefront"`,
+		"/api/reach-of?app=frontend/Deployment/storefront": `checkout-api`,
+		"/api/paths": `"prize":"data"`,
+		"/api/paths?from=payments/Deployment/checkout-api": `The attacker is in here already.`,
+		"/api/ai":      `"apps"`,
+		"/api/rights":  `product-search`,
+		"/api/cloud":   `[`,
+		"/api/retired": `{`,
+	} {
+		rec := do(t, h, http.MethodGet, path, "", "test-token")
+		want(t, rec, http.StatusOK)
+		if !strings.Contains(rec.Body.String(), part) {
+			t.Errorf("%s says nothing about %s: %.300s", path, part, rec.Body)
+		}
+	}
+}
+
+// A file that someone picked by mistake is their mistake, and not the cluster's.
+func TestWrongFilesAre400(t *testing.T) {
+	h := clusterHandler(t).routes()
+	for _, path := range []string{"/api/cloud-export", "/api/rights-audit"} {
+		want(t, do(t, h, http.MethodPost, path, `{"not": "it"}`, "test-token"), http.StatusBadRequest)
+	}
+}
+
+// The preview is worked out from what the cluster has.
+func TestPlanShowsTheCluster(t *testing.T) {
+	rec := do(t, clusterHandler(t).routes(), http.MethodPost, "/api/plan", `{"profile":"Production","strictness":"Enforce"}`, "test-token")
+	want(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), "storefront") {
+		t.Errorf("no app in it: %.300s", rec.Body)
+	}
+}

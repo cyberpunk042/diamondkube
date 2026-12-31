@@ -91,7 +91,7 @@ func usesPodIdentity(p corev1.Pod) bool {
 }
 
 // cloudFacts reads the cluster. It asks nothing of the cloud.
-func (c *Cluster) cloudFacts(ctx context.Context) (*cloudFacts, error) {
+func (c *Cluster) cloudFacts(ctx context.Context, reach []Reach) (*cloudFacts, error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, err
@@ -134,10 +134,6 @@ func (c *Cluster) cloudFacts(ctx context.Context) (*cloudFacts, error) {
 		if json.Unmarshal(b, &x) == nil {
 			f.issuer = strings.TrimPrefix(x.Issuer, "https://")
 		}
-	}
-	reach, err := c.Reaches(ctx)
-	if err != nil {
-		return nil, err
 	}
 	for _, r := range reach {
 		f.reach[r.Namespace+"/"+r.Kind+"/"+r.Name] = r.Cloud
@@ -316,7 +312,11 @@ func (c *Cluster) Cloud(ctx context.Context, export io.Reader) (*Cloud, error) {
 			return nil, err
 		}
 	}
-	f, err := c.cloudFacts(ctx)
+	reach, err := c.Reaches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f, err := c.cloudFacts(ctx, reach)
 	if err != nil {
 		return nil, err
 	}

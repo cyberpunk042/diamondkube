@@ -86,7 +86,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | Job | Minutes | What it does |
 |---|---|---|
 | `apps` | 8 | A rule for each app, and then the cluster's own namespaces: closed, everything restarted, and still working |
-| `cilium` | 10 | Websites by name, changes that never open a closed cluster, and the wizard |
+| `cilium` | 10 | Websites by name, changes that never open a closed cluster, the wizard, and whether what we say about connections is what happens |
 | `calico` | 12 | A trial that refuses nothing, then one rule for the whole cluster, and the wizard |
 | `linkerd` | 12 | The same questions for Linkerd, with its own kind of rules |
 | `databases` | 9 | Real PostgreSQL, RabbitMQ and Kafka: closed app by app, and still able to replace a lost copy |
@@ -213,11 +213,11 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
 | `tetragon` | `TestKyvernoCommand`, `TestFixes`, `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
 | `apps` | `TestKyvernoCommand`, `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
-| `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed` | `e2e` |
-| `calico` | `TestKyvernoCommand`, `TestCalicoOnTheCluster`, `TestChangesStayClosed` | `e2e` |
-| `linkerd` | `TestKyvernoCommand`, `TestLinkerdOnTheCluster` | |
+| `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster` | `e2e` |
+| `calico` | `TestKyvernoCommand`, `TestCalicoOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster` | `e2e` |
+| `linkerd` | `TestKyvernoCommand`, `TestLinkerdOnTheCluster`, `TestVerdictsOnTheCluster` | |
 | `databases` | `TestKyvernoCommand`, `TestDatabasesOnTheCluster` | `e2e-infra` |
-| `istio` | `TestKyvernoCommand`, `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
+| `istio` | `TestKyvernoCommand`, `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |
 | `egress` | `TestKyvernoCommand`, `TestEgressOnTheCluster` | |
 | `visitors` | `TestKyvernoCommand`, `TestWaysOnTheCluster` | |
 | `learn` | `TestKyvernoCommand` | `e2e-learn` |

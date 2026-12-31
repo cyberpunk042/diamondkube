@@ -27,7 +27,7 @@ jobs:
         with:
           args: --timeout 10m ./...
           version: v2.16.0
-      # Coverage floors: measured 2026-12-30 (root 14.6%, guard 47.1%, web 47.7%,
+      # Coverage floors: measured 2026-12-31 (root 14.6%, guard 47.8%, web 52.8%,
       # play 74.7%, alert 84.6%, assist 88.6%, traffic 88.8%). Ratchets, not
       # targets: a drop below means a test was lost. cmd/demo and
       # internal/traffic/hubble are excluded: generated or browser-only code.
@@ -53,7 +53,7 @@ jobs:
           }
           check 'github.com/cyberpunk042/diamondkube/main.go' 15.0
           check 'github.com/cyberpunk042/diamondkube/internal/guard/' 46.0
-          check 'github.com/cyberpunk042/diamondkube/internal/web/' 47.0
+          check 'github.com/cyberpunk042/diamondkube/internal/web/' 52.0
           check 'github.com/cyberpunk042/diamondkube/internal/play/' 74.0
           check 'github.com/cyberpunk042/diamondkube/internal/alert/' 84.0
           check 'github.com/cyberpunk042/diamondkube/internal/assist/' 89.0
@@ -604,6 +604,8 @@ jobs:
           demo/istio.sh ${{ matrix.mode }}
       - name: Turn the rules on, restart apps behind them, and attack them
         run: DIAMONDKUBE_TEST_ISTIO=${{ matrix.mode }} DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 18m -v -run 'TestIstioOnTheCluster|TestChangesStayClosed/calls' ./internal/guard/
+      - name: Compare what we say about connections with real ones
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Close Istio's own namespace, and restart it
         run: DIAMONDKUBE_TEST_SYSTEM=istio-system DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
@@ -638,6 +640,8 @@ jobs:
           demo/linkerd.sh
       - name: Turn the rules on, restart apps behind them, and attack them
         run: DIAMONDKUBE_TEST_LINKERD=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 22m -v -run TestLinkerdOnTheCluster ./internal/guard/
+      - name: Compare what we say about connections with real ones
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Show what went wrong
         if: failure()
         run: |
@@ -699,6 +703,8 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Turn the limits on, and attack them
         run: DIAMONDKUBE_TEST_CILIUM=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCiliumOnTheCluster|TestChangesStayClosed' ./internal/guard/
+      - name: Compare what we say about connections with real ones
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -732,6 +738,8 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Try the limits out, turn them on, and attack them
         run: DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCalicoOnTheCluster|TestChangesStayClosed' ./internal/guard/
+      - name: Compare what we say about connections with real ones
+        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

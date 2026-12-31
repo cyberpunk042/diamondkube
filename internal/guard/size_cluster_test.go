@@ -118,6 +118,7 @@ func TestSize(t *testing.T) {
 		{"home screen: overview", 10 * time.Second, 1, func(ctx context.Context) (any, error) { return c.Scan(ctx) }},
 		{"home screen: diamond", 15 * time.Second, 1, func(ctx context.Context) (any, error) { return c.Diamond(ctx, false) }},
 		{"who can reach what", 15 * time.Second, 8, func(ctx context.Context) (any, error) { return c.Reaches(ctx) }},
+		{"how an attack would go on", 25 * time.Second, 1, func(ctx context.Context) (any, error) { return c.Paths(ctx, "") }},
 		{"permissions", 15 * time.Second, 8, func(ctx context.Context) (any, error) { return c.Rights(ctx) }},
 		{"preview, app by app", 20 * time.Second, 8, func(ctx context.Context) (any, error) { return plan(ctx, ch) }},
 		{"a pod, before", time.Minute, 0, pods},

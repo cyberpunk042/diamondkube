@@ -20,7 +20,7 @@
 | Part | What it does |
 |---|---|
 | **[Your diamond](docs/diamond.md)** | Judges eight sides of your protection, from Baseline to Zero trust, and says what to do first |
-| **[Ask](docs/ask.md)** | What could an attacker reach from this app? Why was my app refused? What may apps do? It needs no AI for this, but you can add a language model |
+| **[Ask](docs/ask.md)** | What could an attacker reach from this app? How would an attack go on, and what cuts it off? Why was my app refused? What may apps do? It needs no AI for this, but you can add a language model |
 | **[The wizard](docs/how-it-works.md#the-wizards-seven-steps)** | Turns a few answers into policies. Shows which apps would be blocked and [writes the fixes](docs/apps.md#fixing-the-weak-apps). Applies, watches your apps, and puts everything back if one breaks. Then attacks it to prove that it works |
 | **[Open a connection](docs/network.md#open-a-connection)** | Between any two apps, in and out of the mesh, for visitors, or to a website. One click opens it, one click closes it |
 | **[The check and the watcher](docs/watching.md)** | Tell you when protection is gone or an attack was blocked, through Slack, email or Prometheus |

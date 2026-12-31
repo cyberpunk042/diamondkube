@@ -109,7 +109,10 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 ### Ask, and permissions
 
-- "What could an attacker reach?" reads ordinary network rules and permissions. Rules of Calico, Cilium, Istio and Linkerd aren't counted, and then it says so. It doesn't know every way out of a container.
+- "What could an attacker reach?" and "How would an attack go on?" are worked out from rules: those of Kubernetes, Calico, Cilium, Istio and Linkerd, and from permissions. They don't know every way out of a container. The tests compare them with real connections on each of these networks, but not for every kind of rule.
+- Some rules depend on what the cluster doesn't show: the path of a web request, a name on the internet, a login, or another cluster. Those count as open, and the page says so. Rules of the kinds `AdminNetworkPolicy` and `ClusterNetworkPolicy` aren't counted, and then it says that too.
+- In Istio, a rule for a waypoint isn't counted, because an attacker can call the app behind it directly. With sidecars, an attacker inside an app can go around its proxy. So a rule that only refuses a name doesn't stop them there.
+- "How would an attack go on?" doesn't know which apps have a hole. It counts how many an attacker would need, and shows one way to each thing, not all of them. A dashed line means that DiamondKube sees nothing that needs this connection. It can't see [every one](#the-network).
 - Clusters only remember what they refused for a while, usually an hour.
 - A language model can be wrong, or be misled by a name in your cluster. Cleaning its answers catches commands, files and links in the forms we know, and someone may find another one. Never type something because a model said so.
 - Hiding names covers the names DiamondKube sends itself. If you type something else in your question, it's sent.

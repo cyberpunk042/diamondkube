@@ -85,6 +85,12 @@ The page itself: the home screen and the seven steps. It has [a guide at the top
 
 The page where you ask: what an attacker could reach, why something was refused, what apps may do, here and in your cloud, what AI could do, and questions in your own words. All but the last are answered without a language model.
 
+### static/paths.js
+
+[`internal/web/static/paths.js`](../../internal/web/static/paths.js)
+
+"How would an attack go on?" `pathTree` puts ways that start the same together, `pathPicture` draws them, and `pathsView` adds one way in words and what helps most. The picture is made here, without a library for charts.
+
 ### static/cloud.js
 
 [`internal/web/static/cloud.js`](../../internal/web/static/cloud.js)

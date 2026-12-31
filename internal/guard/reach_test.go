@@ -16,7 +16,7 @@ import (
 
 func rulesFrom(t *testing.T, ps ...*unstructured.Unstructured) *netRules {
 	t.Helper()
-	r := &netRules{by: map[string][]networkingv1.NetworkPolicy{}, ns: map[string]labels.Set{}, cloudShut: map[string]bool{}}
+	r := &netRules{by: map[string][]netPolicy{}, ns: map[string]labels.Set{}, guessed: map[string]bool{}}
 	for _, ns := range []string{"front", "back", "other"} {
 		r.ns[ns] = labels.Set{"kubernetes.io/metadata.name": ns}
 	}
@@ -25,13 +25,13 @@ func rulesFrom(t *testing.T, ps ...*unstructured.Unstructured) *netRules {
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &p); err != nil {
 			t.Fatal(err)
 		}
-		r.by[p.Namespace] = append(r.by[p.Namespace], p)
+		r.by[p.Namespace] = append(r.by[p.Namespace], newPolicy(p))
 	}
 	return r
 }
 
-func netApp(ns, name, ip string, port int32) podNet {
-	return podNet{ns: ns, labels: labels.Set{"app": name}, ips: []netip.Addr{netip.MustParseAddr(ip)}, ports: []corev1.ContainerPort{{Name: "web", ContainerPort: port}}}
+func netApp(ns, name, ip string, port int32) *podNet {
+	return &podNet{id: ns + "/Deployment/" + name, account: name, ns: ns, labels: labels.Set{"app": name}, ips: []netip.Addr{netip.MustParseAddr(ip)}, ports: []corev1.ContainerPort{{Name: "web", ContainerPort: port}}}
 }
 
 func TestReachFollowsNetworkRules(t *testing.T) {
@@ -48,7 +48,7 @@ func TestReachFollowsNetworkRules(t *testing.T) {
 	for _, x := range []struct {
 		name     string
 		ps       []*unstructured.Unstructured
-		from, to podNet
+		from, to *podNet
 		want     string
 	}{
 		{"no rules", nil, web, api, "any port"},
@@ -63,9 +63,9 @@ func TestReachFollowsNetworkRules(t *testing.T) {
 		{"a port that only a rule mentions", []*unstructured.Unstructured{denyAll("front", false), networkPolicy("front", "out", out(only("ports", "port", int64(9000))))}, web, api, "9000"},
 		{"an address range with a hole", []*unstructured.Unstructured{networkPolicy("front", "out", out(map[string]any{"to": []any{block("10.0.0.0/8", "10.0.0.2/32")}}))}, web, api, ""},
 		{"the rest of that range", []*unstructured.Unstructured{networkPolicy("front", "out", out(map[string]any{"to": []any{block("10.0.0.0/8", "10.0.0.2/32")}}))}, web, db, "any port"},
-		{"no rule holds on the node's network", []*unstructured.Unstructured{denyAll("front", true), denyAll("back", true)}, podNet{ns: "front", host: true}, api, "any port"},
+		{"no rule holds on the node's network", []*unstructured.Unstructured{denyAll("front", true), denyAll("back", true)}, &podNet{ns: "front", host: true}, api, "any port"},
 	} {
-		if got := rulesFrom(t, x.ps...).ports(x.from, x.to); got != x.want {
+		if got := rulesFrom(t, x.ps...).between(x.from, x.to); got != x.want {
 			t.Errorf("%s: got %q, want %q", x.name, got, x.want)
 		}
 	}
@@ -86,7 +86,7 @@ func TestReachFollowsNetworkRules(t *testing.T) {
 		if got := r.internet(web); got != x.want {
 			t.Errorf("internet: got %s, want %s with %d rules", got, x.want, len(x.ps))
 		}
-		if got := r.out(web, podNet{ips: []netip.Addr{netip.MustParseAddr(cloudAddress)}}, corev1.ProtocolTCP, 80); got != x.cloud {
+		if got := r.cloud(web); got != x.cloud {
 			t.Errorf("cloud: %v with %d rules", got, len(x.ps))
 		}
 	}

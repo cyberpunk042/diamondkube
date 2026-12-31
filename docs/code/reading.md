@@ -154,14 +154,48 @@ Makes `kev.json.gz` new from the public list. Run it before a release.
 
 Answers "what could an attacker do from here?" for each app. It follows from the cluster's own rules, and nothing is tried out.
 
-`out()` and `in()` work out for one connection whether the sending side may open it, and whether the receiving side takes it. `ports()` combines them for two apps. `grants()` collects who may do what in Kubernetes, and `powers` lists the permissions that help an attacker most, such as reading secrets.
+`connects()` works out for one connection whether the sending side may open it, whether the receiving side takes it, and whether the mesh agrees. `between()` turns that into the ports from one app to another. `survey()` does it for all of them. `grants()` collects who may do what in Kubernetes, and `powers` lists the permissions that help an attacker most, such as reading secrets.
 
 `Reaches()` gives the short answer for every app, and `ReachOf()` the complete one for a single app.
 
 **Good to know**
 
-- `netRules()` also says what it could *not* take into account, such as rules of Calico or Cilium that it doesn't understand.
+- `netRules()` also says what it could *not* take into account, such as the new kinds of rules for a whole cluster.
+- Every app is asked about every other one, so 2,000 apps are 4 million questions. What doesn't change between two of them, such as which rules are about an app, is worked out once. [A test](tests.md#judging-and-watching) keeps an eye on the time.
 - [A test](tests.md#real-clusters) compares this file with real connections: what it says must be what a cluster does.
+
+### verdict.go and selector.go
+
+[`internal/guard/verdict.go`](../../internal/guard/verdict.go), [`internal/guard/selector.go`](../../internal/guard/selector.go)
+
+An answer is `no`, `maybe` or `yes`. `maybe` is for what the cluster doesn't show, such as the path of a web request. It counts as open, because calling an open door closed would be the worse mistake.
+
+The interface `networkRules` is what each network must be able to say: may this go out, may it come in, and which ports do its rules mention. `parseSelector()` reads Calico's own language for picking apps, such as `role == "db" && !has(old)`.
+
+### reach_calico.go, reach_cilium.go, reach_mesh.go
+
+[`internal/guard/reach_calico.go`](../../internal/guard/reach_calico.go), [`internal/guard/reach_cilium.go`](../../internal/guard/reach_cilium.go), [`internal/guard/reach_mesh.go`](../../internal/guard/reach_mesh.go)
+
+They answer the same question in very different ways:
+
+| | How it decides |
+|---|---|
+| Kubernetes | Rules only allow. Once one is about an app, the rest is closed |
+| Calico | Rules have an order, and the first one that fits decides. They're in tiers, and one can pass the question on to the next tier |
+| Cilium | All rules add up. One that denies always wins |
+| Istio | One that denies wins. Once one allows something, the rest is closed. It knows callers by their account |
+| Linkerd | The oldest `Server` for a port decides. Without one, it's what the app's proxy started with |
+
+**Good to know**
+
+- A mesh hides the real port: the network only sees 15008 or 4143. So `viaMesh()` lists the ways that a call can travel, and each is asked about on its own.
+- An attacker inside an app with a sidecar can go around it. That's one of those ways.
+
+### paths.go
+
+[`internal/guard/paths.go`](../../internal/guard/paths.go)
+
+"How would an attack go on?" `prizes()` lists what's worth having. `walk()` finds the easiest way to every app, where breaking into one more app costs much, and a password that the app before has costs little. `needed()` knows which connections the apps use. `Paths()` puts it together, and tries out what would help most by leaving things out and walking again.
 
 ### rights.go
 

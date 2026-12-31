@@ -8,6 +8,8 @@ The button **Ask** on the home screen answers questions about your cluster.
 
 **What could an attacker reach?** Pick an app, and see what someone who breaks into it could do next: other apps, the internet, your nodes, and what its Kubernetes credentials allow. DiamondKube works this out from your cluster's own rules. The tests compare its answers with real connections.
 
+**How would an attack go on?** A picture of [the easiest ways](#how-an-attack-would-go-on) from outside to a node, the whole cluster, your cloud or your data, and what would cut them off.
+
 **Why was it refused?** It finds what the cluster refused lately, says which rule did it, and how to fix your app. You can also paste the message you got.
 
 **What may they do in your cloud?** An app can also have rights in [your cloud account](cloud.md). This shows which ones, and which would help an attacker.
@@ -15,6 +17,23 @@ The button **Ask** on the home screen answers questions about your cluster.
 **What could your AI do?** For [apps with AI in them](ai.md): can a stranger's text make one send something private away?
 
 **In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The other questions never need it.
+
+## How an attack would go on
+
+An attack rarely ends where it starts. Someone gets into the app that faces the internet, and goes on from there.
+
+![Ways from outside, by the storefront, to a node, the cloud and data. Dashed lines are connections that no app needs](images/paths.png)
+
+DiamondKube looks for five things that are worth having: the whole cluster, a node, rights in your cloud, data, and strong rights in Kubernetes. For each it shows the easiest way there.
+
+- **A line means that a connection is open.** It isn't a break-in yet. In most apps on the way, the attacker still needs a hole. The easiest way is the one that needs the fewest.
+- **A dashed line is a connection that nothing seems to need.** Those are the ones to close.
+- **"No other hole needed"** means that the app before has the password, as an app has for its database.
+- **What helps most** tries four things out, each on its own, and counts how many ways are gone then. Tools that need strong rights for their work keep them.
+
+You can also start inside an app, to see what would happen if someone got into that one. It's worked out from your rules, and nothing is tried out in your cluster.
+
+**Which rules count:** those of Kubernetes, Calico, Cilium, Istio and Linkerd, all together. Where a rule depends on something that the cluster doesn't show, such as the path of a web request, DiamondKube counts it as open and says so.
 
 ## What may apps do?
 

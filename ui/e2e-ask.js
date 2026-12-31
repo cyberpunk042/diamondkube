@@ -149,6 +149,19 @@ async function main() {
   ok('it writes a role with only what both logs show', t.includes('get configmaps named settings-1, settings-2, in ask-hostile') && t.includes('kubectl delete rolebinding robot -n ask-hostile') && t.includes('name: robot-used'), t);
   await shot('02-permissions');
 
+  await tab('paths');
+  t = await text();
+  ok('it draws the ways from outside to what an attacker wants', await p.locator('svg [data-do=pathPick]').count() > 2 && /what helps most/i.test(t) && /\d+ of \d+ gone/.test(t), t);
+  await shot('02-paths');
+  const end = p.locator('svg [data-do=pathPick]').last(), way = await end.getAttribute('data-i');
+  await end.click();
+  ok('a click on an end shows its way in words', await p.inputValue('[name=ask-path]') === way && /step by step/i.test(await text()));
+  await p.selectOption('[name=ask-from]', { label: await p.locator('[name=ask-from] option').filter({ hasText: evil }).innerText() });
+  await idle();
+  ok('it can start inside an app', (await p.innerText('#path')).includes('The attacker is in here already') && (await p.innerText('#path')).includes('privileged'), await text());
+  await p.selectOption('[name=ask-from]', '');
+  await idle();
+
   await tab('cloud');
   t = await text();
   ok('it shows who an app is in the cloud, and how to get the rest', t.includes('arn:aws:iam::123456789012:role/robot') && t.includes('Rights not known yet') && t.includes('aws iam get-account-authorization-details'), t);
@@ -228,7 +241,7 @@ async function main() {
   ok('nothing in the cluster changed', before === after, after);
   ok('the page itself talked to nobody else', outside.length === 0, outside.join());
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const w of ['reach', 'refused', 'rights', 'cloud', 'ai', 'talk']) {
+  for (const w of ['reach', 'paths', 'refused', 'rights', 'cloud', 'ai', 'talk']) {
     await tab(w); await shot('phone-' + w);
     ok(`${w} fits a phone`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }

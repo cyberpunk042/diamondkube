@@ -740,7 +740,7 @@ async function applyPlan() {
 }
 
 // What Ask worked out under other rules is no longer true.
-const forget = () => { ask.reach = ask.refused = ask.ai = ask.cloud = null; };
+const forget = () => { ask.reach = ask.paths = ask.refused = ask.ai = ask.cloud = null; };
 
 const ACTIONS = {
   ...ASK_ACTIONS,

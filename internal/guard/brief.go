@@ -29,7 +29,11 @@ func (c *Cluster) Brief(ctx context.Context, saved bool) (*Briefing, error) {
 	if err != nil {
 		return nil, err
 	}
-	reach, err := c.Reaches(ctx)
+	seen, err := c.survey(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	cloud, err := c.cloudFacts(ctx, seen.all)
 	if err != nil {
 		return nil, err
 	}
@@ -54,13 +58,13 @@ func (c *Cluster) Brief(ctx context.Context, saved bool) (*Briefing, error) {
 	}
 	slices.Sort(names)
 	b := &Briefing{Names: slices.Compact(names)}
-	b.Text, b.Left = brief(d, reach, refused, holes, ai)
+	b.Text, b.Left = brief(d, seen.all, seen.paths("", cloud), refused, holes, ai)
 	return b, nil
 }
 
 // brief writes down the whole cluster for a model, in plain sentences. The most dangerous apps come first,
 // and it returns how many apps no longer fitted.
-func brief(d *Diamond, reach []Reach, refused []Refusal, holes *Vulnerabilities, ai *AI) (string, int) {
+func brief(d *Diamond, reach []Reach, ways *Paths, refused []Refusal, holes *Vulnerabilities, ai *AI) (string, int) {
 	var s strings.Builder
 	say := func(format string, a ...any) { fmt.Fprintf(&s, format+"\n", a...) }
 	say("# Protection, side by side\nThe cluster has the level of its weakest side: %s. The levels are nothing yet, baseline, intermediary and zero trust.", levelNames[d.Level])
@@ -116,6 +120,13 @@ func brief(d *Diamond, reach []Reach, refused []Refusal, holes *Vulnerabilities,
 		say("- %s %s in namespace %s: %s.", a.Kind, a.Name, a.Namespace, strings.ToLower(a.Role[:1])+a.Role[1:])
 		for _, p := range a.Problems {
 			say("  - Problem: %s Fix: %s", p.Text, p.Fix)
+		}
+	}
+
+	if l := ways.lines(); len(l) > 0 {
+		say("\n# The easiest ways from outside to what an attacker wants [[paths]]\nEach step to another app is a connection that's open. They still need a hole in most of those apps.")
+		for _, x := range l {
+			say("- From %s.", x)
 		}
 	}
 

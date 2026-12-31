@@ -210,7 +210,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | [`learning-light.svg`](../images/learning-light.svg), [`learning-dark.svg`](../images/learning-dark.svg) | Learning from real connections |
 | [`watching-light.svg`](../images/watching-light.svg), [`watching-dark.svg`](../images/watching-dark.svg) | The watcher, and who hears from it |
 
-[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). `shots/demo-retired.png` is [`old-policies.png`](../images/old-policies.png). [`ai.png`](../images/ai.png) and [`cloud.png`](../images/cloud.png) come from the pretend cluster too: `e2e-ask.js` leaves them in `shots/ask/02-ai.png` and `02-cloud.png`. All other screenshots come from real clusters:
+[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). `shots/demo-retired.png` is [`old-policies.png`](../images/old-policies.png). [`ai.png`](../images/ai.png) and [`cloud.png`](../images/cloud.png) come from the pretend cluster too: `e2e-ask.js` leaves them in `shots/ask/02-ai.png` and `02-cloud.png`. The middle of `shots/demo-0-paths.png` is [`paths.png`](../images/paths.png). All other screenshots come from real clusters:
 
 | Screenshot | It shows |
 |---|---|
