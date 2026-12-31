@@ -110,7 +110,7 @@ Click **Write the fixes**. It looks into one running pod of each weak app, to se
 
 ![The fix for checkout-api: read-only files, except for /tmp](images/06-fixes.png)
 
-The app only wrote to `/tmp`. So the fix makes everything else read-only, and changes nothing more. It says **Check first**, because the app has only run for two minutes: it may not have shown all that it does.
+The app only wrote to `/tmp`. So the fix makes everything else read-only, and changes nothing more. It says **Check first**, because the app has only run for a minute: it may not have shown all that it does.
 
 Click **Save 3 fixes**, and run the commands that it shows. They change your apps, so DiamondKube leaves that to you. Then click **Test my apps again**.
 
@@ -149,9 +149,9 @@ Each refusal names the policy that did it. DiamondKube also tries to connect to 
 
 ## 9. Keep it that way
 
-![The report: 25 of 25 test attacks stopped, and 7 that couldn’t be tested](images/10-keep.png)
+![The report: 24 of 24 test attacks stopped, and 6 that couldn’t be tested](images/10-keep.png)
 
-The report counts what was really tested: **25 of 25 test attacks were stopped.** Another 7 couldn't be tried here. They don't count as stopped, and step 6 gives the reason for each.
+The report counts what was really tested: **24 of 24 test attacks were stopped.** Another 6 couldn't be tried here. They don't count as stopped, and step 6 gives the reason for each.
 
 Click **Download everything**. You get a `.zip` with the policies, the fixes, and `diamondkube.yaml`: your answers and the exact policies. Unpack it into your Git repository. From then on, one command in that folder compares your cluster with it. **Save on this computer** writes only `diamondkube.yaml`, next to the program:
 
@@ -160,7 +160,7 @@ Click **Download everything**. You get a `.zip` with the policies, the fixes, an
 ```
 
 ```text
-Still protected: default matches your saved setup (62 policies).
+Still protected: default matches your saved setup (87 policies).
 ```
 
 Now play the colleague who deletes a rule on a Friday evening:
@@ -189,9 +189,9 @@ Put it back:
 ```
 
 ```text
-Put back diamondkube-deny-all
+Put back diamondkube-deny-all in payments
 
-Still protected: default matches your saved setup (62 policies).
+Still protected: default matches your saved setup (87 policies).
 ```
 
 You don't have to run this by hand. [The watcher](watching.md#hear-about-it) does it every minute, and tells you through Slack, email or Prometheus. And [the export](git.md) writes everything as files for Git, also for Argo CD.
@@ -204,7 +204,7 @@ Click **Ask** once more, for the same storefront:
 
 | An attacker in the storefront | Before | Now |
 |---|---|---|
-| Other apps | 8 of 8, on any port | 2 of 8, on two ports each |
+| Other apps | 8 of 8, on any port | 2 of 8, only on named ports |
 | Outside the cluster | Anything | Nothing |
 
 One of the two is `checkout-api`, which the storefront needs. The other is Istio's own control plane, where every app in the mesh gets its certificate.

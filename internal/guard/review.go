@@ -1063,7 +1063,7 @@ func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) erro
 		if err := c.put(ctx, x.policy); err != nil {
 			return fmt.Errorf("put back %s: %w", x.policy.GetName(), err)
 		}
-		say("Put back " + x.policy.GetName())
+		say("Put back " + nameOf(x.policy))
 		done = append(done, x.policy)
 	}
 	if err := c.waitReady(ctx, done); err != nil {

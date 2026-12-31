@@ -85,6 +85,7 @@ The same rules a second time, for Kubernetes itself. They hold when somebody [sw
 
 - `secondLock()` turns each of Kyverno's rules that blocks into two objects: a policy, and a binding that switches it on. It skips rules that need more than the pod, such as a signature.
 - `tryDeployment()` shows in step 6 that Kyverno works too. Kubernetes' copy only looks at pods, so whoever refuses a Deployment is Kyverno.
+- `nameOf()` tells policies with the same name apart, for the list that you see while they're turned on.
 - `readable()` tells an account that may not read these policies apart from policies that are gone.
 
 **Good to know**

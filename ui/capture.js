@@ -1,9 +1,10 @@
-// Takes the screenshots for docs/walkthrough.md, by really doing what that page says.
+// Takes the screenshots for docs/walkthrough.md, by really doing what that page says. Also the one of the watcher.
 // It needs a disposable cluster with demo/shop.yaml, Kyverno, Cilium, Istio in ambient mode, a scanner,
 // and Traefik as a gateway. It undoes everything at the end.
 const { chromium } = require('playwright-core');
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 const root = path.join(__dirname, '..'), work = path.join(root, 'shots', 'walk');
@@ -90,6 +91,11 @@ async function main() {
     await shot('09-prove');
     await click('#next'); await click('[data-do=keep]'); await click('[data-do=exportZip]');
     await shot('10-keep', null, 370);
+    // The watcher's test message really goes out, to a stand-in for Slack on this computer.
+    const slack = await new Promise(done => { const s = http.createServer((q, r) => { q.resume(); r.end('ok'); }).listen(0, '127.0.0.1', () => done(s)); });
+    await p.fill('[name=alert-slack]', `http://127.0.0.1:${slack.address().port}/services/x`); await click('[data-do=watchTest]');
+    must('the test message arrived', /Did it arrive/.test(await text()), await text());
+    slack.close(); await shot('watcher', 'text=Hear about it when something changes', 560);
     await click('h1 [data-do=home]'); await click('li [data-do=facet][data-i=network]');
     await shot('11-home-after', null, 1130);
     await click('[data-do=asks]');

@@ -10,7 +10,7 @@ import (
 
 func TestSecondLock(t *testing.T) {
 	t.Parallel()
-	c := Choices{Profile: Production, Strictness: Progressive, Lock: LockOn, Exploited: ExploitedNow, Images: ImagesKnown, SignedPlaces: []string{"ghcr.io/acme/"}, SignGitHub: "acme"}
+	c := Choices{Profile: Production, Strictness: Progressive, Lock: LockOn, Exploited: ExploitedNow, Network: NetworkApp, Images: ImagesKnown, SignedPlaces: []string{"ghcr.io/acme/"}, SignGitHub: "acme"}
 	p, err := BuildPlan(workloads(), c, Facts{})
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +34,14 @@ func TestSecondLock(t *testing.T) {
 	}
 	if len(own) != len(bound) || own[policyPrefix+knownRule] == nil {
 		t.Errorf("%d policies and %d switches", len(own), len(bound))
+	}
+	named := map[string]bool{}
+	for _, o := range p.policies {
+		if n := nameOf(o); named[n] {
+			t.Errorf("two policies are called %q while they're turned on", n)
+		} else {
+			named[n] = true
+		}
 	}
 	x := own[policyPrefix+"no-root"]
 	for _, ns := range append([]string{"bad"}, systemNamespaces...) { // it only reports in bad

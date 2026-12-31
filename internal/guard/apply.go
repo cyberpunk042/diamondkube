@@ -256,7 +256,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 				return fmt.Errorf("apply %s: %w", o.GetName(), err)
 			}
 		}
-		tell("Applied " + o.GetName())
+		tell("Applied " + nameOf(o))
 		return nil
 	}); err != nil {
 		return fail(err)

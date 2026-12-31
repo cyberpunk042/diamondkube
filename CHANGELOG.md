@@ -2,7 +2,17 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
-## Next
+## v0.4.0
+
+31 December 2026. See how an attack would go on, and stop it even when Kyverno is off.
+
+**If you already use DiamondKube,** do this after you update it:
+
+1. Open your setup, look at the new questions in step 3, and turn your rules on again.
+2. Update the watcher in step 7, if you use it.
+3. Apply `docs/check-access.yaml` again, if you use the nightly check.
+
+What's new:
 
 - **[Old Kyverno policies, brought back to life](docs/old-policies.md).** Kyverno 1.20 keeps policies of its first kind, but doesn't run them any more. Step 2 finds yours, writes the new policy for each rule, tries it on your apps, and puts it in when you say so. A new one refuses exactly what the old one refused, or you get the reason why there's none. We compared 334 published rules in both versions of Kyverno, without a difference.
 - **[A second lock](docs/production.md#the-second-lock).** Whoever switched Kyverno off could start anything. Now Kubernetes itself can follow the rules for apps too, with nothing running for that. It's a new question in step 3, and new setups start with it. A setup from before keeps its answers, so choose **Kubernetes refuses too** there. This needs Kubernetes 1.30 or later. The accounts for the nightly check and the watcher need their permissions again, as below.
@@ -20,6 +30,7 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **[Fixes and your setup as a pull request](docs/git.md#as-a-pull-request).** A fix goes into the file that defines the app: only the lines that must change, with your comments and your style kept. You see every line first. It uses `git` on your computer, so DiamondKube needs no token, and works with any Git server.
 - **[Install it with Homebrew, or as a plugin of kubectl](docs/install.md#with-homebrew).** Each release now updates both by itself.
 - **Step 4 is much shorter.** Your apps, connections and infrastructure each have a tab, and "Everything" shows it all on one page. What you should know before you turn the rules on is now right next to that button.
+- While your rules are turned on, the list says where each one counts. Before, the same name came back several times.
 - Fixed: Trivy Operator often never scanned apps with several containers, because their scans locked each other out. The install command in step 2 now avoids that. If you have Trivy Operator already, add `--set trivy.configFile.cache.backend=memory` to your next `helm upgrade`.
 - Fixed: with "Deny by default", apps that use EKS Pod Identity could no longer get their AWS credentials. Now that one address on the node stays open for them.
 - **Tested with Kubernetes 1.38.** It has a new, optional way to add containers to a running pod (`pods/dynamic`). The rules cover it.

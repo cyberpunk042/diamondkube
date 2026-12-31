@@ -38,6 +38,20 @@ func isLock(o *unstructured.Unstructured) bool {
 	return o.GetKind() == lockKind || o.GetKind() == lockBindKind
 }
 
+// nameOf says which policy this is, for a list where the same name comes back: once for each namespace,
+// and three times for a rule that Kubernetes itself follows too.
+func nameOf(o *unstructured.Unstructured) string {
+	switch {
+	case o.GetKind() == lockKind:
+		return o.GetName() + ", for Kubernetes itself"
+	case o.GetKind() == lockBindKind:
+		return o.GetName() + ", and where Kubernetes follows it"
+	case o.GetNamespace() != "":
+		return o.GetName() + " in " + o.GetNamespace()
+	}
+	return o.GetName()
+}
+
 // secondLock writes the rules that block again, for Kubernetes. It can't do the two that need more than the
 // pod itself: signatures, and the list of images that attackers know how to break into. A rule that only
 // reports stays with Kyverno too, which writes its findings down.
