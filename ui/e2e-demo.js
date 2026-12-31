@@ -57,6 +57,17 @@ async function main() {
   await next(); ok('Kyverno and KubeArmor are ready', /Kyverno\s+Ready/.test(await text()) && /can block on every node/.test(await text()), await text());
   await next(); await p.check('input[name=runtime][value=Block]'); await p.check('input[name=network][value=Deny]');
   await p.check('input[name=scanFirst][value=On]'); await shot('3-choose');
+  // Who signs, from which branch, and what else the images must prove
+  await p.check('input[name=images][value=Known]'); await p.check('input[name=signedPlaces] >> nth=0');
+  await p.click('#next'); ok('it asks for the key', /Paste your public key/.test(await text()), await text());
+  await p.check('input[name=signer][value=notary]'); await p.fill('textarea[name=signCert]', '-----BEGIN PRIVATE KEY-----'); await p.click('#next');
+  ok('it never keeps a private key', /removed it\. It never left this page/.test(await text()) && await p.inputValue('textarea[name=signCert]') === '' && !await p.locator('input[name=proofs]').count(), await text());
+  await p.check('input[name=signer][value=github]'); await p.fill('input[name=signGitHub]', 'acme'); await p.check('input[name=from][value=branch]'); await p.fill('input[name=branch]', '');
+  await p.click('#next'); ok('it asks for the branch', /Name the branch/.test(await text()), await text());
+  await p.fill('input[name=branch]', 'main'); await p.check('input[name=proofs][value=Build]'); await p.check('input[name=proofs][value=Contents]');
+  ok('it asks for all of that', await p.evaluate(() => { const a = answers(); return a.signFrom === 'refs/heads/main' && a.signGitHub === 'acme' && !a.signKey && !a.signCert && a.proofs.join() === 'Build,Contents'; }), await p.evaluate(() => JSON.stringify(answers())));
+  await p.locator('input[name=signedPlaces] >> nth=0').locator('xpath=ancestor::div[contains(@class,"panel")]').first().screenshot({ path: `${shots}/demo-signers.png`, style: 'header{visibility:hidden}' }); // the picture in docs/signatures.md
+  await p.uncheck('input[name=proofs][value=Build]'); await p.uncheck('input[name=proofs][value=Contents]'); await p.uncheck('input[name=signedPlaces] >> nth=0'); await p.check('input[name=images][value=Off]');
   await next(); ok('the preview blocks no app that runs now', /Nothing would be blocked/.test(await text()), await text());
   ok('new images would wait, and it says for what', /without it, new images don’t start at all/.test(await text()), await text());
   await click('fixes');

@@ -54,7 +54,8 @@
 //   - cloud.go, cloud_aws.go, cloud_other.go: from an app into your cloud account, and what it may do there
 //   - ai.go: apps with AI in them, and what a stranger's text could make them do
 //   - images.go, newer.go: where images come from, signatures, and newer versions
-//   - verify.go: checks a signature, with the same library as Kyverno
+//   - proofs.go: who may sign, from which branch, and what an image must prove about itself
+//   - verify.go, notary.go: check signatures and proofs, with the same libraries as Kyverno
 //   - dial.go, forward.go: how to reach the cluster, and a service in it
 //   - dial_js.go, forward_js.go, verify_js.go: what's different in the browser demo
 //   - vuln.go, kev.go: what the scanner found, and which of it is really being used by attackers

@@ -414,7 +414,7 @@ async function signing(p, { text, idle, next, shot }) {
   const registry = process.env.DIAMONDKUBE_TEST_REGISTRY, keys = process.env.DIAMONDKUBE_TEST_KEYS;
   console.log('Image signatures');
   kc('create namespace orders');
-  for (const n of ['signed', 'unsigned', 'moved']) kc(`create deployment orders-${n} --image=${registry}/shop/${n}:1.0 -n orders --replicas=0`);
+  for (const n of ['signed', 'unsigned', 'moved', 'built']) kc(`create deployment orders-${n} --image=${registry}/shop/${n}:1.0 -n orders --replicas=0`);
   await p.click('[data-do=step][data-i="1"]'); await idle();
   await p.click('[data-do=step][data-i="3"]');
   await p.check('input[name=profile][value=Dev]'); await p.check('input[name=network][value=Off]');
@@ -434,6 +434,13 @@ async function signing(p, { text, idle, next, shot }) {
   await shot('8-signing-preview');
   const blocked = await p.evaluate(() => state.plan.results.filter(r => r.findings.some(f => f.rule.endsWith('-images'))).map(r => r.name).join());
   ok('only the two images without a signature would be refused', blocked === 'orders-moved,orders-unsigned', blocked);
+  await p.click('[data-do=step][data-i="3"]');
+  await p.check('input[name=proofs][value=Build]'); await p.check('input[name=proofs][value=Contents]');
+  await next();
+  const bare = await p.evaluate(() => state.plan.results.filter(r => r.findings.some(f => f.rule.endsWith('-images'))).map(r => r.name).join());
+  ok('a signature alone isn’t a proof', bare === 'orders-moved,orders-signed,orders-unsigned', bare);
+  ok('it shows what an image says about itself', /Built from acme\/shop, branch main at commit 0123456, by release\.yml/.test(await text()) && /Lists 2 parts \(CycloneDX\)/.test(await text()), await text());
+  await shot('8-signing-proofs');
   await next(); await p.click('[data-do=apply]'); await idle();
   ok('the image rules are on', /Your rules are on/.test(await text()), await text());
   await next(); await p.click('[data-do=prove]'); await idle();

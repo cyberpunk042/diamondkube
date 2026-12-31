@@ -101,7 +101,25 @@ Which images run, where they come from, and who signed them. It also writes the 
 
 [`internal/guard/verify.go`](../../internal/guard/verify.go)
 
-Checks who signed an image. `newVerifier()` prepares it once from your answers, either a key or an identity, and `verify()` then checks one image after the other. It has a file of its own because the library behind it is large, and [the browser demo](demo.md) does without it.
+Checks who signed an image, and what else that signer stated about it. `newVerifier()` prepares it once from your answers, and `check()` then judges one image after the other. It has a file of its own because the library behind it is large, and [the browser demo](demo.md) does without it.
+
+### proofs.go
+
+[`internal/guard/proofs.go`](../../internal/guard/proofs.go)
+
+Everything about signers and proofs that needs no registry. `validateSigner()` checks the answers of step 3, `attestors()` writes the signer the way Kyverno wants it, and `proofRules()` one check for each proof. `learn()` reads what a signed statement says, for the preview.
+
+**Good to know**
+
+- `githubSubject()` ends with the branch. A branch may be called `x@refs/heads/main`, so the pattern insists on the first `@`.
+- A key with 384 or 521 bits gives two signers in the rule, one for each way to hash. The clouds and cosign don't agree on which one to use.
+- Every kind of statement in `statements` costs Kyverno a look into the registry, so the usual ones come first.
+
+### notary.go
+
+[`internal/guard/notary.go`](../../internal/guard/notary.go)
+
+Checks signatures of Notary, with its own library and as strictly as Kyverno. `shelf` lets that library read a registry through the one that everything else here uses, with the same passwords. It also notes when the certificate ends.
 
 ### newer.go
 

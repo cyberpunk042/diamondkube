@@ -59,7 +59,12 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - Being on the list doesn't mean that your app is open to it. The affected part may not be in use. Then make an exception.
 - DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
 - cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
-- One signer covers all the places you tick. Certificates, cloud key services (KMS) and Notary signatures aren't supported.
+- One signer covers all the places you tick.
+- A key in a cloud's key service works, but as its public half that you paste. When you replace the key, paste the new one. cosign itself can't sign with a P-384 or P-521 key in Vault.
+- Private repositories on GitHub sign with a Sigstore of GitHub's own. Kyverno's public one doesn't know it, so `actions/attest` in a private repository doesn't count here. `cosign sign` there does, and leaves the repository's name in a public log.
+- With "Only version tags", and one workflow shared between repositories, the tag is that of the shared workflow. "One branch" also looks at the repository that called it.
+- Notary signatures count without their time stamps, so they end with their certificate. A certificate that names a list of withdrawn ones needs Kyverno to reach that address. Proof of build and lists of contents need cosign or GitHub.
+- A proof says what the signer stated. We check who stated it, not whether the list of contents is complete.
 - For signatures made with a key, the wizard doesn't require an entry in a public log. Set `DIAMONDKUBE_REQUIRE_TLOG=1` to require one; the policy the wizard writes and the preview both follow the setting.
 - Kyverno may reach registries that your computer can't, for example with a cloud account of its own. Then the preview says it couldn't check, and counts the app as blocked.
 
@@ -102,6 +107,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 ### Linkerd
 
+- Linkerd keeps a connection between two pods open while they use it, and for five seconds after. A network rule only stops new ones. So if two apps talk all the time, closing that with a network rule may only count once one of their pods restarts. Linkerd's own rules count at once.
 - Its rules cover TCP, one port at a time. A port that no app, service or connection of yours names stays as the pod started, usually open. The preview shows how to close those.
 - The exact address that a health check asks answers everyone.
 - Rules by path or method, from `HTTPRoute`, aren't read. If someone else made one for a port of ours, look at it yourself.

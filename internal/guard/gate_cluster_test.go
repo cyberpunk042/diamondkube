@@ -222,7 +222,7 @@ spec:
   matchConditions: [{name: meshed, expression: "object.metadata.?labels.?app.orValue('') == 'meshed'"}]
   mutations:
   - patchType: JSONPatch
-    jsonPatch: {expression: "[JSONPatch{op: 'add', path: '/spec/containers/-', value: {'name': 'proxy', 'image': '` + proxy + `', 'command': ['sleep', '100000']}}]"}
+    jsonPatch: {expression: "[JSONPatch{op: 'add', path: '/spec/containers/-', value: Object.spec.containers{name: 'proxy', image: '` + proxy + `', command: ['sleep', '100000']}}]"}
 ---
 {apiVersion: admissionregistration.k8s.io/v1, kind: MutatingAdmissionPolicyBinding, metadata: {name: scan-first-proxy}, spec: {policyName: scan-first-proxy}}
 `

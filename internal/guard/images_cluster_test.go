@@ -152,6 +152,43 @@ func TestImages(t *testing.T) {
 	}
 }
 
+// Kyverno has to judge every signer and proof as our preview does. The images are those of demo/sign.sh.
+func TestSignersOnTheCluster(t *testing.T) {
+	registry := os.Getenv("DIAMONDKUBE_TEST_REGISTRY")
+	if registry == "" {
+		t.Skip("DIAMONDKUBE_TEST_REGISTRY is not set")
+	}
+	c, ctx := testCluster(t)
+	for _, x := range signerCases(t, os.Getenv("DIAMONDKUBE_TEST_KEYS")) {
+		if x.name == "a key" || x.name == "proof of build" { // the others include them
+			continue
+		}
+		ch := x.choices(registry)
+		var ws []Workload
+		for image := range x.images {
+			spec := compliantPod()
+			spec["containers"].([]any)[0].(map[string]any)["image"] = registry + "/shop/" + image + ":1.0"
+			ws = append(ws, Workload{Namespace: "frontend", Kind: "Deployment", Name: image, Pod: map[string]any{"spec": spec}})
+		}
+		f, err := c.Facts(ctx, ws, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, c, ctx, ch)
+		for _, w := range ws {
+			why := f.Images.Problems[registry+"/shop/"+w.Name+":1.0"]
+			if want := x.images[w.Name]; (why == "") != (want == "") {
+				t.Errorf("%s, %s: the preview says %q, want %q", x.name, w.Name, why, want)
+			}
+			err := c.tryPod(ctx, "frontend", w.Pod["spec"].(map[string]any))
+			if (err == nil) != (why == "") {
+				t.Errorf("%s, %s: the preview says %q, the cluster %v", x.name, w.Name, why, err)
+			}
+			t.Logf("%-16s %-16s %q", x.name, w.Name, why)
+		}
+	}
+}
+
 // Flux publishes images that GitHub Actions signed.
 func TestGitHubSignature(t *testing.T) {
 	if os.Getenv("DIAMONDKUBE_TEST_GITHUB") == "" {
@@ -176,6 +213,43 @@ func TestGitHubSignature(t *testing.T) {
 		apply(t, c, ctx, ch)
 		if err := c.tryPod(ctx, "frontend", spec); (err == nil) != ok {
 			t.Errorf("signed by %s: the cluster said %v", who, err)
+		}
+	}
+}
+
+// Kyverno's project publishes an image with GitHub's own proof of how it was built, from its branch main.
+func TestGitHubProof(t *testing.T) {
+	if os.Getenv("DIAMONDKUBE_TEST_GITHUB") == "" {
+		t.Skip("DIAMONDKUBE_TEST_GITHUB is not set. It needs Sigstore's servers")
+	}
+	c, ctx := testCluster(t)
+	const image = "ghcr.io/kyverno/test-images/cosign:github-attestation"
+	spec := compliantPod()
+	spec["containers"].([]any)[0].(map[string]any)["image"] = image
+	ws := []Workload{{Namespace: "frontend", Kind: "Deployment", Name: "x", Pod: map[string]any{"spec": spec}}}
+	for name, tt := range map[string]struct {
+		from   string
+		proofs []string
+		ok     bool
+	}{
+		"built from main":     {"main", []string{ProofBuild}, true},
+		"another branch":      {"release", []string{ProofBuild}, false},
+		"only from tags":      {onlyTags, []string{ProofBuild}, false},
+		"no list of contents": {"main", []string{ProofBuild, ProofContents}, false},
+	} {
+		ch := Choices{Profile: Dev, Strictness: Enforce, Images: ImagesSigned, SignedPlaces: []string{"ghcr.io/kyverno/"}, SignGitHub: "kyverno/test-images", SignFrom: tt.from, Proofs: tt.proofs}
+		f, err := c.Facts(ctx, ws, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := f.Images.Proofs[0]
+		t.Logf("%-20s %+v", name, p)
+		if (p.Problem == "") != tt.ok || tt.ok && (p.Repository != "kyverno/test-images" || p.Commit == "") {
+			t.Errorf("%s: %+v", name, p)
+		}
+		apply(t, c, ctx, ch)
+		if err := c.tryPod(ctx, "frontend", spec); (err == nil) != tt.ok {
+			t.Errorf("%s: the cluster said %v", name, err)
 		}
 	}
 }

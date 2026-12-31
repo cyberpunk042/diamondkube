@@ -27,7 +27,7 @@ flowchart LR
   P --> C[24 jobs with<br>clusters of their own]
   U & N & D & S & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
-  Q -->|yes, and it's main| I[publish<br>image, signature] --> G[pages<br>the browser demo]
+  Q -->|yes, and it's main| I[publish<br>image, signature, proofs] --> G[pages<br>the browser demo]
 ```
 
 All jobs start at the same time, and none waits for another. A full run took 24 minutes on 29 December 2026, which is a little more than its slowest job.
@@ -73,7 +73,7 @@ One vulnerability is let through by its number: cosign uses an old package that 
 
 | Job | Minutes | What it does |
 |---|---|---|
-| `kyverno` | 19 | The broadest job. It runs *every* cluster test that needs nothing but Kyverno, with a registry of signed and unsigned images. Then it goes through all seven steps of the wizard, and runs the exported install script |
+| `kyverno` | 19 | The broadest job. It runs *every* cluster test that needs nothing but Kyverno, with a registry of images that are signed in every way we support, or not at all. Vault and Notary's own tool sign some of them. Then it goes through all seven steps of the wizard, and runs the exported install script |
 | `newest-kubernetes` | 17 | Every cluster test that needs nothing but Kyverno, and the whole wizard, on Kubernetes 1.38. A feature that Kubernetes still keeps off, for adding containers to a running pod, is switched on, so that our rules must cover it |
 | `agents` | – | The real Agent Sandbox, with gVisor on the node. Code without a sandbox is refused, and code with one runs |
 | `kubearmor` | 18 | The guards with KubeArmor, closing K3s' own namespaces, the watcher, and the whole wizard. It stays on Kubernetes 1.37.2, because KubeArmor's AppArmor mode [doesn't work on 1.37.3 yet](https://github.com/kubernetes/kubernetes/issues/143312) |
@@ -237,6 +237,8 @@ A name stands for every test that starts with it. `e2e` goes through the whole w
 ## Publishing
 
 `publish` only runs for `main`, and only after every other job was green. It builds the program for two kinds of processors, puts it into an image without a shell, and pushes it to `ghcr.io/cyberpunk042/diamondkube`. The tag is the start of the commit's number.
+
+Then it does for our image [what we ask of others](../signatures.md#what-else-they-must-prove): GitHub states how it was built, and Trivy lists what's inside. Last, `TestOurOwnImage` checks it with the same code as step 4 of the wizard, as an image that must come from `main`.
 
 Then it signs the image as this workflow, without any key that could be stolen. Right after that it verifies the signature, exactly as you can:
 

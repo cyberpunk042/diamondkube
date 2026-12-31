@@ -98,7 +98,14 @@ type Choices struct {
 	Images          string   `json:"images"`          // Off, Signed or Known. Empty means Off.
 	SignedPlaces    []string `json:"signedPlaces"`    // whose images must be signed, such as ghcr.io/acme/
 	SignKey         string   `json:"signKey"`         // the signer's public key, or
-	SignGitHub      string   `json:"signGitHub"`      // the GitHub account or repository that builds them
+	SignGitHub      string   `json:"signGitHub"`      // the GitHub account or repository that builds them, or
+	// SignCert holds the certificates that a Notary signature has to lead back to.
+	SignCert string `json:"signCert,omitempty"`
+	// SignFrom is the only branch that GitHub may build them from, as refs/heads/main, or refs/tags/ for any
+	// version tag. Empty means any.
+	SignFrom string `json:"signFrom,omitempty"`
+	// Proofs says what else the signer has to state about each image: Build, Contents or both.
+	Proofs []string `json:"proofs,omitempty"`
 	// Exploited says what happens to images that attackers know how to break into: Off, Later or
 	// Now. Empty means Off.
 	Exploited string `json:"exploited,omitempty"`
@@ -260,6 +267,8 @@ type Plan struct {
 	Digest string `json:"digest"`
 	// Unlocked are rules that Kubernetes doesn't follow by itself, because an exception of Kyverno's is about them.
 	Unlocked []string `json:"unlocked,omitempty"`
+	// Proofs is what the images that must be signed say about themselves.
+	Proofs []ImageProof `json:"proofs,omitempty"`
 
 	policies []*unstructured.Unstructured
 	places   []string // known places for images
@@ -307,7 +316,7 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if c.ScanFirst == ScanFirstOff {
 		c.ScanFirst = ""
 	}
-	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, refused: f.Refused, places: f.Images.Places, audit: map[string][]string{}}
+	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, refused: f.Refused, places: f.Images.Places, Proofs: f.Images.Proofs, audit: map[string][]string{}}
 
 	if c.refusesExploited() {
 		p.Rules = append(p.Rules, exploitedImages(c, f.Refused))

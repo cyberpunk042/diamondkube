@@ -28,14 +28,16 @@ const state = {
   diamond: null, facet: null, holes: null, asks: false, // holes: the page with every app's known vulnerabilities
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', scanFirst: 'Off', lock: 'On', outside: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', signCert: '', signFrom: '', proofs: [], exploited: 'Off', scanFirst: 'Off', lock: 'On', outside: [] },
   runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
   retired: null, // policies of Kyverno's old kind, see retired.js
   file: null, savedTo: '', zipped: '', fixesZip: '', exported: null, // the file with your setup, and your downloads
   watcher: null, alerts: { via: 'slack', slack: '', key: '', from: '', to: '', daily: '08:00', tested: '', change: false }, // who to tell. The secrets are only kept until they're sent
-  signer: 'key', // how images are signed: key or github
+  signer: 'key', // how images are signed: key, github or notary
+  from: 'any', // where GitHub may build them from: any, branch or tags
+  branch: 'main',
   picked: 0, applied: null, canUndo: false, log: [], percent: 0,
 };
 
@@ -200,38 +202,17 @@ function choose() {
     + (state.overview.remediator ? '' : '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems. Step 2 recognises one where it runs.</p>');
 }
 
-// The details for image signatures: whose they must be, and from where images may come.
-function signing() {
-  const c = state.choices, strict = c.images === 'Known';
-  if (c.images === 'Off') return '';
-  // A saved place stays in the list, even if no app uses it any more.
-  const places = [...state.overview.places, ...c.signedPlaces.filter(n => !state.overview.places.some(p => p.name === n)).map(name => ({ name, apps: 0 }))];
-  const field = 'mt-2 w-full p-3 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-200 placeholder:text-slate-500';
-  const pick = (value, title) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="signer" value="${value}" ${state.signer === value ? 'checked' : ''} class="accent-cyan-400 w-4 h-4">${title}</label>`;
-  return `<div class="panel p-5 -mt-3 mb-7"><fieldset><legend class="font-semibold text-sm">Which of these are yours, and signed?</legend>
-    <p class="text-xs text-slate-400 mt-1">These are the places your apps’ images come from. ${strict ? 'You can leave them all unticked. Any other place is refused.' : 'Images from places you don’t tick aren’t checked.'}</p>
-    <div class="mt-3 divide-y divide-slate-800">${places.map(p => `<label class="flex items-center justify-between gap-3 py-2.5 cursor-pointer"><span class="flex items-center gap-3 min-w-0">
-      <input type="checkbox" name="signedPlaces" value="${esc(p.name)}" ${c.signedPlaces.includes(p.name) ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 shrink-0"><span class="font-mono text-sm text-cyan-300 break-all">${esc(p.name)}</span></span>
-      <span class="text-xs text-slate-400 shrink-0">${count(p.apps, 'app')}</span></label>`).join('') || '<p class="py-2 text-sm text-slate-400">No app uses an image yet.</p>'}</div></fieldset>
-    ${c.signedPlaces.length ? `<fieldset class="mt-5"><legend class="font-semibold text-sm">Who signs them?</legend><div class="flex flex-wrap gap-x-6 gap-y-2 mt-3">${pick('key', 'I have a cosign key')}${pick('github', 'GitHub Actions')}</div>
-      ${state.signer === 'key' ? `<label class="block mt-4 text-xs text-slate-400">Your public key, usually in cosign.pub. Never paste the private one.<textarea name="signKey" rows="4" spellcheck="false" placeholder="-----BEGIN PUBLIC KEY-----" class="${field}">${esc(c.signKey)}</textarea></label>`
-        : `<label class="block mt-4 text-xs text-slate-400">The GitHub account that builds them, or one repository. This only works for images signed without a key.<input name="signGitHub" value="${esc(c.signGitHub)}" spellcheck="false" placeholder="acme or acme/shop" class="${field}"></label>`}</fieldset>` : ''}</div>`;
-}
-
 // Explains what is missing on step 3, or returns nothing.
 function missing() {
   const c = state.choices;
   if (c.mesh !== 'Off' && !state.overview.mesh) return 'We can’t find Istio or Linkerd here. Under “Must services prove who they are?”, choose “Off”.';
   if (c.exploited !== 'Off' && !state.overview.scanner) return 'We can’t find a vulnerability scanner here. Under “What about images that attackers know how to break into?”, choose “Only tell me”.';
   if (c.scanFirst === 'On' && noWait()) return `${noWait()} Under “May an image start before it was scanned?”, choose “${SCAN_FIRST.Off}”.`;
-  if (c.images === 'Signed' && !c.signedPlaces.length) return 'Under “Which images may run?”, tick at least one place whose images you sign.';
-  if (c.images !== 'Off' && c.signedPlaces.length && state.signer === 'key' && c.signKey.includes('PRIVATE KEY')) { c.signKey = ''; return 'That was your private key, so we removed it. It never left this page. Paste the public one, usually in cosign.pub.'; }
-  if (c.images !== 'Off' && c.signedPlaces.length && !(state.signer === 'key' ? c.signKey : c.signGitHub).trim()) return state.signer === 'key' ? 'Paste your public key, so we can recognise your signature.' : 'Name the GitHub account that builds your images.';
-  return '';
+  return noSigner();
 }
 
-// What the server gets: only the signer that is chosen.
-const answers = () => ({ ...state.choices, signKey: state.signer === 'key' ? state.choices.signKey : '', signGitHub: state.signer === 'github' ? state.choices.signGitHub : '' });
+// What the server gets.
+const answers = () => ({ ...state.choices, ...chosenSigner() });
 
 // What protects one app while it runs, and what we left out for it, with the reason.
 function running(w) {
@@ -465,6 +446,7 @@ function preview() {
     + infrastructure() + links()
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
+    + imageFacts()
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
     + scanNotice()
     + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
@@ -643,7 +625,7 @@ const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens ins
 // The report of step 7 as a file.
 function reportText() {
   const p = state.plan, t = tally();
-  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}\n- Exploited vulnerabilities: ${EXPLOITED[state.choices.exploited]}\n- New images: ${SCAN_FIRST[state.choices.scanFirst]}\n`
+  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}${mustSign() && state.choices.proofs.length && state.signer !== 'notary' ? `, with proof of ${state.choices.proofs.map(k => PROOFS[k][0].toLowerCase()).join(' and ')}` : ''}\n- Exploited vulnerabilities: ${EXPLOITED[state.choices.exploited]}\n- New images: ${SCAN_FIRST[state.choices.scanFirst]}\n`
     + `- Test attacks stopped: ${t.run ? `${t.stopped} of ${t.tested} (${t.untested} couldn’t be tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
     + (state.networkProof?.length ? `\n## Test connections\n\n${state.networkProof.map(a => `- ${a.namespace}${a.app ? '/' + a.app : ''}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
     + (state.runtimeProof?.length ? `\n## Test attacks inside running apps\n\n${state.runtimeProof.map(a => `- ${a.namespace}/${a.app}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
@@ -685,7 +667,7 @@ function useAnswers() {
   state.choices.exploited ||= 'Off';
   state.choices.scanFirst ||= 'Off';
   state.choices.lock ||= 'Off';
-  state.signer = state.choices.signGitHub ? 'github' : 'key';
+  openSigner();
 }
 
 // Starts from the answers in a file that you picked. It can be any earlier download.
@@ -915,7 +897,7 @@ document.addEventListener('change', e => {
   if (state.asking && name.startsWith('exception')) return void (state.asking[name === 'exceptionWhy' ? 'why' : 'days'] = value);
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
-  else if (name === 'signer') state.signer = value;
+  else if (name === 'signer' || name === 'from' || name === 'branch') state[name] = value;
   else if (name === 'sandboxes') c.sandboxes = value === 'On' ? state.overview.sandboxes : [];
   else c[name] = value;
   if (name === 'network' && value === 'Off') c.trial = false;

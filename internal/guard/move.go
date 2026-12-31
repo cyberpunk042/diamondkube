@@ -233,11 +233,10 @@ func (c Choices) levels() []level {
 		l = append(l, level{"Network rules", "Only tried out"})
 	}
 	if len(c.SignedPlaces) > 0 && c.Images != ImagesOff && c.Images != "" {
-		by := "GitHub, " + c.SignGitHub
-		if c.SignGitHub == "" {
-			by = "your key"
+		l = append(l, level{"Signed by " + c.signer(), strings.Join(slices.Sorted(slices.Values(c.SignedPlaces)), ", ")})
+		for _, p := range c.Proofs {
+			l = append(l, level{"Your images must", proofWords[p]})
 		}
-		l = append(l, level{"Signed by " + by, strings.Join(slices.Sorted(slices.Values(c.SignedPlaces)), ", ")})
 	}
 	return l
 }

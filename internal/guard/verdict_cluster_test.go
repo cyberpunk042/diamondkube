@@ -249,7 +249,12 @@ func asksFor(ctx context.Context, c *Cluster, from *corev1.Pod, ip string, port 
 		if ok = strings.Contains(r.out, "hello"); ok == expect {
 			return ok
 		}
-		time.Sleep(2 * time.Second)
+		if expect {
+			time.Sleep(2 * time.Second)
+		} else {
+			// Linkerd keeps a connection for 5 seconds after its last use. Asking sooner would keep it open for ever.
+			time.Sleep(8 * time.Second)
+		}
 	}
 	return ok
 }

@@ -117,10 +117,11 @@ func TestMoveWithAnotherName(t *testing.T) {
 func TestEveryAnswerMoves(t *testing.T) {
 	t.Parallel()
 	// Shown together with the places that have to be signed.
-	with := map[string]string{"SignKey": "SignedPlaces", "SignGitHub": "SignedPlaces"}
+	with := map[string]string{"SignKey": "SignedPlaces", "SignGitHub": "SignedPlaces", "SignCert": "SignedPlaces"}
 	full := movable().Answers
 	full.ScanFirst = ScanFirstOn
 	full.Images, full.SignedPlaces, full.SignGitHub = ImagesKnown, []string{"ghcr.io/acme/"}, "acme/shop"
+	full.SignFrom, full.Proofs = "refs/heads/main", []string{ProofBuild}
 	full.Sandboxes = []string{"gvisor"}
 	shown := func(c Choices) (s string) {
 		for _, x := range c.levels() {

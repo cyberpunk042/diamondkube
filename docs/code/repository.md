@@ -48,7 +48,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`agents.sh`](../../demo/agents.sh) | Installs Agent Sandbox, and gVisor on the node |
 | [`argo.sh`](../../demo/argo.sh) | Installs Argo CD. It fetches the images one after the other first, because a registry that refuses once makes Kubernetes wait for long |
 | [`audited.sh`](../../demo/audited.sh) | Makes the audit policy and the key for `audited-kind.yaml`. Run it first |
-| [`sign.sh`](../../demo/sign.sh) | Fills a registry with images that are signed, unsigned, or signed by a stranger, and makes the keys |
+| [`sign.sh`](../../demo/sign.sh) | Fills a registry with images that are signed in every way we support, unsigned, or signed by a stranger, some with proof of how they were built. Makes the keys |
 | [`node-tools.sh`](../../demo/node-tools.sh) | Downloads what the makers of tools like Longhorn publish. It installs nothing: a test reads the files |
 | [`pretend.sh`](../../demo/pretend.sh) | Runs tests for real clusters against the pretend one of [the browser demo](demo.md) |
 | [`size.sh`](../../demo/size.sh) | Adds 200 pretend nodes and 2,000 pretend apps. Kwok plays the nodes, and everything else is real |
@@ -215,6 +215,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | Screenshot | It shows |
 |---|---|
 | [`01-home.png`](../images/01-home.png), [`11-home-after.png`](../images/11-home-after.png) | The home screen, before and after |
+| [`signers.png`](../images/signers.png) | Who signs your images, and what they must prove |
 | [`02-attacker-before.png`](../images/02-attacker-before.png), [`12-attacker-after.png`](../images/12-attacker-after.png) | What an attacker could reach, before and after |
 | [`03-connect.png`](../images/03-connect.png), [`04-choose.png`](../images/04-choose.png), [`05-preview.png`](../images/05-preview.png), [`06-fixes.png`](../images/06-fixes.png), [`07-connections.png`](../images/07-connections.png), [`08-apply.png`](../images/08-apply.png), [`09-prove.png`](../images/09-prove.png), [`10-keep.png`](../images/10-keep.png) | The steps of the walkthrough, in order |
 | [`learning.png`](../images/learning.png), [`ready.png`](../images/ready.png), [`report.png`](../images/report.png), [`clusters.png`](../images/clusters.png), [`vulnerabilities.png`](../images/vulnerabilities.png), [`watcher.png`](../images/watcher.png) | The pages that the other guides are about |

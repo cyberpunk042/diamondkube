@@ -136,19 +136,19 @@ var (
 func (c *Choices) validateImages() error {
 	switch c.Images {
 	case "", ImagesOff:
-		c.Images, c.SignedPlaces, c.SignKey, c.SignGitHub = ImagesOff, []string{}, "", ""
+		c.Images = ImagesOff
+		c.forgetSigner()
 		return nil
 	case ImagesSigned, ImagesKnown:
 	default:
 		return fmt.Errorf("unknown image protection %q", c.Images)
 	}
 	c.SignedPlaces = slices.Compact(slices.Sorted(slices.Values(c.SignedPlaces)))
-	c.SignKey, c.SignGitHub = strings.TrimSpace(c.SignKey), strings.Trim(strings.TrimSpace(c.SignGitHub), "/")
 	if len(c.SignedPlaces) == 0 {
 		if c.Images == ImagesSigned {
 			return errors.New("pick at least one place whose images must be signed")
 		}
-		c.SignedPlaces, c.SignKey, c.SignGitHub = []string{}, "", ""
+		c.forgetSigner()
 		return nil
 	}
 	for _, p := range c.SignedPlaces {
@@ -156,34 +156,11 @@ func (c *Choices) validateImages() error {
 			return fmt.Errorf("%q isn't a place images come from", p)
 		}
 	}
-	switch {
-	case c.SignKey == "" && c.SignGitHub == "":
-		return errors.New("say who signs your images: paste your public key, or name your GitHub account")
-	case c.SignKey != "" && c.SignGitHub != "":
-		return errors.New("choose either a key or GitHub, not both")
-	case strings.Contains(c.SignKey, "PRIVATE KEY"):
-		return errors.New("that's a private key. Keep it secret. Paste the public one, usually cosign.pub")
-	case c.SignKey != "":
-		if _, err := publicKey(c.SignKey); err != nil {
-			return errors.New("that isn't a public key. It should start with -----BEGIN PUBLIC KEY-----")
-		}
-		c.SignKey += "\n"
-	case !githubForm.MatchString(strings.TrimPrefix(c.SignGitHub, "https://github.com/")):
-		return errors.New("write the GitHub account as acme, or one repository as acme/shop")
-	default:
-		c.SignGitHub = strings.TrimPrefix(c.SignGitHub, "https://github.com/")
-	}
-	return nil
+	return c.validateSigner()
 }
 
 func publicKey(pem string) (crypto.PublicKey, error) {
 	return cryptoutils.UnmarshalPEMToPublicKey([]byte(pem))
-}
-
-// githubSubject matches any workflow of an account, or of one repository. Names on GitHub
-// ignore case.
-func githubSubject(who string) string {
-	return `(?i)^https://github\.com/` + regexp.QuoteMeta(who) + `/`
 }
 
 // ImageFacts is what the cluster and the registries say about the images in use.
@@ -191,7 +168,8 @@ type ImageFacts struct {
 	Places []string // where images in use come from
 	// Problems holds, for each image that must be signed, why Kyverno would refuse it.
 	Problems map[string]string
-	Secrets  []string // registry passwords in Kyverno's namespace
+	Proofs   []ImageProof // what each of those images says about itself
+	Secrets  []string     // registry passwords in Kyverno's namespace
 }
 
 // imageRules returns the rules for the image answers.
@@ -269,25 +247,35 @@ func signedImages(c Choices, f ImageFacts) Rule {
 	pattern := placesPattern(c.SignedPlaces)
 	re := regexp.MustCompile(pattern)
 	fix := "Sign it with your key: cosign sign --key cosign.key IMAGE@DIGEST"
+	switch {
+	case c.SignGitHub != "":
+		fix = "Build it with GitHub Actions in " + c.SignGitHub + ", and add a step that runs cosign sign."
+		if from := fromWords(c.SignFrom); from != "" {
+			fix = "Build it with GitHub Actions in " + c.SignGitHub + ", from " + from + ", and add a step that runs cosign sign."
+		}
+	case c.SignCert != "":
+		fix = "Sign it with your certificate: notation sign IMAGE@DIGEST"
+	}
+	steps := fix
+	for _, p := range c.Proofs {
+		steps += " " + proofFix(c, p)
+	}
 	// A public log entry is optional for a signature made with your own key: the
 	// signature is checked against the key you pasted. Set
 	// DIAMONDKUBE_REQUIRE_TLOG=1 to make the policy require a log entry too,
 	// matching the preview (verify.go).
-	who := map[string]any{
-		"key": map[string]any{"data": c.SignKey},
+	who := c.attestors(os.Getenv("DIAMONDKUBE_REQUIRE_TLOG") == "1")
+	names := make([]string, len(who))
+	for i, w := range who {
+		names[i] = fmt.Sprintf("attestors[%q]", w.(map[string]any)["name"])
 	}
-	if os.Getenv("DIAMONDKUBE_REQUIRE_TLOG") != "1" {
-		who["ctlog"] = map[string]any{"insecureIgnoreTlog": true, "insecureIgnoreSCT": true}
-	}
-	if c.SignGitHub != "" {
-		fix = "Build it with GitHub Actions in " + c.SignGitHub + ", and add a step that runs cosign sign."
-		who = map[string]any{"keyless": map[string]any{"identities": []any{map[string]any{
-			"issuer": githubIssuer, "subjectRegExp": githubSubject(c.SignGitHub)}}}}
-	}
+	signers := "[" + strings.Join(names, ", ") + "]"
+	const images = "(images.containers + images.initContainers + images.ephemeralContainers)"
+	types, checks := c.proofRules(images, signers)
 	return Rule{
 		ID: signedRule, Title: "Your images are signed",
 		Why:    "A signature proves that you built the image, and that nobody has changed it since.",
-		Fix:    fix,
+		Fix:    steps,
 		Attack: "Run an image you didn't sign",
 		check: func(pod map[string]any) string {
 			var out []string
@@ -312,11 +300,14 @@ func signedImages(c Choices, f ImageFacts) Rule {
 			// A version tag can be moved to another image. This makes the cluster run exactly
 			// the image that was checked.
 			spec["validationConfigurations"] = map[string]any{"mutateDigest": action == "Deny", "verifyDigest": false, "required": false}
-			spec["attestors"] = []any{map[string]any{"name": "you", "cosign": who}}
-			spec["validations"] = []any{map[string]any{
-				"expression": "(images.containers + images.initContainers + images.ephemeralContainers).all(i, verifyImageSignatures(i, [attestors.you]) > 0)",
+			spec["attestors"] = who
+			if len(types) > 0 {
+				spec["attestations"] = types
+			}
+			spec["validations"] = append([]any{map[string]any{
+				"expression": images + ".all(i, verifyImageSignatures(i, " + signers + ") > 0)",
 				"message":    "Your images are signed. " + fix,
-			}}
+			}}, checks...)
 			if len(f.Secrets) > 0 {
 				names := make([]any, len(f.Secrets))
 				for i, s := range f.Secrets {
@@ -431,12 +422,14 @@ func (c *Cluster) imageFacts(ctx context.Context, ws []Workload, ch Choices) (Im
 			defer func() { <-slots }()
 			one, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			why := problem(v.verify(one, i))
+			p := v.check(one, i)
 			mu.Lock()
-			f.Problems[i] = why
+			f.Problems[i] = p.Problem
+			f.Proofs = append(f.Proofs, p)
 			mu.Unlock()
 		})
 	}
 	wg.Wait()
+	slices.SortFunc(f.Proofs, func(a, b ImageProof) int { return strings.Compare(a.Image, b.Image) })
 	return f, ctx.Err()
 }

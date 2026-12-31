@@ -23,6 +23,8 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`guard_test.go`](../../internal/guard/guard_test.go) | Each attack breaks its own rule and no other, so step 6 can't credit the wrong one. The digest changes when the effect does |
 | [`metrics_test.go`](../../internal/guard/metrics_test.go) | Prometheus label values escape `\r`, `\t`, `\n`, `\` and `"`, so one odd value can't break a whole scrape |
 | [`exceptions_test.go`](../../internal/guard/exceptions_test.go) | An exception stays narrow. With the makers' own files, it also checks that no tool on the nodes is refused |
+| [`proofs_test.go`](../../internal/guard/proofs_test.go) | Every answer about signers, branches and proofs, look-alikes of a branch, and what signed statements say |
+| [`proofs_registry_test.go`](../../internal/guard/proofs_registry_test.go) | Images that cosign, Vault and Notary really signed, in a registry and without a cluster. In CI also our own image, once it's published |
 | [`images_test.go`](../../internal/guard/images_test.go) | Places are recognised in every spelling, and wrong answers about images are refused |
 | [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
 | [`userns_test.go`](../../internal/guard/userns_test.go) | Which nodes can give a pod users of its own, and which apps can't have them |
@@ -165,7 +167,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`tools_cluster_test.go`](../../internal/guard/tools_cluster_test.go) | cert-manager and Vault, closed. New certificates and new pods must still work |
 | [`argo_cluster_test.go`](../../internal/guard/argo_cluster_test.go) | Argo CD, closed, must go on deploying from a real Git server, and then keep our own rules in the cluster |
 | [`runtime_cluster_test.go`](../../internal/guard/runtime_cluster_test.go) | The guards with a real KubeArmor or Tetragon, and what happens when Tetragon has no room for more policies |
-| [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. A job that already runs must be able to finish |
+| [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. Kyverno and our preview agree about every signer and proof. A job that already runs must be able to finish |
 | [`gate_cluster_test.go`](../../internal/guard/gate_cluster_test.go) | Kubernetes itself stops everyone but the watcher from letting a pod go, and stops the watcher from changing more. With a real scanner, a new image waits, is scanned and starts, also one that a tool adds to the pod |
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
 | [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |

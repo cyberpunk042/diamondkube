@@ -79,7 +79,7 @@ func TestImageAnswers(t *testing.T) {
 	if err := c.validateImages(); err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(githubSubject(c.SignGitHub))
+	re := regexp.MustCompile(githubSubject(c.SignGitHub, ""))
 	if !re.MatchString("https://github.com/Acme/shop/.github/workflows/release.yml@refs/tags/v1") {
 		t.Error("the repository's own workflow doesn't match")
 	}

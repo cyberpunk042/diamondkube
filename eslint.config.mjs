@@ -27,7 +27,7 @@ const shared = {
   count: 'readonly', request: 'readonly', call: 'readonly', lines: 'readonly',
   run: 'readonly', CHIP: 'readonly', chip: 'readonly', heading: 'readonly',
   tile: 'readonly', guard: 'readonly', rule: 'readonly', connect: 'readonly',
-  check: 'readonly', choose: 'readonly', signing: 'readonly', missing: 'readonly',
+  check: 'readonly', choose: 'readonly', missing: 'readonly',
   answers: 'readonly', running: 'readonly', networking: 'readonly', trial: 'readonly',
   unnamed: 'readonly', websites: 'readonly', connections: 'readonly', mayMove: 'readonly',
   setRanges: 'readonly', system: 'readonly', identity: 'readonly', sharedAccount: 'readonly',
@@ -47,6 +47,9 @@ const shared = {
   MARK: 'readonly', vulnerabilities: 'readonly', home: 'readonly', auditors: 'readonly',
   production: 'readonly', steps: 'readonly', COPY: 'readonly', COPIED: 'readonly',
   extras: 'readonly', copy: 'readonly', render: 'readonly',
+  // signing.js
+  SIGNERS: 'readonly', PROOFS: 'readonly', CLOUD_KEYS: 'readonly', mustSign: 'readonly', signing: 'readonly', signer: 'readonly',
+  proofs: 'readonly', noSigner: 'readonly', chosenSigner: 'readonly', openSigner: 'readonly', imageFacts: 'readonly',
   // ask.js
   TABS: 'readonly', PROVIDERS: 'readonly', PLACES: 'readonly', ask: 'writable',
   appKey: 'readonly', settings: 'readonly', ASK_LOAD: 'readonly', openAsk: 'readonly',

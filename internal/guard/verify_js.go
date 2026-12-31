@@ -14,8 +14,9 @@ var errInBrowser = errors.New("couldn't be checked, because this demo runs in yo
 type verifier struct{}
 
 func newVerifier(Choices, []remote.Option) (*verifier, error) { return &verifier{}, nil }
-func (*verifier) verify(context.Context, string) error        { return errInBrowser }
-func problem(err error) string                                { return err.Error() }
+func (*verifier) check(_ context.Context, image string) ImageProof {
+	return ImageProof{Image: image, Problem: errInBrowser.Error()}
+}
 func signatureOf(context.Context, string, []remote.Option) (string, string, error) {
 	return "", "", errInBrowser
 }

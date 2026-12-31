@@ -92,7 +92,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 |---|---|
 | [Starting and running apps](docs/apps.md) | The rules, the exceptions for tools, the fixes, and the limits for running apps |
 | [Old Kyverno policies](docs/old-policies.md) | Rules that Kyverno 1.20 doesn't run any more, rewritten and tried |
-| [Signed images](docs/signatures.md) | Only images that you signed, from places that you know |
+| [Signed images](docs/signatures.md) | Only images that you signed, from places and branches that you know, with proof of how they were built |
 | [Known vulnerabilities](docs/vulnerabilities.md) | Which ones matter first, refusing those images, and scanning new ones before they start |
 | [The network](docs/network.md) | Deny by default, opening connections, gateways, Calico, Cilium |
 | [Your infrastructure](docs/infrastructure.md) | Databases, queues and tools: what runs where, and who may use it |

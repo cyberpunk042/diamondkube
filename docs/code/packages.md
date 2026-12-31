@@ -109,6 +109,12 @@ The page where you ask: what an attacker could reach, why something was refused,
 
 "May an image start before it was scanned?" The question of step 3, what it needs, and how the preview shows an app that would wait.
 
+### static/signing.js
+
+[`internal/web/static/signing.js`](../../internal/web/static/signing.js)
+
+"Which images may run?" The questions about whose they are, who signs them, from which branch and what they must prove. The preview shows here what each image says about itself.
+
 ### static/rights.js
 
 [`internal/web/static/rights.js`](../../internal/web/static/rights.js)

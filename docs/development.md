@@ -16,13 +16,13 @@ These tests change the cluster they're given, so use a disposable one with Kyver
 DIAMONDKUBE_TEST_KUBECONFIG=/path/to/kubeconfig go test -tags cluster -count=1 ./internal/guard/
 ```
 
-Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](../.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_RUNTIME` to `KubeArmor` or `Tetragon` to include the runtime tests, `DIAMONDKUBE_TEST_GITHUB=1` to check a public image that GitHub Actions signed, and `DIAMONDKUBE_TEST_TOOLS=1` after running `demo/tools.sh`, which installs cert-manager and Vault. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane` and `cosign`:
+Set `DIAMONDKUBE_TEST_CHART` to the YAML of Kyverno's policy chart, as [CI does](../.github/workflows/ci.yml), to test that DiamondKube recognises it. Set `DIAMONDKUBE_TEST_RUNTIME` to `KubeArmor` or `Tetragon` to include the runtime tests, `DIAMONDKUBE_TEST_GITHUB=1` to check public images that GitHub Actions signed and described, and `DIAMONDKUBE_TEST_TOOLS=1` after running `demo/tools.sh`, which installs cert-manager and Vault. If your cluster can't download from Docker Hub, set `DIAMONDKUBE_TEST_LATEST` to a copy of BusyBox tagged `latest`. The signature tests need a registry you can throw away. This fills it, and needs `crane`, `cosign` and `notation`. With `VAULT_ADDR` and `VAULT_TOKEN`, it also signs with a key in that Vault:
 
 ```bash
 demo/sign.sh REGISTRY /path/to/keys
 ```
 
-Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS` to that folder. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
+Then set `DIAMONDKUBE_TEST_REGISTRY` to the registry and `DIAMONDKUBE_TEST_KEYS` to that folder. `go test -run TestSignersAndProofs ./internal/guard` then checks every signer without a cluster. This walks through the wizard in Chrome, on the cluster `kubectl` points at:
 
 ```bash
 go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
