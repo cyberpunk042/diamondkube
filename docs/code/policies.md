@@ -162,7 +162,7 @@ Explains why something couldn't start. `Refusals()` reads the notes that Kuberne
 
 Writes a patch for every app that breaks a rule. It doesn't guess: `look()` gathers evidence first, from the running pod and from the image.
 
-`lookInside()` runs four commands that only read: `date`, `id`, `cat` and `find`. They show who the app runs as, what it wrote since it started, and which ports it listens on. `writeFix()` then goes through the rules, and `tryFix()` asks the cluster whether it would accept the patch, without making the change.
+`lookInside()` runs four commands that only read: `date`, `id`, `cat` and `find`. They show who the app runs as, what it wrote since it started, and which ports it listens on. If the container ends in the middle of that, `lookWith()` throws the whole look away, because half an answer would lead to a wrong fix. `writeFix()` then goes through the rules, and `tryFix()` asks the cluster whether it would accept the patch, without making the change.
 
 **Good to know**
 

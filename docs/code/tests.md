@@ -26,7 +26,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`proofs_test.go`](../../internal/guard/proofs_test.go) | Every answer about signers, branches and proofs, look-alikes of a branch, and what signed statements say |
 | [`proofs_registry_test.go`](../../internal/guard/proofs_registry_test.go) | Images that cosign, Vault and Notary really signed, in a registry and without a cluster. In CI also our own image, once it's published |
 | [`images_test.go`](../../internal/guard/images_test.go) | Places are recognised in every spelling, and wrong answers about images are refused |
-| [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, and a file that someone edited is never replaced |
+| [`fix_test.go`](../../internal/guard/fix_test.go) | A patch follows from the evidence, a look that was cut short is no evidence, and a file that someone edited is never replaced |
 | [`userns_test.go`](../../internal/guard/userns_test.go) | Which nodes can give a pod users of its own, and which apps can't have them |
 | [`runs_test.go`](../../internal/guard/runs_test.go) | What several looks into one job add up to, and that a changed job is a new one |
 | [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, which version comes next, and when a missing scan won't come by itself. It also makes the command that CI installs the scanner with |

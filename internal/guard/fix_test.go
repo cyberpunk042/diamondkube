@@ -1,13 +1,16 @@
 package guard
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"k8s.io/client-go/util/exec"
 	"sigs.k8s.io/yaml"
 )
 
@@ -206,5 +209,42 @@ func TestSaveFixes(t *testing.T) {
 	}
 	if _, err := SaveFixes(dir, []Fix{{File: "../b.yaml", Patch: "a: 1\n"}}); err == nil {
 		t.Error("it left its folder")
+	}
+}
+
+// A job can end between two of our questions. A missing answer isn't "yes" or "no", so such a look must not count.
+func TestLookCutShort(t *testing.T) {
+	t.Parallel()
+	const now = 1767225600
+	gone := []error{errors.New("container not found"), exec.CodeExitError{Err: errors.New("killed"), Code: 137}}
+	look := func(stopsAt int, gone error) (looked, int) {
+		n := 0
+		return lookWith(func(cmd ...string) execResult {
+			if n++; n > stopsAt {
+				return execResult{err: gone}
+			}
+			switch s := strings.Join(cmd, " "); {
+			case s == "id -u":
+				return execResult{out: "0\n"}
+			case s == "date -u +%s":
+				return execResult{out: strconv.Itoa(now) + "\n"}
+			case s == "cat /proc/mounts":
+				return execResult{out: "overlay / overlay rw 0 0\nproc /proc proc rw 0 0\n"}
+			case strings.HasPrefix(s, "find / "):
+				return execResult{out: "/var/early/a/1\n", err: exec.CodeExitError{Err: errors.New("a folder that it may not read"), Code: 1}}
+			}
+			return execResult{}
+		}, time.Unix(now-18, 0), false), n
+	}
+	whole, all := look(1000, nil)
+	if !whole.ok || whole.fullTmp || !slices.Equal(whole.folders, []string{"/var/early"}) || len(whole.stuck) > 0 {
+		t.Fatalf("a whole look: %+v", whole)
+	}
+	for _, err := range gone {
+		for i := range all {
+			if x, _ := look(i, err); x.ok || x.fullTmp || len(x.stuck) > 0 || i > 0 && x.why == "" {
+				t.Errorf("it ended after %d of %d answers (%v), and the look counts: %+v", i, all, err, x)
+			}
+		}
 	}
 }
