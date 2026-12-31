@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -252,6 +253,27 @@ func TestWhisker(t *testing.T) {
 	}
 	if !strings.HasPrefix(asked[0], "/whisker-backend/flows?startTimeGte=") {
 		t.Errorf("it asked for %v", asked)
+	}
+}
+
+// Calico answers with an error if someone asks for what comes from now on: its own "now" is the end.
+func TestWhiskerFromNow(t *testing.T) {
+	now := time.Now()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		since, _ := strconv.ParseInt(r.URL.Query().Get("startTimeGte"), 10, 64)
+		if since >= time.Now().Add(-10*time.Second).Unix() { // its clock is behind
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			return
+		}
+		one := func(at time.Time, port int) string {
+			return fmt.Sprintf(`{"end_time":%q,"action":"Deny","source_name":"a","source_namespace":"shop","dest_name":"b","dest_namespace":"shop","protocol":"tcp","dest_port":%d}`, at.Format(time.RFC3339), port)
+		}
+		_, _ = fmt.Fprintf(w, `{"items":[%s,%s]}`, one(now.Add(-30*time.Second), 1), one(now.Add(5*time.Second), 2))
+	}))
+	defer s.Close()
+	l, err := Whisker{URL: s.URL}.list(t.Context(), now)
+	if err != nil || len(l) != 1 || l[0].Port != 2 {
+		t.Errorf("it should hear only what came after it started: %+v, %v", l, err)
 	}
 }
 

@@ -4,8 +4,11 @@ package guard
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -276,4 +279,79 @@ func mapString(m map[string]string) string {
 		b.WriteString(k + "=" + v + "; ")
 	}
 	return b.String()
+}
+
+// KubeArmor switches itself off when it can't load what it needs in time. Here it gets a thousandth of a
+// second, so that it always happens. DiamondKube has to see that, and the command it offers has to help.
+func TestKubeArmorQuits(t *testing.T) {
+	if keeperUnderTest(t) != kubeArmor {
+		t.Skip("only KubeArmor does this")
+	}
+	c, ctx := testCluster(t)
+	const ns = "kubearmor"
+	kubectl := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "kubectl", append([]string{"--kubeconfig", os.Getenv("DIAMONDKUBE_TEST_KUBECONFIG")}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("kubectl %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	l, err := c.kube.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{LabelSelector: kubeArmor.pods})
+	if err != nil || len(l.Items) == 0 {
+		t.Fatal("no KubeArmor", err)
+	}
+	set, usual := l.Items[0].Name, l.Items[0].Spec.Template.Spec.Containers[0].Args
+	// With OnDelete, a pod only gets new settings once it's deleted. The operator would undo all this.
+	change := func(args []string, strategy string) {
+		t.Helper()
+		b, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kubectl("patch", "daemonset", set, "-n", ns, "--type=json", "-p", fmt.Sprintf(
+			`[{"op":"replace","path":"/spec/template/spec/containers/0/args","value":%s},{"op":"replace","path":"/spec/updateStrategy","value":{"type":%q}}]`, b, strategy))
+	}
+	kubectl("scale", "deployment/kubearmor-operator", "-n", ns, "--replicas=0")
+	t.Cleanup(func() {
+		change(usual, "RollingUpdate")
+		kubectl("rollout", "status", "daemonset/"+set, "-n", ns, "--timeout=3m")
+		kubectl("scale", "deployment/kubearmor-operator", "-n", ns, "--replicas=1")
+	})
+	if _, armor, err := c.keeper(ctx); err != nil || !armor.Ready {
+		t.Fatalf("KubeArmor should work before the test: %+v, %v", armor, err)
+	}
+
+	change(append(slices.Clone(usual), "-initTimeout=1ms"), "OnDelete")
+	kubectl("delete", "pod", "-n", ns, "-l", kubeArmor.pods)
+	eventually(t, "it should see that KubeArmor switched itself off", func() (bool, string) {
+		_, armor, err := c.keeper(ctx)
+		return err == nil && len(armor.quit) > 0, fmt.Sprintf("%+v, %v", armor, err)
+	})
+	change(usual, "OnDelete")
+	t.Log(kubectl("get", "pods", "-n", ns, "-l", kubeArmor.pods))
+	if plain, err := c.tool(ctx, kubeArmor.pods); err != nil || !plain.Ready {
+		t.Errorf("Kubernetes should still call it ready, or this isn't what we look for: %+v, %v", plain, err)
+	}
+
+	d, err := c.Diamond(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := d.Facets[slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == "running" })]
+	if f.Level != LevelNone || f.Next == nil || !strings.HasPrefix(f.Next.Command, "kubectl delete pod -n kubearmor ") {
+		t.Fatalf("%+v, next %+v", f, f.Next)
+	}
+	t.Log(f.Facts, f.Next.Command)
+
+	kubectl(strings.Fields(f.Next.Command)[1:]...)
+	kubectl("wait", "pod", "-n", ns, "-l", kubeArmor.pods, "--for=condition=Ready", "--timeout=3m")
+	eventually(t, "the command should start it again", func() (bool, string) {
+		_, armor, err := c.keeper(ctx)
+		return err == nil && armor.Ready, fmt.Sprintf("%+v, %v", armor, err)
+	})
+	eventually(t, "KubeArmor should load everything this time", func() (bool, string) {
+		out := kubectl("logs", "-n", ns, "-l", kubeArmor.pods, "-c", "kubearmor", "--tail=-1")
+		return strings.Contains(out, "informer caches synced successfully"), "its log doesn't say so"
+	})
 }

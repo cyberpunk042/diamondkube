@@ -153,6 +153,9 @@ func TestPhonebook(t *testing.T) {
 func TestKnocks(t *testing.T) {
 	t.Parallel()
 	k := &knocks{}
+	if first := k.since(); !k.since().Equal(first) {
+		t.Error("after a failure it forgets what was refused since the start")
+	}
 	if time.Since(k.since()) > time.Minute {
 		t.Error("what came before isn't news")
 	}

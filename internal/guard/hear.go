@@ -51,6 +51,7 @@ type knock struct {
 type knocks struct {
 	mu    sync.Mutex
 	l     []knock
+	began time.Time // when it was first asked to listen
 	upto  time.Time
 	hears string // the network that it hears now
 }
@@ -77,10 +78,14 @@ func (k *knocks) take() (l []knock, hears string) {
 }
 
 // since tells where to go on after an interruption. What was refused before the watcher started isn't news.
+// It gives the same start again until something was heard, so what's refused in between isn't lost.
 func (k *knocks) since() time.Time {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return cmp.Or(k.upto, time.Now())
+	if k.began.IsZero() {
+		k.began = time.Now()
+	}
+	return cmp.Or(k.upto, k.began)
 }
 
 // silent notes that nothing can be heard right now.

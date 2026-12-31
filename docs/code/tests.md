@@ -99,7 +99,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 
 | File | What it makes sure of |
 |---|---|
-| [`traffic_test.go`](../../internal/traffic/traffic_test.go) | The notes show every time that nobody listened, and an answer isn't mistaken for a new connection. Stand-ins play Hubble Relay and Whisker |
+| [`traffic_test.go`](../../internal/traffic/traffic_test.go) | The notes show every time that nobody listened, and an answer isn't mistaken for a new connection. Stand-ins play Hubble Relay and Whisker, also one that refuses a question about "since now" |
 | [`assist_test.go`](../../internal/assist/assist_test.go) | Secrets stay here, nothing goes out unseen, and a model that obeys an attacker can't get a command or a link onto the screen |
 | [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
 | [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
@@ -172,7 +172,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`ways_cluster_test.go`](../../internal/guard/ways_cluster_test.go) | Visitors through a real gateway or Ingress controller. Nobody gets around it, and closing the way closes it |
 | [`tools_cluster_test.go`](../../internal/guard/tools_cluster_test.go) | cert-manager and Vault, closed. New certificates and new pods must still work |
 | [`argo_cluster_test.go`](../../internal/guard/argo_cluster_test.go) | Argo CD, closed, must go on deploying from a real Git server, and then keep our own rules in the cluster |
-| [`runtime_cluster_test.go`](../../internal/guard/runtime_cluster_test.go) | The guards with a real KubeArmor or Tetragon, and what happens when Tetragon has no room for more policies |
+| [`runtime_cluster_test.go`](../../internal/guard/runtime_cluster_test.go) | The guards with a real KubeArmor or Tetragon, a KubeArmor that switches itself off, and what happens when Tetragon has no room for more policies |
 | [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. Kyverno and our preview agree about every signer and proof. A job that already runs must be able to finish |
 | [`gate_cluster_test.go`](../../internal/guard/gate_cluster_test.go) | Kubernetes itself stops everyone but the watcher from letting a pod go, and stops the watcher from changing more. With a real scanner, a new image waits, is scanned and starts, also one that a tool adds to the pod |
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |

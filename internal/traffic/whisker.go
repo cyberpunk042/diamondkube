@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +26,8 @@ func (Whisker) Name() string { return "Calico" }
 const (
 	whiskerKeeps = 58 * time.Minute
 	whiskerDelay = 45 * time.Second
+	// Calico refuses a question about "since now", also if its clock is a little behind this one.
+	whiskerLeast = time.Minute
 	// whiskerLimit bounds one answer, so a misbehaving backend cannot
 	// fill memory with flows that never end.
 	whiskerLimit = 32 << 20
@@ -74,9 +77,13 @@ func (w Whisker) Listen(ctx context.Context, since time.Time, tell func(Report))
 	}
 }
 
-// list asks for all the flows since a moment.
+// list asks for all the flows since a moment. If that's just now, it asks for more and leaves out the rest.
 func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, error) {
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/whisker-backend/flows?startTimeGte=%d", w.URL, since.Unix()), nil)
+	start := since
+	if least := time.Now().Add(-whiskerLeast); start.After(least) {
+		start = least
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/whisker-backend/flows?startTimeGte=%d", w.URL, start.Unix()), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +104,9 @@ func (w Whisker) list(ctx context.Context, since time.Time) ([]whiskerFlow, erro
 	}
 	if err := json.NewDecoder(io.LimitReader(a.Body, whiskerLimit)).Decode(&out); err != nil {
 		return nil, fmt.Errorf("ask Calico: %w", err)
+	}
+	if start.Before(since) {
+		out.Items = slices.DeleteFunc(out.Items, func(x whiskerFlow) bool { return x.End.Before(since) })
 	}
 	return out.Items, nil
 }

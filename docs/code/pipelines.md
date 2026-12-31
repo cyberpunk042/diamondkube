@@ -78,7 +78,7 @@ One vulnerability is let through by its number: cosign uses an old package that 
 | `kyverno` | 19 | The broadest job. It runs *every* cluster test that needs nothing but Kyverno, with a registry of images that are signed in every way we support, or not at all. Vault and Notary's own tool sign some of them. Then it goes through all seven steps of the wizard, and runs the exported install script |
 | `newest-kubernetes` | 17 | Every cluster test that needs nothing but Kyverno, and the whole wizard, on Kubernetes 1.38. A feature that Kubernetes still keeps off, for adding containers to a running pod, is switched on, so that our rules must cover it |
 | `agents` | – | The real Agent Sandbox, with gVisor on the node. Code without a sandbox is refused, and code with one runs |
-| `kubearmor` | 18 | The guards with KubeArmor, closing K3s' own namespaces, the watcher, and the whole wizard. It stays on Kubernetes 1.37.2, because KubeArmor's AppArmor mode [doesn't work on 1.37.3 yet](https://github.com/kubernetes/kubernetes/issues/143312) |
+| `kubearmor` | 18 | The guards with KubeArmor, closing K3s' own namespaces, the watcher, and the whole wizard. Then KubeArmor gets too little time to start, so that it switches itself off, and DiamondKube has to notice. It stays on Kubernetes 1.37.2, because KubeArmor's AppArmor mode [doesn't work on 1.37.3 yet](https://github.com/kubernetes/kubernetes/issues/143312) |
 | `tetragon` | 19 | The same with Tetragon, and what happens when it has no room for more policies. Also the fixes for weak apps, because a pod can't get users of its own on kind |
 
 In the last two, a test opens a shell on purpose. DiamondKube would remember that, and then only watch that app's shell instead of refusing it. So the job makes the tool forget what it saw before the next test starts.
@@ -222,7 +222,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `kyverno` | `TestKyvernoCommand`, All that need nothing but Kyverno | `e2e` |
 | `newest-kubernetes` | `TestKyvernoCommand`, All that need nothing but Kyverno | `e2e` |
 | `agents` | `TestKyvernoCommand`, `TestAgentsOnTheCluster` | |
-| `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
+| `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch`, `TestKubeArmorQuits` | `e2e`, `e2e-watch` |
 | `tetragon` | `TestKyvernoCommand`, `TestFixes`, `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
 | `apps` | `TestKyvernoCommand`, `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
 | `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster` | `e2e` |

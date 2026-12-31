@@ -510,6 +510,8 @@ jobs:
           kubectl delete pod -n kubearmor -l kubearmor-app=kubearmor-relay # and waits until it is gone
           kubectl rollout status deployment/kubearmor-relay -n kubearmor --timeout=3m
           DIAMONDKUBE_IMAGE=diamondkube.test/diamondkube:ci npm --prefix ui run e2e-watch
+      - name: Let KubeArmor switch itself off, and start it again with the command we offer
+        run: DIAMONDKUBE_TEST_RUNTIME=KubeArmor DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run TestKubeArmorQuits ./internal/guard/
       - name: Run the exported install script
         run: |
           script=shots/diamondkube-infra/tools/install.sh

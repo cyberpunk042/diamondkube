@@ -123,7 +123,7 @@ func (c *Cluster) keeperTool(ctx context.Context, k *keeper) (Tool, error) {
 // quitPod is a pod of KubeArmor that does nothing any more, although Kubernetes says that it runs.
 type quitPod struct{ namespace, name, node string }
 
-// armorQuit finds the pods where KubeArmor has ended its work. When it can't read its settings within a
+// armorQuit finds the pods where KubeArmor has ended its work. When it can't load everything within a
 // minute after it started, it switches everything off, and then waits forever for its own parts to end. So
 // Kubernetes never starts it again: the pod stays "Running" and ready, and nothing is blocked there. Seen in
 // 1.7.8. Only its log tells. If we may not read that, this finds nothing.
