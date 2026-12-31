@@ -202,7 +202,7 @@ func (n *Network) systemFor(c Choices) ([]SystemSpace, []*unstructured.Unstructu
 			s.Why = n.shared[""] + n.shared[ns]
 		case n.mesh != "":
 			s.Why = n.mesh
-		case len(n.dns) == 0 || len(n.api) == 0:
+		case !n.findsNames() || len(n.api) == 0:
 			s.Why = "We couldn't find where names are looked up, or where Kubernetes answers."
 		}
 		for _, name := range slices.Sorted(maps.Keys(parts)) {

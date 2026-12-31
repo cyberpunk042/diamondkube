@@ -155,7 +155,7 @@ func (n *Network) siteRules(ns string, ws []Workload, sites map[string][]string)
 			ps = append(ps, o)
 		}
 		if len(names) > 0 {
-			o := ciliumPolicy(ns, name, map[string]any{"egress": n.toSites(names)})
+			o := ciliumPolicy(ns, name, map[string]any{"egress": n.toSites(ns, names)})
 			o.Object["spec"].(map[string]any)["endpointSelector"] = map[string]any{"matchLabels": ciliumPods(w)}
 			o.SetAnnotations(map[string]string{linkNote: w.Name + " to " + strings.Join(names, ", ")})
 			ps = append(ps, o)

@@ -224,9 +224,9 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `agents` | `TestKyvernoCommand`, `TestAgentsOnTheCluster` | |
 | `kubearmor` | `TestKyvernoCommand`, `TestRuntime`, `TestSystemOnTheCluster`, `TestWatch`, `TestKubeArmorQuits` | `e2e`, `e2e-watch` |
 | `tetragon` | `TestKyvernoCommand`, `TestFixes`, `TestRuntime`, `TestTetragon`, `TestSystemOnTheCluster`, `TestWatch` | `e2e`, `e2e-watch` |
-| `apps` | `TestKyvernoCommand`, `TestAppByAppOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
-| `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster` | `e2e` |
-| `calico` | `TestKyvernoCommand`, `TestCalicoOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster` | `e2e` |
+| `apps` | `TestKyvernoCommand`, `TestAppByAppOnTheCluster`, `TestNameServersOnTheCluster`, `TestSystemOnTheCluster` | `e2e-apps` |
+| `cilium` | `TestKyvernoCommand`, `TestCiliumOnTheCluster`, `TestChangesStayClosed`, `TestNameServersOnTheCluster`, `TestVerdictsOnTheCluster` | `e2e` |
+| `calico` | `TestKyvernoCommand`, `TestCalicoOnTheCluster`, `TestChangesStayClosed`, `TestNameServersOnTheCluster`, `TestVerdictsOnTheCluster` | `e2e` |
 | `linkerd` | `TestKyvernoCommand`, `TestLinkerdOnTheCluster`, `TestVerdictsOnTheCluster` | |
 | `databases` | `TestKyvernoCommand`, `TestDatabasesOnTheCluster` | `e2e-infra` |
 | `istio` | `TestKyvernoCommand`, `TestIstioOnTheCluster`, `TestChangesStayClosed`, `TestVerdictsOnTheCluster`, `TestSystemOnTheCluster` | `e2e`, only in ambient mode |

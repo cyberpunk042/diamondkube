@@ -67,7 +67,7 @@
 //   - exceptions.go: what well-known tools need that the rules forbid
 //   - refuse.go, refusal.go: refusing images with known holes, and explaining any refusal
 //   - runtime.go, keeper.go, tetragon.go: the guards, and the two tools that keep them
-//   - deny.go, perapp.go, connect.go: closing namespaces, then apps, and opening one connection
+//   - deny.go, names.go, perapp.go, connect.go: closing namespaces, then apps, and opening one connection
 //   - calico.go, cilium.go: one rule for the whole cluster, and websites by name
 //   - egress.go: websites by name through Istio, without Cilium
 //   - system.go: closing the cluster's own namespaces

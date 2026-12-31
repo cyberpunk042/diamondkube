@@ -85,6 +85,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 ### The network
 
 - The wizard can't see connections whose address is kept in a Secret, is built into an image, or uses Traefik's own route types. "Separate namespaces" and "Deny by default" would cut those off. "App by app" can show the ones that are open while you look, in images that have `cat`. With Cilium or Calico, [listen for some days](learning.md) first.
+- Apps with `dnsPolicy: Default` ask their node's name servers, and Kubernetes doesn't show which those are. The preview names such apps, and they can't look up names until you [allow the server](network.md#your-own-name-servers).
 - Only "App by app" limits connections inside a namespace. Outgoing connections are only limited with that or "Deny by default".
 - A database that an operator runs only gets closed if it's CloudNativePG, RabbitMQ's own operator or Strimzi. With any other, the namespace stays open, and Kafka's ports for clients stay as Strimzi set them. [More about databases](infrastructure.md#what-it-doesnt-do).
 - "Deny by default" doesn't stop data that's hidden in name lookups. A namespace that you open to the outside can reach every address there, not only the ones you had in mind. Without Cilium, that can include pods inside the cluster, because an ordinary network rule sees them as addresses too. Namespaces that are closed still refuse them, so what stays within reach are the cluster's own namespaces.

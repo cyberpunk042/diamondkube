@@ -38,6 +38,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | File | What it makes sure of |
 |---|---|
 | [`network_test.go`](../../internal/guard/network_test.go) | Addresses are found in settings. A namespace with rules of its own is left alone, and a registry stays open to Kyverno |
+| [`names_test.go`](../../internal/guard/names_test.go) | Each way a cluster or an app can name its name servers, also at the address of the cloud's credentials |
 | [`deny_test.go`](../../internal/guard/deny_test.go) | What a closed namespace still opens, and that Traefik reaching every app isn't called a hole |
 | [`perapp_test.go`](../../internal/guard/perapp_test.go) | Who calls whom, and how Linux writes its list of connections |
 | [`connect_test.go`](../../internal/guard/connect_test.go) | A connection opens both sides at every level, in and out of the mesh, and nothing where a side isn't closed |
@@ -158,6 +159,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`network_cluster_test.go`](../../internal/guard/network_cluster_test.go) | Separate namespaces, and a mesh without a control plane, which must be left alone |
 | [`system_cluster_test.go`](../../internal/guard/system_cluster_test.go) | Closes the cluster's own namespaces, restarts everything in them, and sees that the cluster still works |
 | [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
+| [`names_cluster_test.go`](../../internal/guard/names_cluster_test.go) | An app with a name server of its own still finds names once everything is closed. Its neighbours can't ask that server |
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
 | [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
 | [`debug_cluster_test.go`](../../internal/guard/debug_cluster_test.go) | A privileged container, or one that runs as root, can't be added to a running pod by `kubectl debug` or, from Kubernetes 1.38 on, by `pods/dynamic`. A good one can |

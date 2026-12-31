@@ -290,8 +290,9 @@ func (n *Network) basics(own, api bool) []any {
 		direct = append(direct, block(localDNS+"/32"))
 	}
 	if direct != nil {
-		rules = append(rules, map[string]any{"to": direct, "ports": []any{port(int64(53), "UDP"), port(int64(53), "TCP")}})
+		rules = append(rules, map[string]any{"to": direct, "ports": askPorts(53)})
 	}
+	rules = append(rules, toServers(n.servers)...)
 	if api {
 		for _, a := range n.api {
 			rules = append(rules, map[string]any{"to": []any{block(a.cidr())}, "ports": []any{port(int64(a.port), "TCP")}})
@@ -305,7 +306,7 @@ const alsoPods = "On your network, this can include pods inside the cluster. Nam
 
 // exits returns the rules for what a namespace may connect to, and the same in words.
 func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unstructured) {
-	out := []Exit{{"Its own namespace", "Apps in one namespace usually belong together."}, {"Name lookups", "Every connection starts with one. Only the cluster's own service is allowed."}}
+	out := append([]Exit{{"Its own namespace", "Apps in one namespace usually belong together."}}, n.nameExits(ns)...)
 	if byApp { // each app has its own rule for the rest
 		out = out[1:]
 	}
@@ -316,7 +317,7 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 	if mesh := n.meshName(); mesh != "" {
 		out = append(out, Exit{mesh, "Its proxies get their settings and certificates there."})
 	}
-	rules := n.basics(!byApp, api)
+	rules := append(n.basics(!byApp, api), toServers(n.serversFor(ns)[len(n.servers):])...)
 	for _, k := range slices.Sorted(maps.Keys(n.uses)) {
 		s, ok := n.services[k]
 		if !ok || len(s.Spec.Selector) == 0 || s.Namespace == ns {
@@ -355,7 +356,7 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 			rules = append(rules, outside(x.ports))
 		}
 	}
-	return out, networkPolicy(ns, outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules})
+	return out, n.noteServers(networkPolicy(ns, outPolicy, map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Egress"}, "egress": rules}))
 }
 
 // pause allows everything in a namespace, in these directions, while other rules come or go.

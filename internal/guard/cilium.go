@@ -141,9 +141,14 @@ func ciliumPolicy(ns, name string, spec map[string]any) *unstructured.Unstructur
 	}}
 }
 
-// refuseCloud closes the address where clouds hand out credentials, whatever else is open.
-func refuseCloud(ns string) *unstructured.Unstructured {
-	return ciliumPolicy(ns, cloudPolicy, map[string]any{"egressDeny": []any{map[string]any{"toCIDR": []any{cloudAddress + "/32", cloudAddress6 + "/128"}}}})
+// refuseCloud closes the address where clouds hand out credentials, whatever else is open. If the same address
+// answers name lookups, only the port of the credentials closes.
+func refuseCloud(ns string, names bool) *unstructured.Unstructured {
+	r := map[string]any{"toCIDR": []any{cloudAddress + "/32", cloudAddress6 + "/128"}}
+	if names {
+		r["toPorts"] = ciliumPorts(ciliumPort(80, "TCP"))
+	}
+	return ciliumPolicy(ns, cloudPolicy, map[string]any{"egressDeny": []any{r}})
 }
 
 func ciliumPorts(ports ...any) []any {
@@ -203,6 +208,7 @@ func (n *Network) always(api bool) (rules []any) {
 	if n.dnsCache {
 		rules = append(rules, map[string]any{"toEntities": []any{"host"}, "toPorts": ciliumPorts(ciliumPort(53, "UDP"), ciliumPort(53, "TCP"))})
 	}
+	rules = append(rules, n.serversOnCilium(n.servers)...)
 	if api {
 		rules = append(rules, n.toKubernetes())
 	}
@@ -231,6 +237,7 @@ func (n *Network) reachOnCilium(ns string, byApp bool) *unstructured.Unstructure
 			rules = append(rules, toNodes(n.numbers(k)))
 		}
 	}
+	rules = append(rules, n.serversOnCilium(n.serversFor(ns)[len(n.servers):])...)
 	if n.podIdentity[ns] { // an address of the node itself
 		rules = append(rules, map[string]any{"toEntities": []any{"host"}, "toPorts": ciliumPorts(ciliumPort(80, "TCP"))})
 	}
@@ -253,7 +260,7 @@ func (n *Network) noNames(ns string) string {
 		return cmp.Or(n.cilium.off, n.cilium.old)
 	case n.cilium.noNames != "":
 		return n.cilium.noNames
-	case n.dnsCache || slices.ContainsFunc(n.dns, func(k string) bool { return n.onNode[k] }):
+	case n.dnsCache || slices.ContainsFunc(n.dns, func(k string) bool { return n.onNode[k] }) || slices.ContainsFunc(n.serversFor(ns), n.byNode):
 		return "Cilium could allow single websites by name, but name lookups go through your nodes here, where it can't read them."
 	}
 	return ""
@@ -283,8 +290,9 @@ func siteAddress(s string) (netip.Prefix, int32, bool) {
 
 // validSite tells why something can't be opened: it isn't a website or an address, or it's far too much.
 func validSite(s string) error {
-	if p, _, ok := siteAddress(s); ok {
+	if p, number, ok := siteAddress(s); ok {
 		switch {
+		case p.String() == cloudAddress+"/32" && number == 53: // Google answers name lookups there
 		case p.Bits() < 8 || (p.Addr().Is6() && p.Bits() < 16):
 			return fmt.Errorf("%s is a large part of the whole internet. Pick a smaller range", s)
 		case p.Contains(netip.MustParseAddr(cloudAddress)) || p.Contains(netip.MustParseAddr(cloudAddress6)):
@@ -303,12 +311,12 @@ func validSite(s string) error {
 // allowSites opens websites by name. Cilium learns their addresses from the pods' own lookups, so
 // those have to pass through it.
 func (n *Network) allowSites(ns string, sites []string) *unstructured.Unstructured {
-	return ciliumPolicy(ns, sitesPolicy, map[string]any{"egress": n.toSites(sites)})
+	return ciliumPolicy(ns, sitesPolicy, map[string]any{"egress": n.toSites(ns, sites)})
 }
 
 // toSites opens websites by name. Cilium learns their addresses from the answers of the name servers, so it
 // has to read those too. That's why the first rule is about names.
-func (n *Network) toSites(sites []string) (rules []any) {
+func (n *Network) toSites(ns string, sites []string) (rules []any) {
 	for _, k := range n.dns {
 		s := n.services[k]
 		match := map[string]any{ciliumSpace: s.Namespace}
@@ -318,6 +326,10 @@ func (n *Network) toSites(sites []string) (rules []any) {
 		rules = append(rules, map[string]any{"toEndpoints": []any{map[string]any{"matchLabels": match}},
 			"toPorts": []any{map[string]any{"ports": slices.DeleteFunc(n.numbers(k), func(p any) bool { return !n.asksNames(k, p.(map[string]any)) }),
 				"rules": map[string]any{"dns": []any{map[string]any{"matchPattern": "*"}}}}}})
+	}
+	for _, a := range n.serversFor(ns) {
+		rules = append(rules, map[string]any{"toCIDR": []any{a.cidr()}, "toPorts": []any{map[string]any{
+			"ports": []any{ciliumPort(a.port, "UDP"), ciliumPort(a.port, "TCP")}, "rules": map[string]any{"dns": []any{map[string]any{"matchPattern": "*"}}}}}})
 	}
 	for _, x := range sites {
 		host, at, ok := strings.Cut(x, ":")
@@ -338,7 +350,11 @@ func (n *Network) toSites(sites []string) (rules []any) {
 func toAddresses(sites []string) (rules []any) {
 	for _, s := range sites {
 		p, number, _ := siteAddress(s)
-		rules = append(rules, map[string]any{"to": []any{block(p.String())}, "ports": []any{port(int64(number), "TCP")}})
+		ports := []any{port(int64(number), "TCP")}
+		if number == 53 { // a name server
+			ports = askPorts(number)
+		}
+		rules = append(rules, map[string]any{"to": []any{block(p.String())}, "ports": ports})
 	}
 	return rules
 }
@@ -367,7 +383,7 @@ func (n *Network) onCilium(w Workload, names []string) *unstructured.Unstructure
 		}
 	}
 	if len(names) > 0 {
-		rules = append(rules, n.toSites(names)...)
+		rules = append(rules, n.toSites(w.Namespace, names)...)
 	}
 	if len(rules) == 0 {
 		return nil

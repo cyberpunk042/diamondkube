@@ -77,6 +77,7 @@ type NamespaceNetwork struct {
 	Sites   []string     `json:"sites,omitempty"`   // web addresses that its settings mention
 	ByName  []string     `json:"byName,omitempty"`  // websites that it may connect to
 	Lost    []Lost       `json:"lost,omitempty"`    // websites that you allowed, but that don't work here now
+	Blind   []string     `json:"blind,omitempty"`   // apps that look up names where we can't see it
 }
 
 // use is one side that needs a service, and how we know.
@@ -109,10 +110,18 @@ type Network struct {
 	metrics     map[string]metrics // namespaces they collect from. "" is the whole cluster
 	solver      bool               // cert-manager proves to a certificate service that a site is yours
 	cilium      *cilium
-	calico      bool            // it takes rules for the whole cluster
-	calicoTrial bool            // and rules that are only tried out
-	calicoOld   bool            // Calico is there, but without the API for that
-	active      bool            // our own network rules are on
+	calico      bool // it takes rules for the whole cluster
+	calicoTrial bool // and rules that are only tried out
+	calicoOld   bool // Calico is there, but without the API for that
+	active      bool // our own network rules are on
+
+	// Name servers that aren't pods behind a service, see names.go.
+	servers     []address              // that every app may use
+	ownServers  map[string][]ownServer // that apps of a namespace name themselves
+	asksNode    map[string][]Workload  // apps that ask their node's name servers
+	toldByNodes []string               // what the kubelets said
+	nodeIPs     map[string]bool
+
 	ownIdentity map[string]bool // namespaces with an identity of their own at the cloud
 	podIdentity map[string]bool // namespaces that get it from Amazon's agent on the node
 
@@ -145,7 +154,7 @@ type Network struct {
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string]map[string][]string{}, run: map[string]string{}, unknown: map[string]string{}, copies: map[string]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
-		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, podIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
+		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, podIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}, ownServers: map[string][]ownServer{}, asksNode: map[string][]Workload{}, nodeIPs: map[string]bool{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -344,11 +353,15 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		n.mentions(s.Spec.ExternalName, s.Namespace, "The service "+s.Name)
 	}
 
+	var noted []string // name servers that the nodes told somebody who may ask them
 	// Network policies add up, so ours could loosen stricter ones. Leave those namespaces alone.
 	own := func(o unstructured.Unstructured) {
 		_, forNodes, _ := unstructured.NestedMap(o.Object, "spec", "nodeSelector") // Cilium's rules for the nodes themselves
 		if ours(&o) {
 			n.active = true
+			if x := o.GetAnnotations()[serversNote]; x != "" {
+				noted = strings.Split(x, ",")
+			}
 		} else if part := argoPart(o); part != "" {
 			n.guard(o.GetNamespace(), partName, part)
 		} else if part := strimziPart(o); part != "" {
@@ -456,6 +469,11 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 	pods, err := c.kube.CoreV1().Pods("").List(ctx, all)
 	if err != nil {
 		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	if ch != nil {
+		if err := c.nameFacts(ctx, n, ws, pods.Items, noted); err != nil {
+			return nil, fmt.Errorf("find the name servers: %w", err)
+		}
 	}
 	n.findFronts(pods.Items)
 	if err := c.doors(ctx, n); err != nil {
@@ -654,7 +672,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 	wide := n.openForCopies(c)
 	byApp := map[string]bool{} // the namespaces where each app gets a rule
 	for _, ns := range spaces {
-		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, wide) == "" && n.mesh == "" && len(n.dns) > 0
+		byApp[ns] = c.Network == NetworkApp && !clusterSpace(ns) && n.notByApp(ns, ws) == "" && reason(ns, n.foreign, n.shared, map[string]string{"": n.cloud[""]}, wide) == "" && n.mesh == "" && n.findsNames()
 	}
 	for _, ns := range spaces {
 		if clusterSpace(ns) {
@@ -663,7 +681,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		r := NamespaceNetwork{Namespace: ns, Open: []Opening{}, OnNode: onNode(ws, ns), Tools: n.tools[ns].names, Ask: n.tools[ns].ask}
 		if c.denies() {
 			r.DenyWhy = reason(ns, n.foreign, map[string]string{"": n.mesh}, map[string]string{"": n.cloud[""]}, wide)
-			if r.DenyWhy == "" && len(n.dns) == 0 {
+			if r.DenyWhy == "" && !n.findsNames() {
 				r.DenyWhy = "We couldn't find the service that looks up names, so every app would be cut off."
 			}
 			r.Sites = n.outside[ns]
@@ -673,6 +691,7 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 				if !r.Outside {
 					addresses, names = n.sitesOf(ns, c.Sites[ns])
 					r.Lost = n.lost(ns, c.Sites)
+					r.Blind = n.blind(ns, c.Sites)
 					r.ByName = slices.Concat(addresses, names)
 				}
 				exits, o := n.exits(ns, r.Outside, byApp[ns])
@@ -709,17 +728,21 @@ func networkFor(ws []Workload, c Choices, n *Network) ([]NamespaceNetwork, []*un
 		if r.CloudWhy = reason(ns, n.foreign, n.cloud); r.Deny {
 			r.Cloud = r.CloudWhy == ""
 		} else if r.CloudWhy == "" && n.cilium != nil {
-			r.Cloud, ps = true, append(ps, refuseCloud(ns))
+			r.Cloud, ps = true, append(ps, refuseCloud(ns, n.asksCloud(ns)))
 		} else if r.CloudWhy == "" {
 			r.Cloud = true
-			ps = append(ps, networkPolicy(ns, cloudPolicy, map[string]any{
+			var names []any
+			if n.asksCloud(ns) {
+				names = toServers([]address{{cloudAddress, 53}})
+			}
+			ps = append(ps, n.noteServers(networkPolicy(ns, cloudPolicy, map[string]any{
 				"podSelector": map[string]any{}, "policyTypes": []any{"Egress"},
-				"egress": []any{map[string]any{"to": []any{
+				"egress": append([]any{map[string]any{"to": []any{
 					map[string]any{"namespaceSelector": map[string]any{}},
 					map[string]any{"ipBlock": map[string]any{"cidr": "0.0.0.0/0", "except": []any{cloudAddress + "/32"}}},
 					map[string]any{"ipBlock": map[string]any{"cidr": "::/0", "except": []any{cloudAddress6 + "/128"}}},
-				}}},
-			}))
+				}}}, names...),
+			})))
 		}
 		if c.Network == NetworkSeparate || c.denies() {
 			if r.SeparateWhy = reason(ns, n.foreign, n.shared); r.SeparateWhy == "" {

@@ -255,6 +255,18 @@ The levels build on each other, and each one has its file: separate namespaces (
 - `ours()` checks our label, and never only the name. Anyone can use a name.
 - `outOfMemory()` exists because closing the network made a tool retry, need more memory and get stopped. The message says that, and not "the app broke".
 
+### names.go
+
+[`internal/guard/names.go`](../../internal/guard/names.go)
+
+Where do pods look up names? `nameFacts()` finds the name servers that aren't pods behind a service: what the kubelets tell pods, a cache on the node, a service that leads outside, and servers that an app names itself. A closed namespace may ask those, and no others.
+
+**Good to know**
+
+- `kubelets()` needs the permission `nodes/proxy`, which also allows running commands in pods. So the check and the watcher don't have it. `noteServers()` writes the answer on our rules, and they read it there. Otherwise they'd want other rules than the wizard did.
+- Cilium doesn't take the address of a node for an address. `serversOnCilium()` opens those another way.
+- `asksCloud()` is for Google, where one address answers name lookups and hands out credentials. Only the ports differ.
+
 ### perapp.go
 
 [`internal/guard/perapp.go`](../../internal/guard/perapp.go)

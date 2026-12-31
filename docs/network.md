@@ -54,7 +54,7 @@ All app namespaces close in one step. Before anything changes, the preview lists
 | An app may connect to | When |
 |---|---|
 | Its own namespace | Always |
-| Name lookups | Always, but only to the cluster's own DNS service |
+| Name lookups | Always, but only to the servers that your cluster uses, and to those that an app names itself. [More](#your-own-name-servers) |
 | An app in another namespace | Its settings, or a config map in its namespace, mention that address |
 | Kubernetes itself | Its service account has permissions there |
 | An address or a range outside, such as `203.0.113.7:5432` | Only if you allow it |
@@ -70,6 +70,24 @@ These stay open, and the preview or the home screen says so:
 - **The cluster's own namespaces,** such as `kube-system`, and those of its network, disks and guards. A mistake there could stop the whole cluster. [You can close them on purpose](#the-clusters-own-namespaces).
 - **Outgoing connections of apps with permissions in the whole cluster,** unless it's a tool from the list below, and of namespaces that already have network policies.
 - **Apps that use their node's network.** No network policy applies to those.
+
+### Your own name servers
+
+Almost every connection starts with a name lookup, so an app that can't reach its name server is cut off from everything. DiamondKube finds these by itself:
+
+| Where names are looked up | What stays open |
+|---|---|
+| CoreDNS or any other DNS service with pods in your cluster, such as Pi-hole | That service, for every app |
+| CoreDNS asks your company's servers further | Nothing more is needed: your apps only ask CoreDNS. If you close `kube-system`, CoreDNS may still ask name servers, on the ports in its settings |
+| A cache on each node (NodeLocal DNSCache), also at an address you chose | That address |
+| The cluster's DNS service leads to servers outside the cluster | Those servers |
+| Your nodes send pods somewhere else, such as Google's Cloud DNS or EKS Auto Mode | The address that the nodes name |
+| An app names servers itself, in `dnsConfig` | Those servers, only for the namespace of that app. The preview says which app names them |
+| An app has `dnsPolicy: Default`, so it asks whatever its node asks | **Nothing, until you allow it.** Kubernetes doesn't show which servers those are, so the preview names these apps and asks you. Allow the server like any [address outside](#deny-by-default), such as `10.0.0.2:53` |
+
+- To learn what the nodes tell pods, the wizard asks up to 50 of them, with your own rights. That takes the permission `nodes/proxy`. Without it, DiamondKube goes by the cluster's DNS services. The nightly check and the watcher don't get this permission, because it also lets one run commands in pods. They go by what the wizard noted on its rules.
+- Google's Cloud DNS answers at `169.254.169.254`, where the cloud also hands out credentials. DiamondKube opens only the port for name lookups there.
+- This is tested with a name server on a node, with Cilium, Calico and kind's own network. Google's Cloud DNS and EKS Auto Mode follow their documentation, and aren't tested on a real cloud.
 
 ## The cluster's own namespaces
 

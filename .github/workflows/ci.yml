@@ -142,7 +142,7 @@ jobs:
   # Kyverno only
   kyverno:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -186,7 +186,7 @@ jobs:
             --set 'vpolExclude.excludeNamespaces={local-path-storage}' \
             --set podSecurityStandard=restricted --set validationFailureAction=Enforce > "$RUNNER_TEMP/chart.yaml"
           demo/node-tools.sh "$RUNNER_TEMP/manifests"
-          DIAMONDKUBE_TEST_MANIFESTS="$RUNNER_TEMP/manifests" DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 20m -v ./internal/guard/
+          DIAMONDKUBE_TEST_MANIFESTS="$RUNNER_TEMP/manifests" DIAMONDKUBE_TEST_CHART="$RUNNER_TEMP/chart.yaml" DIAMONDKUBE_TEST_GITHUB=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 25m -v ./internal/guard/
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
       - name: Run the exported install script
@@ -208,7 +208,7 @@ jobs:
   # node image for everyone yet, so this is the one that kind itself uses, by its exact content.
   newest-kubernetes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -232,7 +232,7 @@ jobs:
       - name: Test against the cluster
         run: |
           set -o pipefail # or a failed test would pass
-          DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 20m -v ./internal/guard/ | tee "$RUNNER_TEMP/log"
+          DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 25m -v ./internal/guard/ | tee "$RUNNER_TEMP/log"
           grep -q 'tries map\[dynamic:containers' "$RUNNER_TEMP/log"
       - name: Walk through it in a browser
         run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
@@ -297,7 +297,7 @@ jobs:
   # A rule for each app: only the connections that it needs, also inside a namespace
   apps:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -311,7 +311,7 @@ jobs:
           kubectl apply -f demo/shop.yaml
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Give each app its own rule, and try to connect from everywhere
-        run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 8m -v -run TestAppByAppOnTheCluster ./internal/guard/
+        run: DIAMONDKUBE_TEST_NAMES=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 12m -v -run 'TestAppByAppOnTheCluster|TestNameServersOnTheCluster' ./internal/guard/
       - name: Close the cluster's own namespaces too, and restart everything in them
         run: DIAMONDKUBE_TEST_SYSTEM="kube-system kyverno local-path-storage" DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 5m -v -run TestSystemOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
@@ -733,7 +733,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Turn the limits on, and attack them
-        run: DIAMONDKUBE_TEST_CILIUM=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCiliumOnTheCluster|TestChangesStayClosed' ./internal/guard/
+        run: DIAMONDKUBE_TEST_NAMES=1 DIAMONDKUBE_TEST_CILIUM=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCiliumOnTheCluster|TestChangesStayClosed|TestNameServersOnTheCluster' ./internal/guard/
       - name: Compare what we say about connections with real ones
         run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
@@ -768,7 +768,7 @@ jobs:
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Try the limits out, turn them on, and attack them
-        run: DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCalicoOnTheCluster|TestChangesStayClosed' ./internal/guard/
+        run: DIAMONDKUBE_TEST_NAMES=1 DIAMONDKUBE_TEST_CALICO=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestCalicoOnTheCluster|TestChangesStayClosed|TestNameServersOnTheCluster' ./internal/guard/
       - name: Compare what we say about connections with real ones
         run: DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run TestVerdictsOnTheCluster ./internal/guard/
       - name: Walk through it in a browser
