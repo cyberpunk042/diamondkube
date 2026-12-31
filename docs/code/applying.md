@@ -107,6 +107,31 @@ Writes your setup as files for an infrastructure repository: the policies in fol
 
 Packs the same files for a download. `ExportZip()` adds the lock file, so a folder that you unpacked counts as an earlier export: the next one updates it, and still notices your edits. Fixes that you didn't save are in there too. If you saved one, that file wins, because you may have changed it. `ZipFixes()` packs only the fixes, with a README that has the commands.
 
+### propose.go
+
+[`internal/guard/propose.go`](../../internal/guard/propose.go)
+
+Puts a setup or fixes on a branch of someone's repository. `propose()` is the frame for both: it clones into a temporary folder, lets `ProposeSetup()` or `fixInFiles()` change the copy, and returns the difference with a digest. Only a second call with the same digest pushes. So what a person agreed to is what goes out.
+
+**Good to know**
+
+- It runs the `git` of this computer and holds no token. `cleanAddress()` refuses an address with a password in it, one without encryption, and one that would start a program.
+- Links inside a repository are checked out as plain files, and all files are read and written through `os.Root`. A repository can't make it touch anything outside the copy.
+- The name of the branch comes from the digest. The same change finds its earlier branch, and nothing is ever overwritten.
+- `keepImages()` leaves an image alone if the file names another one than what runs, because the file may be ahead of the cluster.
+- `requestLink()` takes the link that the server printed, but only if it leads to the same server.
+
+### edit.go
+
+[`internal/guard/edit.go`](../../internal/guard/edit.go)
+
+Changes a YAML file that a person wrote. Reading YAML and writing it again would lose the layout, and a reviewer would see every line change. So `editManifest()` reads where each part *stands*, collects small changes to the text, and makes those.
+
+**Good to know**
+
+- Two styles need two ways: `put()` adds lines where the author uses indentation, and `inBraces()` adds to a line like `{runAsUser: 5}`.
+- **It checks its own work.** `sameAsKubernetes()` gives the old object and the patch to Kubernetes' own code, and compares that with the new text. All other objects in the file must be the same as before. If anything differs, the answer is `errTooClever`, and the file stays as it was. So a mistake in here can cost a fix, but never write a wrong one.
+
 ## Watching it
 
 ### watch.go

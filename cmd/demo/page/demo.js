@@ -40,6 +40,7 @@
   // What needs the outside world can't work here. Say so, before anyone types a secret into a website.
   const NO = {
     'assistant-models': 'The demo has no connection to the outside, so it can’t ask a language model. Don’t type a key into a website. The assistant’s other answers work here, because they need no model.',
+    propose: 'The demo has no git and no connection to the outside, so it can’t reach a repository. On your own computer, you now see every line that would change.',
     'watcher-test': 'The demo has no connection to the outside, so it can’t send a message.',
   };
   NO.watcher = 'The demo can’t start the watcher, because it could send no messages. What you typed went nowhere. On your own cluster, it checks your protection every minute.';

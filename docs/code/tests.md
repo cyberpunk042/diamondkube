@@ -82,6 +82,8 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
 | [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |
 | [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
+| [`edit_test.go`](../../internal/guard/edit_test.go) | A fix changes only its own lines of a file, in every style of YAML, and gives up where it can't be sure |
+| [`propose_test.go`](../../internal/guard/propose_test.go) | With the real `git`: nothing is pushed before someone agrees, and then only a new branch. No address with a password, and no link to another server |
 | [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
 | [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
 | [`history_test.go`](../../internal/guard/history_test.go) | Only real changes are kept, two who saw the same count as one, and a file of another cluster is never touched |

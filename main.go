@@ -168,6 +168,7 @@ func export(args []string) error {
 	f := flag.NewFlagSet("diamondkube export", flag.ExitOnError)
 	o.flags(f)
 	dry := f.Bool("dry-run", false, "only show what would change")
+	repository := f.String("propose", "", "put it in this `repository` instead, on a branch of its own. FOLDER is a folder in there")
 	f.Usage = func() {
 		fmt.Fprint(f.Output(), "Usage:\n  diamondkube export [options] FOLDER\n\nOptions:\n")
 		f.PrintDefaults()
@@ -190,6 +191,9 @@ func export(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	if *repository != "" {
+		return proposeExport(ctx, c, r, *repository, dir, filepath.Join(filepath.Dir(o.file), web.FixesFolder), !*dry)
+	}
 	files, err := c.Export(ctx, r, dir, filepath.Join(filepath.Dir(o.file), web.FixesFolder), !*dry)
 	if err != nil {
 		return err // don't print files that may not have been written
@@ -209,6 +213,30 @@ func export(args []string) error {
 		fmt.Println("\nNothing was written.")
 	default:
 		fmt.Printf("\nWritten to %s. Look at the changes, then commit them.\n", dir)
+	}
+	return nil
+}
+
+// proposeExport puts the setup on a branch of a repository, or only shows the difference.
+func proposeExport(ctx context.Context, c *guard.Cluster, r *guard.Record, repository, folder, fixes string, push bool) error {
+	p, err := c.ProposeSetup(ctx, r, repository, folder, fixes, nil, "")
+	if err != nil {
+		return err
+	}
+	if len(p.Files) == 0 {
+		fmt.Println("Nothing changed.")
+		return nil
+	}
+	if !push {
+		fmt.Print(p.Diff, "\nNothing was pushed.\n")
+		return nil
+	}
+	if p, err = c.ProposeSetup(ctx, r, repository, folder, fixes, nil, p.Digest); err != nil {
+		return err
+	}
+	fmt.Printf("%s\n\nPushed to the branch %s.\n", strings.Join(p.Files, "\n"), p.Branch)
+	if p.Link != "" {
+		fmt.Println(map[bool]string{true: "The request is open: ", false: "Open the pull request here: "}[p.Opened] + p.Link)
 	}
 	return nil
 }

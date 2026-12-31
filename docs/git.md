@@ -9,10 +9,11 @@
 
 ![The last step, right after a download](images/download.png)
 
-There are three ways to get the same files:
+There are four ways to get the same files:
 
 - **Download everything**, in step 7, gives you a `.zip`. Unpack it into your repository. Nothing has to be saved first.
 - **Save on this computer**, and then **See the files**, writes a folder next to your saved setup. It lists the files first, and writes them only after you agree.
+- **[Put it in a repository…](#as-a-pull-request)**, in step 7, makes a branch for a pull request.
 - **A command** writes into any folder. It needs your saved setup, and suits a folder that's already in Git:
 
 ```bash
@@ -39,6 +40,39 @@ diamondkube export ../infra/kubernetes-protection
 This is tested by deleting every policy from a cluster, applying the folder, and checking that nothing is missing. Flux reads the same `kustomization.yaml`, but isn't tested yet.
 
 **For another cluster,** don't apply this folder there. [Open its `diamondkube.yaml`](clusters.md#use-the-same-setup-on-another-cluster) with DiamondKube on that cluster, and export a folder of its own.
+
+## As a pull request
+
+![A fix for checkout-api: one changed line and six new ones, in the shop's own file](images/propose.png)
+
+DiamondKube can put its changes on a branch of your repository, for others to review:
+
+| What | Where you start it | What it changes |
+|---|---|---|
+| The setup | Step 7, or the command below | Writes the files of this page into one folder |
+| The fixes for weak apps | Step 4, after **Write the fixes** | Changes the file that defines each app |
+
+1. Type the address of the repository, such as `https://github.com/me/infra` or `git@github.com:me/infra.git`.
+2. **See the changes** shows every line. Nothing is pushed yet.
+3. **Push it to a new branch** pushes exactly that. If the repository changed in between, you look again first.
+4. **Open the pull request** leads to its page, with a title and a text already filled in.
+
+```bash
+diamondkube export -propose https://github.com/me/infra clusters/shop
+```
+
+- **DiamondKube never sees a password or token.** It uses `git` on your computer, with the access that you have. If you can clone the repository in a terminal without typing a password, it works here too.
+- **It works with every Git server,** over HTTPS or SSH. A server with "gitlab" in its name opens the merge request right away. Others print a link after a push, and DiamondKube shows that one if it leads to the same server.
+- **It only adds a branch.** It never pushes to your main branch, and never overwrites a branch. The same changes always give the same branch, so a second click doesn't make a second one.
+
+**Your own files stay yours.** For a fix, DiamondKube changes only the lines that it must, and keeps your comments, your order and your style. Then it works out what Kubernetes would make of the patch, and compares. If there's any difference, it leaves the file alone.
+
+Some apps can't be fixed this way, and it says which:
+
+- **Helm charts, and other templates.** The change belongs in the chart's values. Kustomize works if the app has a file of its own.
+- **An app that's in more than one file,** such as one for testing and one for production. It doesn't guess.
+- **An image that isn't the one that runs.** Your file may be newer, so its image stays. The rest of the fix still goes in.
+- **Files with anchors** (`&name` and `*name`), because a change there can reach other places.
 
 ## With Argo CD
 

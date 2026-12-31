@@ -133,6 +133,12 @@ The page where you ask: what an attacker could reach, why something was refused,
 
 What was learned from real traffic, with a button for each connection that no rule allows yet.
 
+### static/propose.js
+
+[`internal/web/static/propose.js`](../../internal/web/static/propose.js)
+
+The box "As a pull request" in steps 4 and 7: the address, every line that would change, and the button that pushes it.
+
 ### static/fleet.js
 
 [`internal/web/static/fleet.js`](../../internal/web/static/fleet.js)

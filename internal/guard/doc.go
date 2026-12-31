@@ -93,6 +93,8 @@
 //   - history.go: how the diamond changed over time
 //   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them
 //   - export.go: everything as files for Git
+//   - propose.go: the same, and the fixes, as a branch for a pull request
+//   - edit.go: changes a person's own YAML file, and only the lines that it must
 //   - zip.go: the same files, packed for a download
 //
 // The overview:

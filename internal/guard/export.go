@@ -536,6 +536,11 @@ func (c *Cluster) Export(ctx context.Context, r *Record, dir, fixes string, writ
 	if err != nil {
 		return nil, err
 	}
+	return exportTo(dir, files, write)
+}
+
+// exportTo writes the files to a folder, or only says what it would do.
+func exportTo(dir string, files map[string]string, write bool) ([]ExportFile, error) {
 	if write {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err

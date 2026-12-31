@@ -124,6 +124,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/retired", s.slow(s.retired))
 	mux.HandleFunc("POST /api/export", s.slow(s.export))
 	mux.HandleFunc("POST /api/export-zip", s.slow(s.exportZip))
+	mux.HandleFunc("POST /api/propose", s.slow(s.propose))
 	mux.HandleFunc("POST /api/fixes-zip", s.slow(func(*http.Request) (any, error) { return zipped(guard.ZipFixes(FixesFolder, s.fixes)) }))
 	mux.HandleFunc("POST /api/plan", s.api(s.plan))
 	mux.HandleFunc("POST /api/fixes", s.slow(s.writeFixes))
@@ -620,6 +621,27 @@ func (s *Server) exportZip(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return zipped(s.cluster.ExportZip(r.Context(), record, ExportFolder, filepath.Join(filepath.Dir(s.file), FixesFolder), s.fixes))
+}
+
+// propose shows what a pull request would change, or pushes exactly what the person has seen.
+func (s *Server) propose(r *http.Request) (any, error) {
+	var in struct {
+		What       string `json:"what"` // fixes or setup
+		Repository string `json:"repository"`
+		Folder     string `json:"folder"`
+		Digest     string `json:"digest"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, badInput{err}
+	}
+	if in.What == "fixes" {
+		return s.cluster.ProposeFixes(r.Context(), in.Repository, s.fixes, in.Digest)
+	}
+	record, err := s.current()
+	if err != nil {
+		return nil, err
+	}
+	return s.cluster.ProposeSetup(r.Context(), record, in.Repository, in.Folder, filepath.Join(filepath.Dir(s.file), FixesFolder), s.fixes, in.Digest)
 }
 
 // save writes what was applied to the file, for the check later.

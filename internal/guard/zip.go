@@ -40,6 +40,20 @@ func zipFiles(folder string, files map[string]string) ([]byte, error) {
 // ExportZip packs what Export would write to a new folder, for someone who downloads it. It holds the saved fixes
 // from the folder saved, and those that were written but not saved.
 func (c *Cluster) ExportZip(ctx context.Context, r *Record, folder, saved string, fixes []Fix) ([]byte, error) {
+	patches, err := allFixes(saved, fixes)
+	if err != nil {
+		return nil, err
+	}
+	files, err := c.setupFiles(ctx, r, patches, gitPlace{noRepo, "."}) // nobody knows yet where it will be unpacked
+	if err != nil {
+		return nil, err
+	}
+	files[lockFile] = lockText(files) // so that a later export into the same folder knows these files
+	return zipFiles(folder, files)
+}
+
+// allFixes are the saved ones, and those that weren't saved yet.
+func allFixes(saved string, fixes []Fix) (map[string]string, error) {
 	patches, err := savedFixes(saved)
 	if err != nil {
 		return nil, err
@@ -49,12 +63,7 @@ func (c *Cluster) ExportZip(ctx context.Context, r *Record, folder, saved string
 			patches[x.File] = x.Patch
 		}
 	}
-	files, err := c.setupFiles(ctx, r, patches, gitPlace{noRepo, "."}) // nobody knows yet where it will be unpacked
-	if err != nil {
-		return nil, err
-	}
-	files[lockFile] = lockText(files) // so that a later export into the same folder knows these files
-	return zipFiles(folder, files)
+	return patches, nil
 }
 
 // ZipFixes packs patches for weak apps, with a page that says how to use them.

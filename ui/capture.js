@@ -75,6 +75,7 @@ async function main() {
     await click('[data-do=pick]:has-text("analytics-job")'); await click('[data-do=audit]');
     must('nothing would be blocked any more', /Nothing would be blocked/.test(await text()), await text());
 
+    await click('[data-do=part][data-i=links]');
     await open('batch/StatefulSet/legacy-worker', 'payments/Deployment/checkout-api', '8080');
     await open('gateway/traefik/traefik-gateway', 'frontend/Deployment/storefront', '8080', 'shop.example.com');
     must('both connections are open', await p.evaluate(() => state.plan.links.length === 1 && state.plan.ways.length === 1 && !state.plan.ways[0].problem), await p.evaluate(() => JSON.stringify([state.plan.links, state.plan.ways, state.error])));

@@ -409,9 +409,9 @@ function fixBar() {
   const some = state.fixes.filter(f => f.patch), solved = state.fixes.filter(f => f.patch && !f.left.length).length, at = state.fixesAt;
   return box(`The fixes would solve ${solved} of ${count(weak, 'weak app')}`, solved === weak ? 'Read what to check for each app below.' : 'The others need a decision from you. Each app below says which.',
     some.length ? `<div class="flex flex-wrap gap-2"><button data-do="fixesZip" class="btn-soft">Download</button><button data-do="saveFixes" class="btn-main">${at ? 'Save again' : `Save ${count(some.length, 'fix', 'fixes')}`}</button></div>` : '',
-    at ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(at.path)}</span>. If you use Kustomize, list the files under <span class="font-mono">patches</span>. To try them directly:</p>
+    (at ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(at.path)}</span>. If you use Kustomize, list the files under <span class="font-mono">patches</span>. To try them directly:</p>
       <pre id="fix-commands" class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap break-all">${esc(some.filter(f => !['Job', 'Pod'].includes(f.kind)).map(f => `kubectl patch ${f.kind.toLowerCase()} -n ${f.namespace} ${f.name} --patch-file ${at.path.replace(/.*[\\/]/, '')}/${at.files[f.file]}`).join('\n'))}</pre>
-      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : state.fixesZip ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.fixesZip)}. Its README has the commands.</p>` : '') + runsPanel();
+      <button data-do="retest" class="btn-soft mt-3">Test my apps again</button>` : state.fixesZip ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.fixesZip)}. Its README has the commands.</p>` : '') + (some.length ? proposeIt('fixes') : '')) + runsPanel();
 }
 
 // One fix as a patch, and whether the cluster accepted it when we tried.
@@ -572,6 +572,7 @@ function keepIt() {
     ${state.zipped ? `<p role="status" class="text-sm text-emerald-300 mt-4">Downloaded ${esc(state.zipped)}. Unpack it into your infrastructure repository, and commit it. Its README says how to apply it with kubectl, Argo CD or Flux. From that folder, run:</p>${command('diamondkube check')}` : ''}
     ${state.savedTo ? `<p role="status" class="text-sm text-emerald-300 mt-4 break-words">Saved to <span class="font-mono">${esc(state.savedTo)}</span>. From that folder, run:</p>${command('diamondkube check' + (name === 'diamondkube.yaml' ? '' : ' -file ' + name))}` : ''}
     <p class="text-xs text-slate-400 mt-3">There are no secrets in it, but it does show your apps’ names and what protects them.</p>
+    ${proposeIt('setup')}
     ${watchIt()}
     ${state.savedTo ? exportIt() : ''}</div>`;
 }
@@ -705,7 +706,7 @@ async function getZip(path, name) {
 // Computes the preview. Results of tests are dropped if it differs from what was applied.
 async function loadPlan() {
   state.plan = await call('plan', answers());
-  state.fixes = state.fixesAt = null;
+  state.fixes = state.fixesAt = proposal.fixes = proposal.setup = null;
   // Show the worst app first.
   const worst = state.plan.results.findIndex(r => r.blocked);
   if (worst >= 0) state.picked = worst;
@@ -746,6 +747,7 @@ const ACTIONS = {
   ...ASK_ACTIONS,
   ...LINK_ACTIONS,
   ...LEARN_ACTIONS,
+  ...PROPOSE_ACTIONS,
   ...RIGHTS_ACTIONS,
   ...FLEET_ACTIONS,
   ...MOVE_ACTIONS, ...RETIRED_ACTIONS,
@@ -853,7 +855,7 @@ const ACTIONS = {
   watchStop: () => confirm('Remove the watcher? Nothing will check your cluster by itself any more.') && run('Removing…', async () => { state.watcher = await call('watcher-remove', {}); state.exported = null; }),
   export: () => run('Comparing…', async () => { state.exported = await call('export', { write: false }); }),
   exportNow: () => run('Writing…', async () => { state.exported = await call('export', { write: true }); }),
-  fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); state.fixesAt = null; state.fixesZip = ''; }),
+  fixes: () => run('Looking inside your weak apps…', async () => { state.fixes = await call('fixes', answers()); proposal.fixes = null; state.fixesAt = null; state.fixesZip = ''; }),
   fixesZip: () => run('Packing…', async () => { state.fixesZip = await getZip('fixes-zip', 'diamondkube-fixes'); }),
   saveFixes: () => run('Saving…', async () => { state.fixesAt = await call('save-fixes', {}); }),
   retest: () => run(...LOAD[4]),
@@ -895,7 +897,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
-  if (!name || name === 'site' || name === 'range') return;
+  if (!name || name === 'site' || name === 'range' || e.target.form?.id === 'propose') return;
   if (name === 'rights-log') return readLog(e.target.files);
   if (name === 'cloud-export') return readExport(e.target.files);
   if (name.startsWith('move-')) return moveChanged(e.target);

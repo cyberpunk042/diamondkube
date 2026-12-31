@@ -88,8 +88,9 @@ async function main() {
   const first = v.scanner === 'Trivy Operator';
   ok('new images can wait for their scan, if the scanner can do that', await p.isEnabled('input[name=scanFirst][value=On]') === first, await text());
   if (first) await p.check('input[name=scanFirst][value=On]');
-  await next(); await p.click('[data-do=pick]:has-text("catalog")');
-  ok('the preview says what that needs', /start that too: without it, new images don’t start at all/.test(await text()) === first, await text());
+  await next(); await next();
+  ok('the step before turning it on says what that needs', /start that too: without it, new images don’t start at all/.test(await text()) === first, await text());
+  await step(4); await p.click('[data-do=pick]:has-text("catalog")');
   ok('at once is at once', await p.evaluate(() => state.plan.results.find(r => r.name === 'catalog').blocked) && !/Blocks from/.test(await text()), await text());
   await p.click('[data-do=fixes]'); await idle();
   const newer = catalog.images[0].newer.image;

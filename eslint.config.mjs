@@ -62,6 +62,8 @@ const shared = {
   learn: 'writable', loadLearned: 'readonly', span: 'readonly', since: 'readonly',
   terminal: 'readonly', learned: 'readonly', results: 'readonly', learnDo: 'readonly',
   LEARN_ACTIONS: 'readonly',
+  // propose.js
+  proposal: 'readonly', proposeIt: 'readonly', PROPOSE_ACTIONS: 'readonly',
   // links.js
   denies: 'readonly', live: 'writable', isDoor: 'readonly', sameWay: 'readonly',
   ANYONE: 'readonly', OUTSIDE: 'readonly', appOf: 'readonly', sameLink: 'readonly',
@@ -97,7 +99,7 @@ const testShared = {
   STRICT: 'readonly', NETWORK: 'readonly', MESH: 'readonly', IMAGES: 'readonly',
   EXPLOITED: 'readonly', token: 'readonly', $: 'readonly', esc: 'readonly',
   count: 'readonly', request: 'readonly', call: 'readonly', run: 'readonly',
-  go: 'readonly', render: 'readonly', chip: 'readonly',
+  go: 'readonly', render: 'readonly', chip: 'readonly', ACTIONS: 'readonly',
   ask: 'readonly', denies: 'readonly', live: 'readonly', isDoor: 'readonly',
   sameWay: 'readonly', ANYONE: 'readonly', OUTSIDE: 'readonly', appOf: 'readonly',
   sameLink: 'readonly', isAllowed: 'readonly', sitesAt: 'readonly', loadLearned: 'readonly', loadWatcher: 'readonly',

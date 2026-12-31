@@ -16,8 +16,25 @@ let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log((pass ? 'ok    ' : 'FAIL  ') + name + (pass ? '' : '\n      ' + detail)); };
 const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o name') === '' && !kc('get validatingadmissionpolicies,validatingadmissionpolicybindings -o name').includes('diamondkube-');
 
+// A repository with the shop in it. The real git reaches it through a stand-in for SSH, which runs the command here.
+const REPO = 'git@git.example.com:infra.git';
+let git;
+function repository() {
+  const top = path.join(shots, 'git'), work = path.join(top, 'work');
+  fs.rmSync(top, { recursive: true, force: true }); fs.mkdirSync(path.join(work, 'apps'), { recursive: true });
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: path.join(top, 'config'), GIT_SSH_VARIANT: 'simple', REPOS: top,
+    GIT_SSH_COMMAND: 'f() { for x; do :; done; cd "$REPOS" && eval "git ${x#git-}"; }; f' });
+  const at = (...args) => execFileSync('git', ['-C', top, ...args], { encoding: 'utf8' });
+  at('config', '--global', 'user.name', 'Test'); at('config', '--global', 'user.email', 'test@example.com');
+  fs.copyFileSync(path.join(root, 'demo/shop.yaml'), path.join(work, 'apps/shop.yaml'));
+  at('init', '-q', '-b', 'main', 'work'); at('-C', 'work', 'add', '-A'); at('-C', 'work', 'commit', '-qm', 'The shop');
+  at('clone', '-q', '--bare', 'work', 'infra.git');
+  return (...args) => at('-C', 'infra.git', ...args);
+}
+
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
+  git = repository();
   const file = path.join(shots, 'diamondkube.yaml'), program = path.join(root, 'diamondkube');
   fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'diamondkube-history.json'), { force: true }); for (const d of ['diamondkube-fixes', 'diamondkube-infra']) fs.rmSync(path.join(shots, d), { recursive: true, force: true });
   const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -37,6 +54,7 @@ async function main() {
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
   const text = () => p.innerText('#content');
   const idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 90000 });
+  const difference = async () => await p.locator('#diff').count() ? p.innerText('#diff') : '';
   const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
 
   await p.goto(url); await idle();
@@ -149,6 +167,18 @@ async function main() {
   ok('the download is the same as the folder', differ.status === 0, differ.stdout + differ.stderr);
   const rebuilt = kc(`apply -k ${infra}`);
   ok('kubectl accepts the exported folder', /diamondkube-/.test(rebuilt), rebuilt);
+  // The same as a pull request: seen first, and then on a branch of its own.
+  await p.click('[data-do=proposeOpen][data-what=setup]');
+  await p.fill('#propose [name=repository]', REPO); await p.fill('#propose [name=folder]', 'clusters/shop'); await p.press('#propose [name=folder]', 'Enter'); await idle();
+  ok('it shows what a pull request would change', /\+kind: ValidatingPolicy/.test(await difference()) && !git('branch').includes('diamondkube'), await text());
+  await p.click('[data-do=proposePush]'); await idle();
+  const setup = git('branch', '--list', 'diamondkube/setup-*', '--format=%(refname:short)').trim(), tree = path.join(shots, 'git/setup');
+  ok('the setup is on a branch', !!setup && (await text()).includes(setup), await text());
+  git('worktree', 'add', '-q', tree, setup);
+  const same = spawnSync('diff', ['-r', infra, path.join(tree, 'clusters/shop')], { encoding: 'utf8' });
+  const byCommand = spawnSync(program, ['export', '-file', file, '-propose', REPO, 'clusters/shop'], { encoding: 'utf8' });
+  ok('the command proposes the same', byCommand.status === 0 && byCommand.stdout.includes(setup), byCommand.stdout + byCommand.stderr);
+  ok('it’s the same as the folder', same.status === 0, same.stdout + same.stderr);
   await shot('7-finish');
   const check = (...args) => { const r = spawnSync(program, ['check', '-file', file, ...args], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
   let c = check();
@@ -176,7 +206,7 @@ async function main() {
 
   if (process.env.DIAMONDKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
 
-  await fixes(p, { text, idle, next, shot });
+  await fixes(p, { text, idle, next, shot, difference });
   await denying(p, { text, idle, next, shot, file });
   await trying(p, { text, idle, next, shot });
   await identifying(p, { text, idle, next, shot });
@@ -263,7 +293,7 @@ async function denying(p, { text, idle, next, shot, file }) {
   kc('delete configmap payment-settings -n payments');
 }
 
-async function fixes(p, { text, idle, next, shot }) {
+async function fixes(p, { text, idle, next, shot, difference }) {
   console.log('Fixes');
   await p.click('[data-do=step][data-i="1"]'); await idle();
   await p.click('[data-do=step][data-i="3"]');
@@ -294,6 +324,12 @@ async function fixes(p, { text, idle, next, shot }) {
   await p.locator('#runs').screenshot({ path: `${shots}/9-runs.png` });
   await p.click('[data-do=runsStop]'); await idle();
   ok('you can stop waiting', await p.isVisible('[data-do=runsWait]'));
+  await p.click('[data-do=proposeOpen][data-what=fixes]'); await p.fill('#propose [name=repository]', REPO); await p.press('#propose [name=repository]', 'Enter'); await idle();
+  ok('it shows which lines of your files would change', /readOnlyRootFilesystem: true/.test(await difference()) && /analytics-job/.test(await p.evaluate(() => JSON.stringify(state.fixes))), await text());
+  await p.locator('#propose').screenshot({ path: `${shots}/9-propose.png` });
+  await p.click('[data-do=proposePush]'); await idle();
+  const branch = git('branch', '--list', 'diamondkube/fixes-*', '--format=%(refname:short)').trim(), stat = branch && git('diff', '--numstat', 'main', branch).trim().split(/\s+/);
+  ok('the fixes are on a branch, in the file of the apps', stat && stat[2] === 'apps/shop.yaml' && stat.length === 3 && +stat[1] < 8, String(stat));
   await p.click('[data-do=saveFixes]'); await idle();
   await shot('9-fixes-saved');
   for (const line of (await p.innerText('#fix-commands')).split('\n')) {
@@ -305,6 +341,11 @@ async function fixes(p, { text, idle, next, shot }) {
   ok('both fixed apps run', !up.some(s => s.startsWith('FAILED')), up.join());
   await p.click('[data-do=retest]'); await idle();
   ok('only the app that needs a person is still weak', await p.evaluate(() => state.plan.results.filter(r => r.findings.length).map(r => r.name).join()) === 'analytics-job', await text());
+  // Weak again, and then what a merged pull request would do.
+  kc(`replace -f ${path.join(root, 'demo/shop.yaml')}`);
+  const merged = path.join(shots, 'git/shop.yaml'); fs.writeFileSync(merged, git('show', branch + ':apps/shop.yaml'));
+  const put = kc(`replace -f ${merged}`); await p.evaluate(() => ACTIONS.retest()); await idle();
+  ok('merging the pull request fixes the apps too', await p.evaluate(() => state.plan.results.filter(r => r.findings.length).map(r => r.name).join()) === 'analytics-job', put + await text());
   kc(`replace -f ${path.join(root, 'demo/shop.yaml')}`); // back to weak, for the next run
 }
 

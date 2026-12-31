@@ -41,7 +41,7 @@ Kyverno's standard policies refuse these tools too. The command that DiamondKube
 
 ## Fixing the weak apps
 
-In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `diamondkube-fixes` and decide what happens with them: list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
+In step 4, **Write the fixes** makes one small patch for each app that breaks a rule. The wizard never changes your apps itself. You save the patches to the folder `diamondkube-fixes` and decide what happens with them: [put them in a pull request](git.md#as-a-pull-request), list them under `patches` in Kustomize, copy them into your own files, or run the `kubectl patch` commands it shows.
 
 It bases each patch on what it can find out:
 
