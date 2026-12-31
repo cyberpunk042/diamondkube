@@ -228,6 +228,9 @@ func (n *Network) reachOnCilium(ns string, byApp bool) *unstructured.Unstructure
 			rules = append(rules, toNodes(n.numbers(k)))
 		}
 	}
+	if n.podIdentity[ns] { // an address of the node itself
+		rules = append(rules, map[string]any{"toEntities": []any{"host"}, "toPorts": ciliumPorts(ciliumPort(80, "TCP"))})
+	}
 	if n.tools[ns].nodes {
 		rules = append(rules, map[string]any{"toEntities": []any{"host", "remote-node", "kube-apiserver"}})
 	}

@@ -740,7 +740,7 @@ async function applyPlan() {
 }
 
 // What Ask worked out under other rules is no longer true.
-const forget = () => { ask.reach = ask.refused = ask.ai = null; };
+const forget = () => { ask.reach = ask.refused = ask.ai = ask.cloud = null; };
 
 const ACTIONS = {
   ...ASK_ACTIONS,
@@ -897,6 +897,7 @@ document.addEventListener('change', e => {
   const { name, value, type, checked } = e.target;
   if (!name || name === 'site' || name === 'range') return;
   if (name === 'rights-log') return readLog(e.target.files);
+  if (name === 'cloud-export') return readExport(e.target.files);
   if (name.startsWith('move-')) return moveChanged(e.target);
   if (name === 'retired-pick') return retiredChanged(e.target.dataset.key, checked);
   if (name === 'setup') return openSetup(e.target.files[0]);

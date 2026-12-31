@@ -10,6 +10,8 @@ chart() { helm upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno -n
 try() { kubectl run old-kind --image=registry.k8s.io/pause:latest --dry-run=server 2>&1; }
 
 chart --version 3.9.2 # Kyverno 1.19.2, the last one that runs the old kind
+# Its pod can be ready a moment before its address answers on every node.
+for _ in $(seq 30); do kubectl apply --dry-run=server -f demo/old-policies.yaml 2>&1 | grep 'failed to call webhook' >/dev/null || break; sleep 2; done
 kubectl apply -f demo/old-policies.yaml
 kubectl wait --for=condition=Ready clusterpolicy --all --timeout=2m
 for _ in $(seq 30); do

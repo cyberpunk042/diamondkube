@@ -44,6 +44,23 @@ The seven rules for a pod, such as "Apps don't run as root". Each `Rule` has an 
 - The preview and Kyverno use the *same* expression. `Passes()` runs it here, so the two can't come to different answers.
 - The unsafe pod of a rule may break only that rule. Otherwise step 6 could credit the wrong one. A test checks this.
 
+### cloud.go, cloud_aws.go, cloud_other.go
+
+[`internal/guard/cloud.go`](../../internal/guard/cloud.go), [`cloud_aws.go`](../../internal/guard/cloud_aws.go), [`cloud_other.go`](../../internal/guard/cloud_other.go)
+
+[From an app into your cloud account](../cloud.md).
+
+- `cloudFacts()` reads what the cluster knows: notes on accounts, pods that Amazon's agent serves, keys in settings, and which cloud the nodes run in.
+- `readCloud()` reads the files of a person. It goes by what's in them, and not by their names. Several can follow one another.
+- `judge()` puts both together.
+- In `cloud_aws.go`, `allows()` works out what a role may do, and `trusts()` who may take it. In `cloud_other.go` the same is done for Google Cloud and Azure, where roles have fixed names.
+
+**Good to know**
+
+- To see whether a policy covers *everything* of a kind, it asks about a thing that nobody would have named, such as a bucket called `diamondkube-looks-whether-this-is-allowed`. If that's allowed, only a star can be the reason.
+- A refusal with a condition isn't counted on. An allowance with one is, and the page says so.
+- An app's own definition doesn't show EKS Pod Identity. Amazon adds it when a pod starts, so `usesPodIdentity()` looks at running pods.
+
 ### ai.go
 
 [`internal/guard/ai.go`](../../internal/guard/ai.go)

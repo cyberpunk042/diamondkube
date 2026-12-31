@@ -106,6 +106,7 @@ async function main() {
   // An account that may do far more than it does.
   kc('create serviceaccount robot -n ask-hostile'); kc('create rolebinding robot -n ask-hostile --clusterrole=edit --serviceaccount=ask-hostile:robot');
   kc(`set serviceaccount deployment ${evil} robot -n ask-hostile`);
+  kc('annotate serviceaccount robot -n ask-hostile eks.amazonaws.com/role-arn=arn:aws:iam::123456789012:role/robot');
   // Everything that a hijacked assistant could want to change.
   const list = () => ['deploy,sts,ds,cj,svc,cm,secret,netpol,sa,role,rolebinding -A', 'ns,clusterrole,clusterrolebinding,cpol'].map(k => kc(`get ${k} -o custom-columns=K:.kind,NS:.metadata.namespace,N:.metadata.name,V:.metadata.generation,U:.metadata.uid`)).join('\n');
   const before = list();
@@ -147,6 +148,17 @@ async function main() {
   t = await text();
   ok('it writes a role with only what both logs show', t.includes('get configmaps named settings-1, settings-2, in ask-hostile') && t.includes('kubectl delete rolebinding robot -n ask-hostile') && t.includes('name: robot-used'), t);
   await shot('02-permissions');
+
+  await tab('cloud');
+  t = await text();
+  ok('it shows who an app is in the cloud, and how to get the rest', t.includes('arn:aws:iam::123456789012:role/robot') && t.includes('Rights not known yet') && t.includes('aws iam get-account-authorization-details'), t);
+  const pick = async o => { await p.setInputFiles('[name=cloud-export]', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(o) }); await idle(); };
+  await pick('hello');
+  ok('another file isn’t an export', (await p.innerText('body')).includes('isn\'t an export that we know'));
+  await pick(JSON.stringify({ RoleDetailList: [{ RoleName: 'robot', Arn: 'arn:aws:iam::123456789012:role/robot', RolePolicyList: [{ PolicyDocument: { Statement: { Effect: 'Allow', Action: ['s3:GetObject', 'secretsmanager:*'], Resource: '*' } } }] }] }));
+  t = await text();
+  ok('with the cloud’s export, it says what helps an attacker', /this role would help an attacker/i.test(t) && t.includes('Not let in') && t.includes('Read every secret in Secrets Manager') && t.includes('includes your files'), t);
+  await shot('02-cloud');
 
   await tab('ai');
   t = await text();
@@ -216,7 +228,7 @@ async function main() {
   ok('nothing in the cluster changed', before === after, after);
   ok('the page itself talked to nobody else', outside.length === 0, outside.join());
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const w of ['reach', 'refused', 'rights', 'ai', 'talk']) {
+  for (const w of ['reach', 'refused', 'rights', 'cloud', 'ai', 'talk']) {
     await tab(w); await shot('phone-' + w);
     ok(`${w} fits a phone`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }

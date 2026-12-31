@@ -338,6 +338,10 @@ func (n *Network) exits(ns string, open, byApp bool) ([]Exit, *unstructured.Unst
 		out = append(out, Exit{"The cloud's credentials", why})
 		rules = append(rules, map[string]any{"to": []any{block(cloudAddress + "/32"), block("169.254.169.252/32")}})
 	}
+	if n.podIdentity[ns] {
+		out = append(out, Exit{"EKS Pod Identity", "Apps here get their own AWS credentials from Amazon's agent on the node. That's not the node's own access."})
+		rules = append(rules, map[string]any{"to": []any{block(podIdentityAddress + "/32"), block(podIdentityAddress6 + "/128")}, "ports": []any{port(int64(80), "TCP")}})
+	}
 	also := " " + alsoPods
 	if n.cilium != nil { // it never takes a pod for an address
 		also = ""

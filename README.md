@@ -99,6 +99,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Learn from real traffic](docs/learning.md) | Hear who connects to whom for some days, before you close anything |
 | [Who is calling?](docs/identity.md) | Istio or Linkerd: encryption and identities |
 | [Is it still protected?](docs/watching.md) | The check, the watcher and its messages |
+| [Into your cloud](docs/cloud.md) | What your apps may do in your AWS, Google Cloud or Azure account |
 | [AI apps and agents](docs/ai.md) | What a stranger's text could make an agent do, open model servers, and code that agents wrote |
 | [Ask](docs/ask.md) | The questions, permissions, and the language model |
 | [Keep it all in Git](docs/git.md) | The export, and Argo CD |

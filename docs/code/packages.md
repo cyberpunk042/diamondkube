@@ -83,7 +83,13 @@ The page itself: the home screen and the seven steps. It has [a guide at the top
 
 [`internal/web/static/ask.js`](../../internal/web/static/ask.js)
 
-The page where you ask: what an attacker could reach, why something was refused, what apps may do, what AI could do, and questions in your own words. All but the last are answered without a language model.
+The page where you ask: what an attacker could reach, why something was refused, what apps may do, here and in your cloud, what AI could do, and questions in your own words. All but the last are answered without a language model.
+
+### static/cloud.js
+
+[`internal/web/static/cloud.js`](../../internal/web/static/cloud.js)
+
+"What may they do in your cloud?" Shows each way in, the commands that write the cloud's files, and takes those files.
 
 ### static/ai.js
 

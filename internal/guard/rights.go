@@ -646,6 +646,16 @@ func judgeRights(ctx context.Context, v *view, f *Facet) error {
 		f.say(Info, "These really use a permission that would help an attacker: %s.", few3(dangerous))
 	}
 
+	keys := []string{}
+	for _, w := range v.ws {
+		if len(cloudKeys(w)) > 0 && makerOf(w) == "" {
+			keys = append(keys, w.Name+" in "+w.Namespace)
+		}
+	}
+	if len(keys) > 0 {
+		f.say(Gap, "These apps hold a key to your cloud account that never ends by itself: %s. Whoever copies it can use it from anywhere.", few3(keys))
+	}
+
 	state, plain, err := v.c.secretsAtRest(ctx)
 	if err != nil {
 		return err
@@ -675,6 +685,8 @@ func judgeRights(ctx context.Context, v *view, f *Facet) error {
 	case state == atRestNew:
 		f.Next = &Step{Text: "Write every secret again, so that it gets encrypted too. Then restart the API server, so that it counts afresh.", Command: rewriteSecrets,
 			Risk: "Do this at a quiet moment. If something else changes a secret at the same time, the command says so. Run it again then."}
+	case len(keys) > 0:
+		f.Next = &Step{Text: "Give each of these apps an identity of its own in your cloud, and take the key away.", Page: "cloud"}
 	case state == atRestAll && len(bad) == 0:
 		f.Level = LevelZeroTrust
 	}

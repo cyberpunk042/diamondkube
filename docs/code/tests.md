@@ -71,6 +71,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`legacy_test.go`](../../internal/guard/legacy_test.go) | Which versions of Kyverno still run old policies, which of those should block, and that a warning is told once |
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
+| [`cloud_test.go`](../../internal/guard/cloud_test.go) | What a policy of AWS allows on everything of a kind, who may take a role, the files of three clouds, keys that never end, and that Amazon's agent stays reachable |
 | [`ai_test.go`](../../internal/guard/ai_test.go) | Which apps have AI in them, which model servers have a login, when the three dangerous things come together, and that the rule and the preview agree on what a sandbox is |
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
 | [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |

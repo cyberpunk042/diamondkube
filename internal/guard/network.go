@@ -114,6 +114,7 @@ type Network struct {
 	calicoOld   bool            // Calico is there, but without the API for that
 	active      bool            // our own network rules are on
 	ownIdentity map[string]bool // namespaces with an identity of their own at the cloud
+	podIdentity map[string]bool // namespaces that get it from Amazon's agent on the node
 
 	// The rest is only read for "deny by default".
 	spaces    []string                     // every namespace
@@ -144,7 +145,7 @@ type Network struct {
 func newNetwork() *Network {
 	return &Network{services: map[string]corev1.Service{}, uses: map[string][]use{}, foreign: map[string]string{}, guarded: map[string]map[string][]string{}, run: map[string]string{}, unknown: map[string]string{}, copies: map[string]string{}, classes: map[string]string{}, gates: map[string]string{}, fronts: map[string][]string{}, frontPods: map[string][]corev1.Pod{}, labels: map[string]map[string]string{}, standard: map[string]bool{},
 		shared: map[string]string{}, cloud: map[string]string{}, onNode: map[string]bool{}, portNames: map[string]map[string]int32{}, talks: map[string]string{}, appTalks: map[string]string{}, callers: map[string]map[string]string{}, wide: map[string]string{},
-		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
+		outside: map[string][]string{}, tools: map[string]toolFacts{}, metrics: map[string]metrics{}, ownIdentity: map[string]bool{}, podIdentity: map[string]bool{}, system: map[string][]systemPod{}, fetches: map[string][]int32{}}
 }
 
 // Facts is everything a plan needs besides the apps' own definitions.
@@ -490,6 +491,11 @@ func (c *Cluster) network(ctx context.Context, ws []Workload, deny bool, ch *Cho
 		}
 		if s.Annotations["iam.gke.io/gcp-service-account"] != "" {
 			n.cloud[s.Namespace] = "The service account " + s.Name + " gets its Google Cloud access from there."
+		}
+	}
+	for _, p := range pods.Items {
+		if usesPodIdentity(p) {
+			n.ownIdentity[p.Namespace], n.podIdentity[p.Namespace] = true, true
 		}
 	}
 	n.findTools(ws)

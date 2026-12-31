@@ -86,6 +86,15 @@ func (s *Server) routes() http.Handler {
 		}
 		return v, err
 	}))
+	mux.HandleFunc("GET /api/cloud", s.api(func(r *http.Request) (any, error) { return s.cluster.Cloud(r.Context(), nil) }))
+	mux.HandleFunc("POST /api/cloud-export", s.within(5*time.Minute, func(r *http.Request) (any, error) {
+		v, err := s.cluster.Cloud(r.Context(), cappedBody(r, auditLimit))
+		var tooBig *http.MaxBytesError
+		if errors.Is(err, guard.ErrNoCloud) || errors.As(err, &tooBig) {
+			err = badInput{err}
+		}
+		return v, err
+	}))
 	mux.HandleFunc("POST /api/live", s.within(3*time.Minute, func(r *http.Request) (any, error) { return s.cluster.LiveConnections(r.Context()) }))
 	mux.HandleFunc("GET /api/learned", s.api(s.learned))
 	mux.HandleFunc("POST /api/learn", s.slow(func(r *http.Request) (any, error) {

@@ -10,6 +10,8 @@ The button **Ask** on the home screen answers questions about your cluster.
 
 **Why was it refused?** It finds what the cluster refused lately, says which rule did it, and how to fix your app. You can also paste the message you got.
 
+**What may they do in your cloud?** An app can also have rights in [your cloud account](cloud.md). This shows which ones, and which would help an attacker.
+
 **What could your AI do?** For [apps with AI in them](ai.md): can a stranger's text make one send something private away?
 
 **In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The other questions never need it.

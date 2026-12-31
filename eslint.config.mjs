@@ -74,6 +74,8 @@ const shared = {
   retiredChanged: 'readonly', retiredView: 'readonly',
   // rights.js
   rights: 'writable', accountName: 'readonly', rightsView: 'readonly', aiView: 'readonly', sandboxQuestion: 'readonly',
+  // cloud.js
+  cloudView: 'readonly', readExport: 'readonly',
   RIGHTS_ACTIONS: 'readonly', readLog: 'readonly',
   // runs.js
   RUN_STATE: 'readonly', runsAsking: 'writable', RUN_ACTIONS: 'readonly',
