@@ -1,0 +1,11 @@
+# gitleaks reads this when it runs in CI (.github/workflows/ci.yml).
+# Only test fixtures are allowed, each by its exact path and the rule that
+# fires on it. Never widen this to a whole folder: a real secret must fail.
+[allowlist]
+description = "Test fixtures that look like secrets but are not"
+paths = [
+  # A fake API key the e2e model stand-in serves; "e2e-" marks it.
+  '''ui/e2e-ask\.js''',
+  # A fake JWT and a fake AWS key that the secret-cleaner test must catch.
+  '''internal/assist/assist_test\.go''',
+]

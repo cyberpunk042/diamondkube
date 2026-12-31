@@ -63,7 +63,7 @@ The minutes come from the run of 29 December 2026. Seven jobs run several times,
 
 | Job | Minutes | What it does |
 |---|---|---|
-| `unit` | 3 | Formatting, `go vet`, `golangci-lint` (errcheck, staticcheck, unused), ESLint on the browser code, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
+| `unit` | 3 | Formatting, `go vet`, `gitleaks` over the whole history, `golangci-lint` (errcheck, staticcheck, unused), ESLint on the browser code, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
 | `systems` | 5 | The fast tests on computers that people really use: Linux on ARM, a Mac and Windows. Then it opens the program there, with the pretend cluster of the browser demo |
 | `packages` | 5 | Installs a version that nobody published with Homebrew and with Krew, on Linux and a Mac, and starts it each time |
@@ -286,7 +286,7 @@ flowchart LR
 ## Why you can trust it
 
 - **Few rights.** The pipeline may only read this repository. Only `publish` may also write packages and sign, and only `pages` may change the project's page. In a release, `packages` may write to `main`, for the two files of Homebrew and Krew. No other job sees these permissions.
-- **The actions don't move.** Each one is named by its exact commit, because someone could move a version tag to other code. Istio and Kwok are checked against a checksum.
+- **The actions don't move.** Each one is named by its exact commit, because someone could move a version tag to other code. Istio and Kwok are checked against a checksum. gitleaks is a checksum-pinned binary, not an action.
 - **No secrets.** There's no password or key stored for the pipeline. A pull request from a stranger can't steal what isn't there.
 - **The checkout keeps no credentials,** so nothing that runs later can push to the repository.
 - **What's fixed to a version, and what isn't.** Most tools are, so a job only changes when we change it. There are exceptions:

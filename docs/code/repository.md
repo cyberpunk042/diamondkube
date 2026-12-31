@@ -140,6 +140,7 @@ The release also writes [`Formula/diamondkube.rb`](../../Formula/diamondkube.rb)
 |---|---|
 | [`Dockerfile`](../../Dockerfile) | The watcher's image: the program alone, without a shell or an operating system around it |
 | [`.dockerignore`](../../.dockerignore) | Only the built program may go into the image |
+| [`.gitleaks.toml`](../../.gitleaks.toml) | The test fixtures gitleaks may skip, each by its exact path. Never a whole folder |
 | [`.golangci.yml`](../../.golangci.yml) | `golangci-lint` for CI: errcheck, staticcheck and unused, plus the best-effort closes that aren't errors |
 | [`.gitignore`](../../.gitignore) | What stays out of Git: the built program, libraries and screenshots of tests |
 | [`.gitattributes`](../../.gitattributes) | The same line endings on every system |
