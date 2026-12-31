@@ -2,6 +2,11 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- The CI now scans the whole history for secrets with gitleaks. Two test fixtures are allowed by their exact path; a real secret fails the job.
+- The demo shop in the README no longer pins an old tag.
+
 ## v0.4.0
 
 31 December 2026. See how an attack would go on, and stop it even when Kyverno is off.
