@@ -10,6 +10,7 @@ status:
   addresses: [{type: InternalIP, address: 172.18.0.2}, {type: Hostname, address: demo-control-plane}]
   conditions: [{type: Ready, status: "True"}]
   nodeInfo: {kubeletVersion: v1.37.2, operatingSystem: linux, architecture: amd64, osImage: Demo Linux, kernelVersion: 6.12.0, containerRuntimeVersion: containerd://2.2.0}
+  runtimeHandlers: [{name: "", features: {userNamespaces: true, recursiveReadOnlyMounts: true}}]
 ---
 apiVersion: v1
 kind: Node
@@ -21,6 +22,7 @@ status:
   addresses: [{type: InternalIP, address: 172.18.0.3}, {type: Hostname, address: demo-worker-1}]
   conditions: [{type: Ready, status: "True"}]
   nodeInfo: {kubeletVersion: v1.37.2, operatingSystem: linux, architecture: amd64, osImage: Demo Linux, kernelVersion: 6.12.0, containerRuntimeVersion: containerd://2.2.0}
+  runtimeHandlers: [{name: "", features: {userNamespaces: true, recursiveReadOnlyMounts: true}}]
 ---
 apiVersion: v1
 kind: Node
@@ -32,6 +34,7 @@ status:
   addresses: [{type: InternalIP, address: 172.18.0.4}, {type: Hostname, address: demo-worker-2}]
   conditions: [{type: Ready, status: "True"}]
   nodeInfo: {kubeletVersion: v1.37.2, operatingSystem: linux, architecture: amd64, osImage: Demo Linux, kernelVersion: 6.12.0, containerRuntimeVersion: containerd://2.2.0}
+  runtimeHandlers: [{name: "", features: {userNamespaces: true, recursiveReadOnlyMounts: true}}]
 ---
 apiVersion: v1
 kind: Namespace

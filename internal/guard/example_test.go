@@ -64,5 +64,5 @@ func ExampleWhyRefused() {
 	// Output:
 	// A rule of DiamondKube
 	// Rule: Apps don't run as root
-	// Fix:  Set runAsNonRoot: true. The image also needs a non-root user, or set runAsUser.
+	// Fix:  Set runAsNonRoot: true. The image also needs a non-root user, or set runAsUser. If the app can't do without root, set hostUsers: false for the pod.
 }

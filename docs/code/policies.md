@@ -104,10 +104,24 @@ Writes a patch for every app that breaks a rule. It doesn't guess: `look()` gath
 
 **Good to know**
 
-- An app that needs root, or a folder of the node, gets advice and no patch. Nobody can know from outside whether it could do without.
+- An app that needs a folder of the node gets advice and no patch. Nobody can know from outside whether it could do without. One that needs root gets users of its own, if the nodes can do that.
 - An app that has only run for minutes may not have written everything yet. `watchedLongEnough` is a day, and the note says when it was less.
 - `managedNote()` warns when Helm, Argo CD or an operator owns the app, because they would undo a change.
 - `SaveFixes()` never replaces a file. You may have edited it.
+
+### userns.go
+
+[`internal/guard/userns.go`](../../internal/guard/userns.go)
+
+Finds out whether an app may stay root inside its own pod, with `hostUsers: false`. Then root in the pod is an ordinary user on the node.
+
+- `ownUsers()` asks every Linux node: its versions of Kubernetes and Linux, and what its container runtime says it can do.
+- `ownUsersFor()` looks at one app: whether it shares something with the node, and where its files are stored. Linux can't do it for files on an NFS server.
+
+**Good to know**
+
+- Each of them returns the reason why it isn't possible, or nothing if it is. `fixRoot()` puts that reason in its advice.
+- The rule in `rules.go` accepts `hostUsers: false` everywhere. A node that can't do it doesn't start the pod, so it never runs as the node's root instead.
 
 ### runs.go
 

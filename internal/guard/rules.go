@@ -80,9 +80,9 @@ var Rules = []Rule{
 	{
 		ID: "no-root", Title: "Apps don't run as root",
 		Why:      "Root inside a container makes an escape far more damaging.",
-		Fix:      "Set runAsNonRoot: true. The image also needs a non-root user, or set runAsUser.",
+		Fix:      "Set runAsNonRoot: true. The image also needs a non-root user, or set runAsUser. If the app can't do without root, set hostUsers: false for the pod.",
 		Attack:   "Run as root",
-		CEL:      containers + `.all(c, c.?securityContext.?runAsNonRoot.orValue(object.spec.?securityContext.?runAsNonRoot.orValue(false)))`,
+		CEL:      `!object.spec.?hostUsers.orValue(true) || ` + containers + `.all(c, c.?securityContext.?runAsNonRoot.orValue(object.spec.?securityContext.?runAsNonRoot.orValue(false)))`,
 		profiles: []string{Staging, Production},
 		debug:    true,
 		violate:  func(_, c map[string]any) { delete(securityContext(c), "runAsNonRoot") },

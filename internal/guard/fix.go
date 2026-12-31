@@ -94,7 +94,8 @@ type evidence struct {
 	digests    map[string]string
 	running    map[string]bool // the digest is the one running now
 	newer      map[string]*Newer
-	past       bool // running is about the last run, because nothing runs now
+	past       bool   // running is about the last run, because nothing runs now
+	noOwnUsers string // why it can't be root inside and an ordinary user on the node, or "" if it can
 }
 
 // Fixes writes a patch for every app that breaks a rule. It changes nothing. What we saw inside jobs may be nil.
@@ -115,6 +116,10 @@ func (c *Cluster) Fixes(ctx context.Context, ch Choices, jobs *Runs) ([]Fix, err
 	if err != nil {
 		return nil, err
 	}
+	nodes := "we couldn't look at the nodes"
+	if l, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{}); err == nil {
+		nodes = ownUsers(l.Items)
+	}
 	out := []Fix{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -131,6 +136,7 @@ func (c *Cluster) Fixes(ctx context.Context, ch Choices, jobs *Runs) ([]Fix, err
 			var x Fix
 			if err == nil {
 				e := c.look(ctx, w, spec, p.Results[i].Findings, f.Refused, opts, jobs.of(w))
+				e.noOwnUsers = c.ownUsersFor(ctx, w.Namespace, spec, nodes)
 				x, err = writeFix(w, p.Results[i].Findings, p.Rules, e)
 				x.Waits = isJob(w.Kind) && x.Patch+strings.Join(x.Left, "") != "" && w.Operator == "" && needsLook(p.Results[i].Findings) && !e.watched()
 			}
@@ -590,7 +596,21 @@ func fixedVersion(image string) (bool, error) {
 // saw needing root.
 func fixRoot(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 	const rule = "no-root"
-	changed, low := []string{}, false
+	changed, low, keep := []string{}, false, []string{}
+	// needs notes that a container has to stay root. If the node can, it's only root inside its own pod then.
+	needs := func(name, why, instead string) {
+		if e.noOwnUsers == "" {
+			keep = append(keep, name+" "+why)
+			return
+		}
+		add(rule, FixYours, "%s %s. %s It can't get users of its own instead: %s.", name, why, instead, e.noOwnUsers)
+	}
+	defer func() {
+		if len(keep) > 0 {
+			b.pod["hostUsers"] = false
+			add(rule, FixCheck, "%s. So it stays root, but only inside its own pod: on the node it's now an ordinary user with no rights (hostUsers: false). Its files stay the same. Check that it still does its work.", strings.Join(keep, ", and "))
+		}
+	}()
 	for _, ct := range all {
 		s := ct.SecurityContext
 		nonRoot, user := podValue(b.spec, func(p *corev1.PodSecurityContext) *bool { return p.RunAsNonRoot }), podValue(b.spec, func(p *corev1.PodSecurityContext) *int64 { return p.RunAsUser })
@@ -603,8 +623,12 @@ func fixRoot(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 		if nonRoot != nil && *nonRoot {
 			continue
 		}
-		if privileged(ct) || (s != nil && s.Capabilities != nil && len(s.Capabilities.Add) > 0) {
+		if privileged(ct) {
 			add(rule, FixYours, "%s has extra rights that only work for root. Find out if it needs them first.", ct.Name)
+			continue
+		}
+		if s != nil && s.Capabilities != nil && len(s.Capabilities.Add) > 0 {
+			needs(ct.Name, "has extra rights that only work for root", "Find out if it needs them first.")
 			continue
 		}
 		seen, img := e.containers[ct.Name], e.users[ct.Image]
@@ -622,7 +646,7 @@ func fixRoot(b *patchBuilder, all []corev1.Container, e evidence, add adder) {
 			}
 		}
 		if now <= 0 && len(seen.stuck) > 0 {
-			add(rule, FixYours, "%s runs as root, and wrote %s. An ordinary user probably can't. First tell the app to write somewhere else, such as /tmp.", ct.Name, few3(seen.stuck))
+			needs(ct.Name, "runs as root, and wrote "+few3(seen.stuck)+", which an ordinary user probably can't", "First tell the app to write somewhere else, such as /tmp.")
 			continue
 		}
 		sec := b.secure(ct.Name)

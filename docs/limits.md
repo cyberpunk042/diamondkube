@@ -39,6 +39,8 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - Rules that only report don't notice those containers, because Kyverno has no permission to report on them.
 - A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
 - Fixes can only be based on what an app did since its container last started. It can't look inside images without tools like `find`, or inside a job that has finished. For those, [it can wait for the next run](apps.md#jobs-that-arent-running). A job that's over within seconds can be too quick for that. Then it says so.
+- `hostUsers: false` needs Kubernetes 1.33, Linux 6.3 and a recent container runtime on every node. DiamondKube reads what your nodes say about that. A node can still be wrong about it, for example with an unusual storage driver, and then the new pod doesn't start. In a Deployment the old pod keeps running meanwhile, and the pod's events say what's wrong.
+- An app that's root inside its own pod can still change everything in that pod. The CIS benchmark counts it as root too, so [the report](reports.md) still lists it.
 - Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.
 
 ### Images and vulnerabilities

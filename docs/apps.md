@@ -16,6 +16,8 @@ An app can be dangerous in two ways: by how it's set up, and by what it does. Ky
 | Images use a fixed version | | ✓ | ✓ |
 | Apps can't change their own files | | | ✓ |
 
+**"Apps don't run as root" also accepts an app that's only root inside its own pod.** With `hostUsers: false`, Kubernetes gives a pod users of its own. The app still sees itself as root, but on the node it's an ordinary user without rights. So whoever breaks out of the container has no power there. Kubernetes' own Pod Security Standards accept this too.
+
 Updates that leave a pod's definition alone are never refused. So a job that already runs when you turn the rules on can still finish.
 
 ## Tools that need more
@@ -47,6 +49,7 @@ It bases each patch on what it can find out:
 |---|---|
 | The app can change its own files | Looks in one running pod for the files the app wrote since it started. Makes everything read-only except those folders and `/tmp` |
 | The app runs as root | Asks the running container, or else the image, who it runs as. If that's root, it chooses user 10001, opens the folders the app writes to, and allows ports below 1024 if the app uses one |
+| The app can't do without root: it wrote where only root may, or it has extra rights | Lets it stay root, but only inside its own pod (`hostUsers: false`), if every node can do that and its files allow it. If not, it says why |
 | The image has no fixed version | Ties it to the exact copy that runs now, or that a job's last run used |
 | The app can gain extra privileges, or shares the node's network | Turns that off |
 

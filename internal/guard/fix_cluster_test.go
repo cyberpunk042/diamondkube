@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const publicLatest = "docker.io/library/busybox:latest"
@@ -44,7 +47,7 @@ func TestFixes(t *testing.T) {
 	}
 	find := func(name string) Fix {
 		for _, x := range fixes {
-			if x.Name == name {
+			if x.Namespace == "fix-me" && x.Name == name {
 				return x
 			}
 		}
@@ -64,8 +67,13 @@ func TestFixes(t *testing.T) {
 			t.Errorf("the patch for web has no %s", s)
 		}
 	}
-	if strings.Join(stuck.Left, " ") != "no-root read-only-files" || stuck.Patch != "" {
-		t.Errorf("it writes in /etc, so this needs a person: %v", stuck.Left)
+	nodes, err := c.kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := ownUsers(nodes.Items)
+	if want := map[bool]string{true: "read-only-files", false: "no-root read-only-files"}[old == ""]; strings.Join(stuck.Left, " ") != want || (stuck.Patch == "") != (old != "") {
+		t.Errorf("it writes in /etc, so it can't be an ordinary user: %v, want %s", stuck.Left, want)
 	}
 
 	dir := t.TempDir()
@@ -76,11 +84,36 @@ func TestFixes(t *testing.T) {
 	apply(t, c, ctx, ch)
 	kubectl(t, "", "patch", "-n", "fix-me", "deployment", "web", "--patch-file", filepath.Join(dir, files[web.File]))
 	kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/web", "--timeout=45s")
+	if old != "" {
+		t.Logf("not tried: users of its own, because %s", old)
+	} else {
+		// It writes in its image's folders, so that rule stays off here. Inside it's still root, and on the node it isn't.
+		apply(t, c, ctx, Choices{Profile: Production, Strictness: Enforce, Exceptions: []Exception{{Namespace: "fix-me", Account: "default",
+			Images: []string{"docker.io/rancher/mirrored-library-busybox"}, Rules: []string{"read-only-files"}, Why: "It writes in /etc"}}})
+		kubectl(t, "", "patch", "-n", "fix-me", "deployment", "stuck", "--patch-file", filepath.Join(dir, files[stuck.File]))
+		kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/stuck", "--timeout=60s")
+		pods, err := c.kube.CoreV1().Pods("fix-me").List(ctx, metav1.ListOptions{LabelSelector: "app=stuck"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range pods.Items {
+			if p.Spec.HostUsers == nil {
+				continue // the old one, on its way out
+			}
+			id := c.execIn(ctx, &pods.Items[i], "stuck", time.Minute, "id", "-u")
+			users := c.execIn(ctx, &pods.Items[i], "stuck", time.Minute, "cat", "/proc/self/uid_map")
+			f := strings.Fields(users.out)
+			if strings.TrimSpace(id.out) != "0" || len(f) != 3 || f[0] != "0" || f[1] == "0" {
+				t.Fatalf("it should be root inside and nobody on the node: %+v %+v", id, users)
+			}
+			t.Logf("root inside is user %s on the node", f[1])
+		}
+	}
 	if fixes, err = c.Fixes(ctx, ch, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range fixes {
-		if x.Name == "web" {
+		if x.Namespace == "fix-me" && x.Name == "web" {
 			t.Errorf("there's still something to fix: %+v", x)
 		}
 	}

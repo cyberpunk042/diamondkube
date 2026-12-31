@@ -115,6 +115,11 @@ func (c *Cluster) run(pod object, container string, cmd []string) (out, stderr s
 		switch args[0] {
 		case "/proc/net/tcp":
 			return c.sockets(pod, ct), "", 0
+		case "/proc/self/uid_map": // root inside, and root on the node only without users of its own
+			if at(pod, "spec", "hostUsers") == false {
+				return "0 131072 65536\n", "", 0
+			}
+			return "0 0 4294967295\n", "", 0
 		case "/proc/mounts":
 			for _, m := range list(at(ct, "volumeMounts")) {
 				out += "none " + text(m, "mountPath") + " tmpfs rw 0 0\n"
