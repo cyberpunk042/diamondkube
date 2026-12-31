@@ -103,10 +103,12 @@ func TestPowers(t *testing.T) {
 		"admin": {rule("*", "*", "*")}, "reader": {rule("", "secrets", "get")}, "viewer": {rule("", "pods", "get", "list"), rule("", "configmaps", "*")},
 		"exec": {rule("", "pods/exec", "create")}, "every-exec": {rule("*", "*/exec", "*")}, "binder": {rule("rbac.authorization.k8s.io", "rolebindings", "create")},
 		"shop/one": {named}, "imp": {rule("", "users", "impersonate")}, "user-list": {rule("", "users", "create", "get")},
+		"debug": {rule("", "pods/ephemeralcontainers", "patch")}, "debug-look": {rule("", "pods/ephemeralcontainers", "get")},
 	}}
 	for role, want := range map[string]string{
 		"admin": "cluster admin", "reader": "Read the secrets in the whole cluster", "exec": "Run commands inside other apps in the whole cluster",
-		"every-exec": "Run commands inside other apps in the whole cluster", "viewer": "", "binder": "", "imp": "Act as another person or app in the whole cluster", "user-list": "",
+		"every-exec": "Run commands inside other apps in the whole cluster", "viewer": "", "binder": "",
+		"debug": "Add a container to other apps in the whole cluster", "debug-look": "", "imp": "Act as another person or app in the whole cluster", "user-list": "",
 	} {
 		g.wide = []rbacv1.ClusterRoleBinding{{RoleRef: rbacv1.RoleRef{Name: role}, Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "default", Namespace: "shop"}}}}
 		got := strings.Join(g.of(Workload{Namespace: "shop", Pod: map[string]any{"spec": map[string]any{}}}), "; ")

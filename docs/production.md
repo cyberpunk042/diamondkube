@@ -41,13 +41,37 @@ A test with six nodes, three of them for the control plane, runs on every change
 | Your setup changes, or you undo that | Closed namespaces stay closed the whole time. No connection that's allowed before and after is lost |
 | Kyverno is restarted | The same as for a node |
 | Kyverno crashes, and can't come back for a while | No dangerous pod gets in. Good ones have to wait too |
-| Someone switches Kyverno off | The check says so at once |
+| Someone switches Kyverno off | The check says so at once. With [the second lock](#the-second-lock), no dangerous pod gets in |
 
-**The last one is a real gap.** When Kyverno is scaled to zero or uninstalled, it takes away its own gate first, so that your cluster stays usable. From then on, any pod may start. In our test, 267 dangerous ones got in within 83 seconds. So:
+**The last one used to be a real gap.** When Kyverno is scaled to zero or uninstalled, it takes away its own gate first, so that your cluster stays usable. From then on, any pod may start. In our test, 267 dangerous ones got in within 83 seconds. So there's now a second lock.
+
+### The second lock
+
+In step 3, answer "What if someone switches Kyverno off?" with **Kubernetes refuses too**. New setups start with that. DiamondKube then writes each rule twice: once for Kyverno, and once as a [ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), which the API server follows by itself. Nothing has to run for it.
+
+| | Kyverno | Kubernetes itself |
+|---|---|---|
+| Unsafe pods, such as privileged ones | Refuses | Refuses |
+| Containers added to a running pod | Refuses | Refuses |
+| Images from places you don't know | Refuses | Refuses |
+| Exceptions for tools, and yours from the wizard | Follows them | Follows the same ones |
+| Kyverno's own `PolicyException` objects | Follows them, if you turned that on | Doesn't know them. A rule that has one when you turn the setup on is left to Kyverno |
+| Unsafe Deployments, before they make a pod | Refuses | Lets them in, and refuses their pods |
+| Unsigned images | Refuses | Can't check |
+| Images that attackers know how to break into | Refuses | Can't check |
+| Rules that only report | Reports | Isn't used |
+
+A test on real clusters scales Kyverno to zero, waits until its gate is gone, and tries every attack. All are refused, and a good pod still starts. Step 6 tries both locks each time you use it.
+
+- **It needs Kubernetes 1.30 or later.**
+- **Kubernetes asks its own rules first.** So a pod is refused before Kyverno sees it, and Kyverno's reports don't mention it. The message names one rule at a time, even if the pod breaks several.
+- **Whoever may change these policies can still switch them off.** That takes the right to change `validatingadmissionpolicies` or their bindings, which few people need. *What may apps do?* shows which apps have it.
+
+And whether you use it or not:
 
 - Limit who may change things in Kyverno's namespace. That's as powerful as cluster admin.
 - Never upgrade it by removing it first. `helm upgrade` replaces the copies one by one, and that kept the gate shut.
-- Turn on [Kubernetes' own check](diamond.md) for your namespaces too, with the label `pod-security.kubernetes.io/enforce`. That one doesn't need Kyverno.
+- Turn on [Kubernetes' own check](diamond.md) for your namespaces too, with the label `pod-security.kubernetes.io/enforce`. That one doesn't need Kyverno either.
 
 ## A large cluster
 

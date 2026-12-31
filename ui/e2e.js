@@ -14,7 +14,7 @@ const kc = args => {
 };
 let failed = 0;
 const ok = (name, pass, detail = '') => { if (!pass) failed++; console.log((pass ? 'ok    ' : 'FAIL  ') + name + (pass ? '' : '\n      ' + detail)); };
-const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o name') === '';
+const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o name') === '' && !kc('get validatingadmissionpolicies,validatingadmissionpolicybindings -o name').includes('diamondkube-');
 
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
@@ -94,7 +94,9 @@ async function main() {
   await p.click('[data-do=apply]'); await idle();
   ok('the rules are on', /Your rules are on/.test(await text()), await text());
   await shot('5-apply');
-  ok('Kyverno has 7 policies', kc('get validatingpolicies -o name').split('\n').length === 7);
+  const rules = kc('get validatingpolicies -o name').split('\n').filter(n => !n.endsWith('-debug')), locks = kc('get validatingadmissionpolicybindings -o name').split('\n').filter(n => n.includes('diamondkube-') && !n.endsWith('-debug'));
+  ok('Kyverno has 7 rules', rules.length === 7, rules.join(' '));
+  ok('Kubernetes itself follows them too', locks.length === 7, locks.join(' '));
   // Four for each app, except the job, whose pods have no labels
   // Tetragon has two for each namespace, and one more where a shell is only watched
   if (armor) ok(keeper + ' has its policies', limits() === (keeper === 'Tetragon' ? 8 : 12), String(limits()));
@@ -103,7 +105,7 @@ async function main() {
   const nets = (kc('get networkpolicies -A -o name') + (cilium() ? '\n' + kc('get ciliumnetworkpolicies -A -o name') : '')).split('\n').filter(n => !n.includes('allow-health-checks'));
   ok('there are 10 network policies', nets.length === 10, kc('get networkpolicies -A'));
   const bad = kc('run bad --image=nginx --privileged -n frontend');
-  ok('kubectl can’t start a privileged pod', /diamondkube-no-privileged/.test(bad), bad);
+  ok('kubectl can’t start a privileged pod', /diamondkube-(no-|fixed-|read-)/.test(bad), bad);
   kc('delete pod legacy-worker-0 -n batch'); await p.waitForTimeout(3000);
   const replicas = kc('get statefulset legacy-worker -n batch -o jsonpath={.status.replicas}');
   ok('a blocked app fails to restart, as the preview warned', replicas === '' || replicas === '0', replicas);

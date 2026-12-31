@@ -231,6 +231,9 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 			return nil, err
 		}
 		p := path.Join("policies", facetOf(o), o.GetNamespace(), o.GetName()+".yaml")
+		if isLock(o) { // Kubernetes' own copy, and what switches it on, have the same name as Kyverno's rule
+			p = path.Join("policies", facetOf(o), "kubernetes", o.GetName()+map[string]string{lockBindKind: "-on"}[o.GetKind()]+".yaml")
+		}
 		if _, twice := out[p]; twice {
 			return nil, fmt.Errorf("two policies are called %s", p)
 		}

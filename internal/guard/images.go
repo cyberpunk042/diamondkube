@@ -206,15 +206,32 @@ func imageRules(c Choices, f ImageFacts) []Rule {
 	return out
 }
 
-// forDebug returns a second policy for containers added to a running pod, as kubectl debug does.
-// It is separate because Kyverno has no permission to report on them, only to refuse them.
-func forDebug(o *unstructured.Unstructured) *unstructured.Unstructured {
+// addedContainers are the ones that this change brings into a running pod.
+const addedContainers = everyContainer + `.filter(c, !(c in (oldObject.spec.containers + oldObject.spec.?initContainers.orValue([]) + oldObject.spec.?ephemeralContainers.orValue([]))))`
+
+// forDebug returns a second policy for containers added to a running pod, as kubectl debug does, and from
+// Kubernetes 1.38 also pods/dynamic. It is separate because Kyverno has no permission to report on them,
+// only to refuse them. It judges what's new, so that an app with an exception can still be looked at.
+func forDebug(o *unstructured.Unstructured, r Rule) *unstructured.Unstructured {
 	o = o.DeepCopy()
 	o.SetName(o.GetName() + "-debug")
 	spec := o.Object["spec"].(map[string]any)
 	spec["evaluation"].(map[string]any)["background"] = map[string]any{"enabled": false}
 	rules := spec["matchConstraints"].(map[string]any)["resourceRules"].([]any)
-	rules[0].(map[string]any)["resources"] = []any{"pods/ephemeralcontainers"}
+	in := []any{"pods/ephemeralcontainers", "pods/dynamic"}
+	if r.ID == "read-only-files" { // it keeps tools out, and a debug container is there to bring some
+		in = in[1:]
+	}
+	rules[0].(map[string]any)["resources"] = in
+	rules[0].(map[string]any)["operations"] = []any{"UPDATE"}
+	for _, v := range spec["validations"].([]any) {
+		v := v.(map[string]any)
+		cel := v["expression"].(string)
+		if !strings.Contains(cel, everyContainer) {
+			cel = strings.ReplaceAll(cel, containers, addedContainers)
+		}
+		v["expression"] = strings.ReplaceAll(cel, everyContainer+".all", addedContainers+".all")
+	}
 	return o
 }
 
@@ -232,7 +249,7 @@ func knownImages(c Choices, f ImageFacts) Rule {
 		Why:    "An attacker can't bring in an image of their own.",
 		Fix:    "Use an image from a place your apps already use, or run this wizard again after you add a new one.",
 		Attack: "Run an image from an unknown place",
-		CEL: `(object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([]))` +
+		CEL: everyContainer +
 			`.all(c, c.image.matches(` + strconv.Quote(pattern) + `))`,
 		violate: func(_, c map[string]any) { c["image"] = "diamondkube-test.invalid/stranger/app:1.0" },
 		debug:   true,

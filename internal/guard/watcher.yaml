@@ -34,6 +34,9 @@ rules:
   - apiGroups: [policies.kyverno.io]
     resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
     verbs: [get, list]
+  - apiGroups: [admissionregistration.k8s.io] # the rules that Kubernetes itself follows
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    verbs: [get, list]
   - apiGroups: [kyverno.io] # the old kinds, that Kyverno 1.20 stopped running
     resources: [clusterpolicies, policies]
     verbs: [get, list]

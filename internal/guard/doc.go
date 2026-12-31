@@ -92,6 +92,7 @@
 //   - ready.go: what else a cluster needs in production
 //   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
 //   - fleet.go: several clusters next to each other
+//   - lock.go: the same rules a second time, for when somebody switches Kyverno off
 //   - legacy.go: Kyverno's old kind of policy, that newer versions don't run
 //   - move.go: a setup from another cluster, and where two setups differ
 //   - report.go, report_page.go: the report for auditors

@@ -268,7 +268,8 @@ type power struct {
 
 var powers = []power{
 	{"Read the secrets %s", []string{"get", "list", "watch"}, []string{"/secrets"}},
-	{"Run commands inside other apps %s", []string{"create", "get"}, []string{"/pods/exec", "/pods/attach", "/pods/ephemeralcontainers"}},
+	{"Run commands inside other apps %s", []string{"create", "get"}, []string{"/pods/exec", "/pods/attach"}},
+	{"Add a container to other apps %s", []string{"update", "patch"}, []string{"/pods/ephemeralcontainers", "/pods/dynamic"}},
 	{"Start or change apps %s", []string{"create", "update", "patch"}, []string{"/pods", "apps/deployments", "apps/daemonsets", "apps/statefulsets", "apps/replicasets", "batch/jobs", "batch/cronjobs", "/replicationcontrollers"}},
 	{"Act as another app %s", []string{"create"}, []string{"/serviceaccounts/token"}},
 	{"Act as another person or app %s", []string{"impersonate"}, []string{"/users", "/groups", "/serviceaccounts"}},

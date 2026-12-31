@@ -1,0 +1,7 @@
+# A kind cluster for Kubernetes 1.38 or later, where containers can be added to a running pod through pods/dynamic
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+featureGates:
+  DynamicContainers: true
+  InPlacePodLevelResourcesVerticalScaling: true
+  NodeDeclaredFeatures: true

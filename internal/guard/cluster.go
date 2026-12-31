@@ -265,6 +265,7 @@ type Overview struct {
 	KeeperName string             `json:"keeperName"`
 	Mesh       string             `json:"mesh"`       // Istio or Linkerd, if we can work with it
 	Scanner    string             `json:"scanner"`    // finds known vulnerabilities. Empty if there's none
+	Lock       bool               `json:"lock"`       // Kubernetes can follow our rules by itself
 	Remediator bool               `json:"remediator"` // a Nirmata Service Agent opens pull requests with fixes
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
@@ -385,6 +386,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		return nil, err
 	}
 	o.Scanner = c.scanner()
+	o.Lock = c.serves(lockGVR)
 	o.Remediator = c.remediator(ctx)
 	for _, gvr := range append([]schema.GroupVersionResource{accessGVR, encryptGVR}, linkerdGVRs...) {
 		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {
@@ -563,7 +565,7 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	// Kubernetes can also check pods by itself. Kyverno may write such rules for its own policies.
 	if l, err := c.kube.AdmissionregistrationV1().ValidatingAdmissionPolicies().List(ctx, metav1.ListOptions{}); err == nil {
 		if n := len(slices.DeleteFunc(l.Items, func(p admissionv1.ValidatingAdmissionPolicy) bool {
-			return p.Labels["app.kubernetes.io/managed-by"] == "kyverno" || !aboutPods(p)
+			return p.Labels[managedByLabel] == "kyverno" || p.Labels[managedByLabel] == managedBy || !aboutPods(p)
 		})); n > 0 {
 			others = append(others, plural(n, "policy of Kubernetes itself", "policies of Kubernetes itself"))
 		}

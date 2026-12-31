@@ -43,7 +43,7 @@ var builtIn = func() (out []kind) {
 		"rbac.authorization.k8s.io/v1 roles/Role rolebindings/RoleBinding *clusterroles/ClusterRole *clusterrolebindings/ClusterRoleBinding",
 		"policy/v1 poddisruptionbudgets/PodDisruptionBudget",
 		"discovery.k8s.io/v1 endpointslices/EndpointSlice",
-		"admissionregistration.k8s.io/v1 *validatingwebhookconfigurations/ValidatingWebhookConfiguration *mutatingwebhookconfigurations/MutatingWebhookConfiguration *validatingadmissionpolicies/ValidatingAdmissionPolicy",
+		"admissionregistration.k8s.io/v1 *validatingwebhookconfigurations/ValidatingWebhookConfiguration *mutatingwebhookconfigurations/MutatingWebhookConfiguration *validatingadmissionpolicies/ValidatingAdmissionPolicy *validatingadmissionpolicybindings/ValidatingAdmissionPolicyBinding",
 		"apiextensions.k8s.io/v1 *customresourcedefinitions/CustomResourceDefinition",
 		"apiregistration.k8s.io/v1 *apiservices/APIService",
 		"authorization.k8s.io/v1 *selfsubjectaccessreviews/SelfSubjectAccessReview",

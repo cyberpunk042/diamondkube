@@ -56,6 +56,7 @@ type here struct {
 	keeper  bool
 	mesh    bool
 	scanner bool
+	lock    bool // Kubernetes can follow our rules by itself
 	doors   map[string]bool
 	noTrial error
 	now     time.Time
@@ -220,7 +221,8 @@ func (c Choices) levels() []level {
 	images := map[string]string{ImagesSigned: "Check signatures", ImagesKnown: "Only known places"}
 	exploited := map[string]string{ExploitedLater: "Refuse after two weeks", ExploitedNow: "Refuse at once"}
 	l := []level{{"For", c.Profile}, {"Strictness", say(c.Strictness)}, {"Running apps", say(c.Runtime)}, {"Network", say(c.Network)},
-		{"Service identity", cmp.Or(mesh[c.Mesh], "Off")}, {"Images", cmp.Or(images[c.Images], "Any image")}, {"Exploited images", cmp.Or(exploited[c.Exploited], "Only tell me")}}
+		{"Service identity", cmp.Or(mesh[c.Mesh], "Off")}, {"Images", cmp.Or(images[c.Images], "Any image")}, {"Exploited images", cmp.Or(exploited[c.Exploited], "Only tell me")},
+		{"When Kyverno is off", cmp.Or(map[string]string{LockOn: "Kubernetes refuses too"}[c.Lock], "Nothing refuses")}}
 	if c.Trial {
 		l = append(l, level{"Network rules", "Only tried out"})
 	}
@@ -241,7 +243,7 @@ func (c *Cluster) Move(ctx context.Context, r *Record, names map[string]string, 
 	if err != nil {
 		return nil, fmt.Errorf("list namespaces: %w", err)
 	}
-	h := &here{spaces: map[string]bool{}, doors: map[string]bool{}, now: time.Now(), scanner: c.scanner() != ""}
+	h := &here{spaces: map[string]bool{}, doors: map[string]bool{}, now: time.Now(), scanner: c.scanner() != "", lock: c.serves(lockGVR)}
 	for _, n := range l.Items {
 		h.spaces[n.Name] = true
 	}
@@ -339,6 +341,9 @@ func move(r *Record, h *here, names map[string]string, picked map[string]bool) (
 	}
 	if !h.scanner && a.refusesExploited() {
 		a.Exploited, lost["Exploited images"] = ExploitedOff, "This needs a vulnerability scanner, such as Trivy Operator. Install one, and open the setup again."
+	}
+	if !h.lock && a.Lock == LockOn {
+		a.Lock, lost["When Kyverno is off"] = LockOff, "This needs Kubernetes 1.30 or later."
 	}
 	if a.Trial && h.noTrial != nil {
 		a.Trial, lost["Network rules"] = false, "They can't be tried out here: "+h.noTrial.Error()+". So they'd refuse connections as soon as you turn them on."

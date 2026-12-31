@@ -177,16 +177,27 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 		}
 		return false
 	}
+	if uses(lockKind) {
+		if err := c.lockReadable(ctx); err != nil {
+			return err
+		}
+	}
 	if uses("ValidatingPolicy", "ImageValidatingPolicy") {
 		k, err := c.kyverno(ctx)
 		if err != nil {
 			return err
 		}
+		without := func(s string) string {
+			if n := locked(slices.Collect(maps.Values(saved))); n > 0 {
+				return fmt.Sprintf("Kubernetes itself still refuses what breaks %d of your rules. Nothing else is checked, such as signatures and vulnerabilities, and nothing is reported.", n)
+			}
+			return s
+		}
 		switch {
 		case !k.Installed:
-			v.add(Broken, "Kyverno is gone", "Nothing checks apps as they start.")
+			v.add(Broken, "Kyverno is gone", without("Nothing checks apps as they start."))
 		case !k.Ready:
-			v.add(Broken, "Kyverno isn't running", "Apps start unchecked, or can't start at all, depending on your answers.")
+			v.add(Broken, "Kyverno isn't running", without("Apps start unchecked, or can't start at all, depending on your answers."))
 		}
 	}
 	if slices.ContainsFunc(slices.Collect(maps.Values(saved)), byIstio) {
@@ -457,6 +468,11 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 		if title == "" {
 			title = name
 		}
+		if k := o.GetKind(); k == lockBindKind {
+			title += " (switches on Kubernetes' own copy)"
+		} else if k == lockKind {
+			title += " (Kubernetes' own copy)"
+		}
 		if strings.HasSuffix(name, "-debug") {
 			title += " (for kubectl debug)"
 		} else if strings.HasSuffix(name, "-report") {
@@ -626,6 +642,17 @@ func reaches(b networkingv1.IPBlock, address string) bool {
 
 var exceptionGVR = schema.GroupVersionResource{Group: "policies.kyverno.io", Version: "v1", Resource: "policyexceptions"}
 
+// exempts lists the policies that one of Kyverno's exceptions is about.
+func exempts(o *unstructured.Unstructured) (names []string) {
+	refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "policyRefs")
+	for _, x := range refs {
+		m, _ := x.(map[string]any)
+		n, _ := m["name"].(string)
+		names = append(names, n)
+	}
+	return names
+}
+
 // exceptions lists Kyverno's exceptions to the wizard's policies, if Kyverno uses exceptions.
 func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured, error) {
 	if !c.serves(exceptionGVR) {
@@ -648,7 +675,6 @@ func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured,
 	}
 	var out []*unstructured.Unstructured
 	for i, o := range l.Items {
-		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "policyRefs")
 		// Without either of these, an exception exempts nothing.
 		conditions, _, _ := unstructured.NestedSlice(o.Object, "spec", "matchConditions")
 		images, _, _ := unstructured.NestedSlice(o.Object, "spec", "images")
@@ -659,11 +685,7 @@ func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured,
 		if at, err := time.Parse(time.RFC3339, end); err == nil && at.Before(time.Now()) {
 			continue
 		}
-		if slices.ContainsFunc(refs, func(x any) bool {
-			m, _ := x.(map[string]any)
-			n, _ := m["name"].(string)
-			return strings.HasPrefix(n, policyPrefix)
-		}) {
+		if slices.ContainsFunc(exempts(&l.Items[i]), func(n string) bool { return strings.HasPrefix(n, policyPrefix) }) {
 			out = append(out, &l.Items[i])
 		}
 	}
@@ -683,19 +705,21 @@ func (c *Cluster) reviewExceptions(ctx context.Context, v *Review, r *Record, sa
 		return err
 	}
 	for _, o := range l {
+		held := true // Kubernetes itself follows each of these rules, and knows no exceptions of Kyverno
 		if slices.ContainsFunc(r.Exceptions, func(x map[string]any) bool { return same(x, exceptionRecord(o)) }) {
 			continue
 		}
 		var names []string
-		refs, _, _ := unstructured.NestedSlice(o.Object, "spec", "policyRefs")
-		for _, x := range refs {
-			m, _ := x.(map[string]any)
-			n, _ := m["name"].(string)
+		for _, n := range exempts(o) {
 			if saved["ValidatingPolicy//"+n] != nil || saved["ImageValidatingPolicy//"+n] != nil {
 				names = append(names, n)
+				held = held && saved[lockBindKind+"//"+n] != nil
 			}
 		}
-		if len(names) > 0 {
+		if len(names) > 0 && held {
+			v.add(Warning, "An exception of Kyverno's has little effect", "The exception "+o.GetName()+" in "+o.GetNamespace()+" is new or changed since you saved. It covers "+strings.Join(names, ", ")+
+				", but Kubernetes itself still refuses such pods. If someone needs the exception, make it in the wizard.")
+		} else if len(names) > 0 {
 			v.add(Broken, "Some pods may not have to follow your rules any more", "The exception "+o.GetName()+" in "+o.GetNamespace()+
 				" is new or changed since you saved. It covers "+strings.Join(names, ", ")+". If that's intended, run the wizard again and save.")
 		}

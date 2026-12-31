@@ -410,7 +410,7 @@ func exploitedImages(c Choices, l []refusedImage) Rule {
 		Why:    "Attackers are known to use a vulnerability in these, according to the US government's public list.",
 		Fix:    "Use a newer version. If the same version was built again, name the new copy by its digest.",
 		Attack: "Run an image with a vulnerability that's being exploited",
-		CEL: `(object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([]))` +
+		CEL: everyContainer +
 			`.all(c, !((c.image.contains("@") ? c.image.split("@")[1] : c.image) in variables.refused))`,
 		violate: func(_, c map[string]any) { c["image"] = exploitedTest },
 		debug:   true,

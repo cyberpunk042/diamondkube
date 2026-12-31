@@ -93,6 +93,7 @@ The shop's four apps are in there, next to the tools of this cluster. Step 2 che
 |---|---|---|
 | What is this cluster for? | **Production** | All seven [rules for starting an app](apps.md#the-rules-for-starting-an-app) |
 | What about apps with problems? | **Block now** | On your own cluster, start with "Report only" or "Step by step" |
+| What if someone switches Kyverno off? | **Kubernetes refuses too** | [The rules then hold without Kyverno](production.md#the-second-lock) |
 | Protect apps while they run? | Off | It needs KubeArmor or Tetragon. If you have one, choose **Watch first** |
 | Who may apps talk to? | **App by app** | The strictest: [each app gets a rule of its own](network.md#app-by-app) |
 | Must services prove who they are? | **Only known callers** | Only if you have [Istio](identity.md) |

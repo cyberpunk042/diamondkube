@@ -175,6 +175,44 @@ jobs:
           kubectl get validatingpolicies,imagevalidatingpolicies -o yaml || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
+  # The newest Kubernetes, with its new way to add containers to a running pod. kind hasn't published this
+  # node image for everyone yet, so this is the one that kind itself uses, by its exact content.
+  newest-kubernetes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: diamondkube
+          config: demo/newest-kind.yaml
+          node_image: gcr.io/k8s-staging-kind/node:v1.38.0@sha256:d9355c0efbe76d6e2c61bc00986953fa048bfdf987cecb4480de8080029ad770
+      - name: Install Kyverno and the demo shop
+        run: |
+          kubectl version | grep 'Server Version: v1.38'
+          command=$(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p')
+          test -n "$command"
+          $command --timeout 5m
+          kubectl apply -f demo/shop.yaml
+          kubectl rollout status -n payments deployment/checkout-api --timeout=2m
+          kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
+          kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Test against the cluster
+        run: |
+          DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 20m -v ./internal/guard/ | tee "$RUNNER_TEMP/log"
+          grep -q 'tries map\[dynamic:containers' "$RUNNER_TEMP/log"
+      - name: Walk through it in a browser
+        run: go build -o diamondkube . && npm --prefix ui ci && npm --prefix ui run e2e
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get validatingpolicies,imagevalidatingpolicies -o yaml || true
+          kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
+
   # What could an attacker reach, why was it refused, and a language model that works for the attacker
   ask:
     runs-on: ubuntu-24.04
@@ -991,7 +1029,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, systems, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
+    needs: [unit, systems, demo, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -98,7 +98,7 @@ func TestToolExceptionIsNarrow(t *testing.T) {
 		object := map[string]any{"metadata": map[string]any{"namespace": x.w.Namespace}, "spec": x.w.Pod["spec"]}
 		pass := true
 		for _, o := range held {
-			if o.GetKind() != "ValidatingPolicy" {
+			if o.GetKind() != "ValidatingPolicy" || strings.HasSuffix(o.GetName(), "-debug") { // that one is about changes
 				continue
 			}
 			l, _, _ := unstructured.NestedSlice(o.Object, "spec", "validations")

@@ -44,6 +44,21 @@ The seven rules for a pod, such as "Apps don't run as root". Each `Rule` has an 
 - The preview and Kyverno use the *same* expression. `Passes()` runs it here, so the two can't come to different answers.
 - The unsafe pod of a rule may break only that rule. Otherwise step 6 could credit the wrong one. A test checks this.
 
+### lock.go
+
+[`internal/guard/lock.go`](../../internal/guard/lock.go)
+
+The same rules a second time, for Kubernetes itself. They hold when somebody [switches Kyverno off](../production.md#the-second-lock).
+
+- `secondLock()` turns each of Kyverno's rules that blocks into two objects: a policy, and a binding that switches it on. It skips rules that need more than the pod, such as a signature.
+- `tryDeployment()` shows in step 6 that Kyverno works too. Kubernetes' copy only looks at pods, so whoever refuses a Deployment is Kyverno.
+- `lockReadable()` tells an account that may not read these policies apart from policies that are gone.
+
+**Good to know**
+
+- The wizard's exceptions are part of each rule's expression, so both locks have the same ones. Kyverno's own exceptions are objects that Kubernetes doesn't know. `Facts` lists the rules that have one, and `BuildPlan()` leaves those to Kyverno.
+- The fields that the API server would fill in are written out. Otherwise the check would find a difference that nobody made.
+
 ### exceptions.go
 
 [`internal/guard/exceptions.go`](../../internal/guard/exceptions.go)

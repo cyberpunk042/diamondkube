@@ -12,7 +12,7 @@ import (
 // movable is a setup from a test cluster, with one of everything that an answer can name.
 func movable() *Record {
 	r := exportRecord()
-	r.Answers = Choices{Profile: Staging, Strictness: Enforce, Runtime: RuntimeBlock, Network: NetworkApp, Mesh: MeshApp, Images: ImagesOff, Exploited: ExploitedNow, Trial: true,
+	r.Answers = Choices{Profile: Staging, Strictness: Enforce, Runtime: RuntimeBlock, Network: NetworkApp, Mesh: MeshApp, Images: ImagesOff, Exploited: ExploitedNow, Trial: true, Lock: LockOn,
 		AuditNamespaces: []string{"batch", "gone"}, System: []string{"kube-system"}, Refused: []string{"batch/Longhorn"}, Outside: []string{"batch"},
 		Sites:            map[string][]string{"shop-staging/Deployment/web": {"api.example.com", "10.1.2.3:5432"}},
 		KubernetesRanges: []string{"10.0.4.0/24"},
@@ -32,7 +32,7 @@ func production() *here {
 	}
 	return &here{spaces: map[string]bool{"shop-prod": true, "batch": true, "extra": true, "kube-system": true},
 		ws:     []Workload{w("shop-prod", "web", "acme/web:1"), w("batch", "worker", "acme/worker:1"), w("extra", "tool", "acme/tool:1")},
-		keeper: true, mesh: true, scanner: true, doors: map[string]bool{gatewayDoor + "shop-prod/main": true}, now: time.Now()}
+		keeper: true, mesh: true, scanner: true, lock: true, doors: map[string]bool{gatewayDoor + "shop-prod/main": true}, now: time.Now()}
 }
 
 func stateOf(t *testing.T, m *Moved, part string) MoveItem {
@@ -145,15 +145,15 @@ func TestEveryAnswerMoves(t *testing.T) {
 func TestMoveWithoutTheTools(t *testing.T) {
 	t.Parallel()
 	h := production()
-	h.keeper, h.mesh, h.scanner, h.noTrial = false, false, false, errors.New("no Calico")
+	h.keeper, h.mesh, h.scanner, h.lock, h.noTrial = false, false, false, false, errors.New("no Calico")
 	m, err := move(movable(), h, nil, map[string]bool{"Running apps": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := m.Answers; a.Runtime != RuntimeOff || a.Mesh != MeshOff || a.Exploited != ExploitedOff || a.Trial || a.Network != NetworkApp {
+	if a := m.Answers; a.Runtime != RuntimeOff || a.Mesh != MeshOff || a.Exploited != ExploitedOff || a.Lock != LockOff || a.Trial || a.Network != NetworkApp {
 		t.Errorf("%+v", a)
 	}
-	for _, what := range []string{"Running apps", "Service identity", "Exploited images", "Network rules"} {
+	for _, what := range []string{"Running apps", "Service identity", "Exploited images", "Network rules", "When Kyverno is off"} {
 		if i := stateOf(t, m, what); i.State != MoveMissing || i.On || i.Why == "" {
 			t.Errorf("%+v", i)
 		}

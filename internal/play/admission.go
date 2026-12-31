@@ -26,16 +26,21 @@ const (
 	spaced     = "policies.kyverno.io/namespacedvalidatingpolicies"
 	signatures = "policies.kyverno.io/imagevalidatingpolicies"
 	generators = "policies.kyverno.io/generatingpolicies"
+	locks      = "admissionregistration.k8s.io/validatingadmissionpolicies"
+	bindings   = "admissionregistration.k8s.io/validatingadmissionpolicybindings"
 )
 
-// admit asks everyone who may refuse an object: Kubernetes' own level for the namespace, then Kyverno's
-// policies. old is what it replaces, or nil.
+// admit asks everyone who may refuse an object: Kubernetes' own level for the namespace, Kubernetes'
+// own policies, then Kyverno's. old is what it replaces, or nil.
 func (c *Cluster) admit(a asked, o, old object) error {
 	space := c.objects["/namespaces"]["/"+a.ns]
 	if a.Kind == "Pod" {
 		if err := podLevel(a, o, space); err != nil {
 			return err
 		}
+	}
+	if err := c.lock(a, o, old, space); err != nil {
+		return err
 	}
 	for _, id := range []string{policies, spaced, signatures} {
 		var no []string // everything that's wrong, in one answer, as Kyverno gives it
@@ -77,6 +82,27 @@ func (c *Cluster) admit(a asked, o, old object) error {
 		}
 		if len(no) > 0 {
 			return apierrors.NewBadRequest(fmt.Sprintf("admission webhook %q denied the request: %s", hook, strings.Join(no, "; ")))
+		}
+	}
+	return nil
+}
+
+// lock asks the policies that Kubernetes itself follows. Each only works through a binding that says so.
+func (c *Cluster) lock(a asked, o, old, space object) error {
+	for _, b := range c.all(bindings) {
+		name := text(b, "spec", "policyName")
+		p := c.objects[locks]["/"+name]
+		if p == nil || !covers(p, a, old != nil) || !slices.Contains(list(at(b, "spec", "validationActions")), any("Deny")) ||
+			space != nil && !picks(at(p, "spec", "matchConstraints", "namespaceSelector"), words(at(space, "metadata", "labels"))) {
+			continue
+		}
+		why, err := c.judge(p, o, old, a.ns, false)
+		if err != nil && text(p, "spec", "failurePolicy") != "Ignore" {
+			why = err.Error()
+		}
+		if why != "" {
+			return apierrors.NewForbidden(a.GroupResource(), text(o, "metadata", "name"),
+				fmt.Errorf("ValidatingAdmissionPolicy '%s' with binding '%s' denied request: %s", name, text(b, "metadata", "name"), why))
 		}
 	}
 	return nil

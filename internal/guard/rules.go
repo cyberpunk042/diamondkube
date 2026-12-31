@@ -33,7 +33,11 @@ type Rule struct {
 	debug bool
 }
 
+// containers are the ones that a pod starts with.
 const containers = `(object.spec.containers + object.spec.?initContainers.orValue([]))`
+
+// everyContainer also counts those that someone added later.
+const everyContainer = `(object.spec.containers + object.spec.?initContainers.orValue([]) + object.spec.?ephemeralContainers.orValue([]))`
 
 func securityContext(c map[string]any) map[string]any { return c["securityContext"].(map[string]any) }
 
@@ -46,6 +50,7 @@ var Rules = []Rule{
 		Attack:   "Start a privileged container",
 		CEL:      containers + `.all(c, !c.?securityContext.?privileged.orValue(false))`,
 		profiles: []string{Dev, Staging, Production},
+		debug:    true,
 		violate: func(_, c map[string]any) {
 			// Kubernetes itself refuses privileged with allowPrivilegeEscalation=false.
 			securityContext(c)["privileged"] = true
@@ -79,6 +84,7 @@ var Rules = []Rule{
 		Attack:   "Run as root",
 		CEL:      containers + `.all(c, c.?securityContext.?runAsNonRoot.orValue(object.spec.?securityContext.?runAsNonRoot.orValue(false)))`,
 		profiles: []string{Staging, Production},
+		debug:    true,
 		violate:  func(_, c map[string]any) { delete(securityContext(c), "runAsNonRoot") },
 	},
 	{
@@ -88,6 +94,7 @@ var Rules = []Rule{
 		Attack:   "Allow a process to gain privileges",
 		CEL:      containers + `.all(c, !c.?securityContext.?allowPrivilegeEscalation.orValue(true))`,
 		profiles: []string{Staging, Production},
+		debug:    true,
 		violate:  func(_, c map[string]any) { delete(securityContext(c), "allowPrivilegeEscalation") },
 	},
 	{
@@ -97,6 +104,7 @@ var Rules = []Rule{
 		Attack:   "Run an image tagged \"latest\"",
 		CEL:      containers + `.all(c, c.image.contains('@sha256:') || (c.image.matches(':[^/:]+$') && !c.image.endsWith(':latest')))`,
 		profiles: []string{Staging, Production},
+		debug:    true,
 		violate:  func(_, c map[string]any) { c["image"] = "registry.k8s.io/pause:latest" },
 	},
 	{
@@ -106,6 +114,7 @@ var Rules = []Rule{
 		Attack:   "Start with a writable filesystem",
 		CEL:      containers + `.all(c, c.?securityContext.?readOnlyRootFilesystem.orValue(false))`,
 		profiles: []string{Production},
+		debug:    true,
 		violate:  func(_, c map[string]any) { delete(securityContext(c), "readOnlyRootFilesystem") },
 	},
 }

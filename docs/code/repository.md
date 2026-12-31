@@ -30,6 +30,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`calico-kind.yaml`](../../demo/calico-kind.yaml) | The same for `calico.sh`, with the addresses that Calico expects |
 | [`nodes-kind.yaml`](../../demo/nodes-kind.yaml) | Three nodes for Kubernetes and three for apps, to see what happens when some of them stop |
 | [`nodes-calico-kind.yaml`](../../demo/nodes-calico-kind.yaml) | The same nodes without a network, for Calico |
+| [`newest-kind.yaml`](../../demo/newest-kind.yaml) | Kubernetes 1.38, with its new way to add containers to a running pod switched on |
 | [`audited-kind.yaml`](../../demo/audited-kind.yaml) | A cluster that writes an audit log and encrypts its secrets |
 
 ### Scripts

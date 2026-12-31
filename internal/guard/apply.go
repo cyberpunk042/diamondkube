@@ -60,11 +60,14 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, identityGVR, addressGVR, admitGVR, serverGVR, routeGVR, ingressGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, identityGVR, addressGVR, admitGVR, serverGVR, routeGVR, ingressGVR, lockBindGVR, lockGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
 		l, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
+		if (gvr == lockGVR || gvr == lockBindGVR) && apierrors.IsForbidden(err) {
+			continue // an account for the check from before these existed. See lockReadable
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -135,6 +138,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	if len(p.Choices.SignedPlaces) > 0 && !c.serves(imagePolicyGVR) {
 		return nil, nil, errors.New("this version of Kyverno can't check signatures. Turn that off in step 3")
+	}
+	if p.Choices.Lock == LockOn && !c.serves(lockGVR) {
+		return nil, nil, errors.New("this version of Kubernetes can't follow the rules by itself. That needs 1.30 or later. Turn it off in step 3")
 	}
 	if p.Choices.refusesExploited() && c.scanner() == "" {
 		return nil, nil, errNoScanner
@@ -335,6 +341,9 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		}
 	}
 	emit(Event{"ok", fmt.Sprintf("Kyverno loaded all %d policies.", n["ValidatingPolicy"]+n["ImageValidatingPolicy"]+n["GeneratingPolicy"]), 100})
+	if g := locked(p.policies); g > 0 {
+		emit(Event{"ok", fmt.Sprintf("Kubernetes itself follows %s too, also when Kyverno is off.", plural(g, "rule", "rules")), 100})
+	}
 	if g := n[kubeArmor.kind]; g > 0 {
 		emit(Event{"ok", fmt.Sprintf("KubeArmor received %d policies. It starts using them within seconds.", g), 100})
 	}
@@ -876,10 +885,13 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 		control := map[string]error{}
 		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil))
 		for _, r := range rules {
-			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID })
+			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID && !isLock(o) })
 			if i < 0 {
 				continue
 			}
+			twice := slices.ContainsFunc(ps, func(o *unstructured.Unstructured) bool {
+				return o.GetName() == policyPrefix+r.ID && o.GetKind() == lockBindKind
+			})
 			pr := Proof{Rule: r.ID, Name: r.Attack}
 			actions, _, _ := unstructured.NestedStringSlice(ps[i].Object, "spec", "validationActions")
 			deny := slices.Contains(actions, "Deny")
@@ -914,6 +926,19 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 				}
 			case err == nil:
 				pr.Outcome, pr.Detail = "reported", "Accepted, because this rule only reports."
+			case strings.Contains(err.Error(), lockKind+" '"+policyPrefix):
+				by := ""
+				if !strings.Contains(err.Error(), lockKind+" '"+policyPrefix+r.ID+"'") { // Kubernetes only names one of the rules that a pod breaks
+					by = ", by another rule that this breaks too"
+				}
+				pr.Outcome, pr.Detail = "blocked", "Kubernetes itself refused the pod"+by+", so that also works when Kyverno is off. Kyverno refused a Deployment with it, by the policy "+policyPrefix+r.ID+"."
+				if err := c.tryDeployment(ctx, pr.Namespace, attackPod(r)); err == nil {
+					pr.Outcome, pr.Detail = "allowed", "Kubernetes itself refused the pod, but Kyverno accepted a Deployment with it. Its rule isn't working."
+				} else if !strings.Contains(err.Error(), policyPrefix+r.ID) {
+					pr.Outcome, pr.Detail = "blocked-by-other", "Kubernetes itself refused the pod. A Deployment with it was refused too, but not by Kyverno's rule: "+shorten(err.Error())
+				}
+			case twice && strings.Contains(err.Error(), policyPrefix+r.ID):
+				pr.Outcome, pr.Detail = "allowed", "Kyverno refused it, but Kubernetes itself would have let it in. With Kyverno off, this could start."
 			case strings.Contains(err.Error(), policyPrefix+r.ID):
 				pr.Outcome, pr.Detail = "blocked", "Kyverno refused it with the policy "+policyPrefix+r.ID+"."
 			case apierrors.IsForbidden(err) || apierrors.IsInvalid(err) || apierrors.IsBadRequest(err):

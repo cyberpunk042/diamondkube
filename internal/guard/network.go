@@ -157,6 +157,9 @@ type Facts struct {
 	Held *[]Exception
 	// Refused are the images that attackers know how to break into, if the choices refuse those.
 	Refused []refusedImage
+	// Exempt are the policies of ours that an exception of Kyverno's is about. Kubernetes knows no such exceptions, so it
+	// would refuse what they let in.
+	Exempt []string
 }
 
 // Facts reads the evidence the choices need. It changes nothing.
@@ -202,6 +205,15 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 	if ch.refusesExploited() {
 		if f.Refused, err = c.refused(ctx); err != nil {
 			return f, err
+		}
+	}
+	if ch.Lock == LockOn {
+		l, err := c.exceptions(ctx)
+		if err != nil {
+			return f, err
+		}
+		for _, o := range l {
+			f.Exempt = append(f.Exempt, exempts(o)...)
 		}
 	}
 	f.Images, err = c.imageFacts(ctx, ws, ch)

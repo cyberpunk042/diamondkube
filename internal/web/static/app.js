@@ -28,7 +28,7 @@ const state = {
   diamond: null, facet: null, holes: null, asks: false, // holes: the page with every app's known vulnerabilities
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', outside: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', lock: 'On', outside: [] },
   runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
@@ -53,6 +53,7 @@ const MESH = { Off: 'Off', Encrypt: 'Require encryption', Limit: 'Only known cal
 const IMAGES = { Off: 'Any image', Signed: 'Check signatures', Known: 'Only known places' };
 
 const EXPLOITED = { Off: 'Only tell me', Later: 'Refuse after two weeks', Now: 'Refuse at once' };
+const LOCK = { Off: 'Nothing refuses', On: 'Kubernetes refuses too' };
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -155,7 +156,7 @@ function choose() {
     ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', `Answer ${mesh ? 'seven' : 'six'} questions. We turn them into policies.`)
+  return heading('How should we protect it?', `Answer ${mesh ? 'eight' : 'seven'} questions. We turn them into policies.`)
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -164,6 +165,10 @@ function choose() {
       ['Audit Only', 'Report only', 'Lists problems. Blocks nothing.'],
       ['Progressive', 'Step by step', 'For each rule, blocks where nothing breaks it today and reports elsewhere.'],
       ['Enforce', 'Block now', 'Blocks every problem, in every app namespace.']])
+    + group('lock', 'What if someone switches Kyverno off?', [
+      ['Off', LOCK.Off, 'New apps then start unchecked, until Kyverno is back.'],
+      ['On', LOCK.On, 'Writes each rule a second time, for Kubernetes itself. Checks of signatures and vulnerabilities still need Kyverno.']], !state.overview.lock && state.choices.lock === 'Off')
+    + (state.overview.lock ? '' : '<p class="text-sm text-slate-400 -mt-4 mb-7">Only Kubernetes 1.30 or later can follow the rules by itself.</p>')
     + group('runtime', 'Protect apps while they run?', [
       ['Off', 'Off', 'Only checks apps when they start.'],
       ['Watch', 'Watch first', `${keeper} records risky actions, such as opening a shell. Blocks nothing.`],
@@ -453,6 +458,7 @@ function preview() {
     + '<nav id="jump" aria-label="On this page" class="flex flex-wrap items-center gap-2 mb-5"></nav>' + fixBar() + trial()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
     + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
+    + (p.unlocked?.length ? `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno has an exception for ${count(p.unlocked.length, 'of these rules', 'of these rules')}: ${esc(p.unlocked.map(id => p.rules.find(r => r.id === id)?.title || id).join(', '))}. Kubernetes doesn’t know Kyverno’s exceptions and would refuse those pods, so only Kyverno follows ${p.unlocked.length === 1 ? 'that rule' : 'those'}. To lock ${p.unlocked.length === 1 ? 'it' : 'them'} too, delete the exception and make one below.</p>` : '')
     + infrastructure() + links()
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
@@ -653,7 +659,7 @@ function save(name, text) {
 const VIEWS = [connect, check, choose, preview, apply, prove, finish];
 const LOAD = {
   0: ['Looking at every side of your cluster…', async () => { [state.diamond, state.contexts] = await Promise.all([call('diamond', null, 'GET'), call('contexts', null, 'GET').catch(() => null)]); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
-  1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
+  1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.overview.lock) state.choices.lock = 'Off'; if (!state.file) await useSaved(); }],
   2: ['Checking…', async () => { [state.checks] = await Promise.all([call('check', null, 'GET'), loadRetired()]); }],
   4: ['Testing every app against the rules…', () => Promise.all([loadPlan(), loadLearned()])],
   7: ['Looking for the watcher…', loadWatcher],
@@ -673,6 +679,7 @@ function useAnswers() {
   state.choices = Object.assign(structuredClone(FIRST_CHOICES), state.file.answers);
   state.choices.mesh ||= 'Off';
   state.choices.exploited ||= 'Off';
+  state.choices.lock ||= 'Off';
   state.signer = state.choices.signGitHub ? 'github' : 'key';
 }
 
@@ -1055,7 +1062,7 @@ function render() {
   if (here) $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Kyverno off', LOCK[state.choices.lock]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words whitespace-pre-line min-w-0">${esc(state.error)}</span>

@@ -81,7 +81,7 @@ const refunds = `{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"n
 func TestReview(t *testing.T) {
 	c, ctx := testCluster(t)
 	look := readOnly(t, c)
-	ch := Choices{Profile: Production, Strictness: Progressive, Network: NetworkSeparate, Images: ImagesKnown}
+	ch := Choices{Profile: Production, Strictness: Progressive, Network: NetworkSeparate, Images: ImagesKnown, Lock: LockOn}
 	r := saved(t, c, ctx, ch)
 	if err := look.kube.CoreV1().Pods("default").Delete(ctx, "x", metav1.DeleteOptions{}); err == nil || !strings.Contains(err.Error(), "forbidden") {
 		t.Fatalf("the check's account can delete: %v", err)
@@ -113,6 +113,7 @@ func TestReview(t *testing.T) {
 			kubectl(t, "", "delete", "validatingpolicies.policies.kyverno.io", "diamondkube-no-privileged")
 		}, Broken, "diamondkube-no-privileged is missing", true, nil},
 		{"a rule that only reports", merge("validatingpolicies.policies.kyverno.io/diamondkube-no-host-files", `{"spec":{"validationActions":["Audit"]}}`), Broken, `was "Deny" and is now "Audit"`, true, nil},
+		{"Kubernetes' own copy that no longer refuses", merge("validatingadmissionpolicybindings/diamondkube-no-root", `{"spec":{"validationActions":["Warn"]}}`), Broken, `was "Deny" and is now "Warn"`, true, nil},
 		{"a rule switched off by an extra condition", merge("validatingpolicies.policies.kyverno.io/diamondkube-no-privileged", `{"spec":{"matchConditions":[{"name":"never","expression":"false"}]}}`), Broken, "spec.matchConditions was added", true, nil},
 		{"a deleted network policy", func() {
 			kubectl(t, "", "delete", "networkpolicy", "-n", "payments", separatePolicy)

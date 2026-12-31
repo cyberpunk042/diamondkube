@@ -398,7 +398,7 @@ func (c *Cluster) proveExceptions(ctx context.Context, ps []*unstructured.Unstru
 				p.Outcome, p.Detail = "invalid", "A harmless pod was refused too, so this test proves nothing: "+shorten(err.Error())
 			} else if err := c.tryPod(ctx, x.Namespace, as(attackPod(r))); err == nil {
 				p.Outcome, p.Detail = "allowed", "The cluster accepted another image with the same rights."
-			} else if strings.Contains(err.Error(), policyPrefix+r.ID) {
+			} else if strings.Contains(err.Error(), policyPrefix+r.ID) || c.alsoBreaks(ctx, x.Namespace, as(attackPod(r)), r.ID, err) {
 				p.Outcome, p.Detail = "blocked", "The same service account with another image was refused: "+lower(r.Title)+"."
 			} else {
 				p.Outcome, p.Detail = "blocked-by-other", shorten(err.Error())

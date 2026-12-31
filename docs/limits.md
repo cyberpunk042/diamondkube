@@ -29,12 +29,14 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - [Old Kyverno policies](old-policies.md) are only rewritten if they validate. Those that change or make objects, check signatures or clean up need a person. The new ones aren't part of the saved setup, so the check doesn't watch them.
 - [A setup from another cluster](clusters.md#use-the-same-setup-on-another-cluster) is matched by names only. DiamondKube can't tell whether two apps with the same name do the same.
 - System namespaces are skipped: `kube-system`, `kube-public`, `kube-node-lease`, `kyverno`, `kubearmor` and `local-path-storage`. The one exception is the network, if you close them on purpose. That was tested with kind and K3s, with the parts listed there, on one node each.
-- Whoever may scale Kyverno to zero, or uninstall it, switches off its rules. The check and the watcher tell you, but don't prevent it. [More about that](production.md#what-we-tried).
+- Whoever may scale Kyverno to zero, or uninstall it, switches off its rules. [The second lock](production.md#the-second-lock) keeps the rules for pods, but not signatures, vulnerabilities, reports, and the network rules that Kyverno writes for new namespaces. The check and the watcher tell you.
 - It hasn't been tried on a managed cloud cluster. [What we did try](production.md), and [what a managed cluster would ask of it](production.md#a-managed-cloud-cluster).
 - Kyverno's rules cover pods as they are created or changed. Apps that are already running keep running.
 
 ### Starting apps, and the fixes
 
+- A container that someone adds to a running pod, with `kubectl debug` or Kubernetes 1.38's `pods/dynamic`, follows the rules too. One is left out for `kubectl debug`: it may write to its own files, because it's there to bring tools.
+- Rules that only report don't notice those containers, because Kyverno has no permission to report on them.
 - A tool that DiamondKube doesn't know gets no exception by itself. The preview shows it as blocked, and you decide.
 - Fixes can only be based on what an app did since its container last started. It can't look inside images without tools like `find`, or inside a job that has finished. For those, [it can wait for the next run](apps.md#jobs-that-arent-running). A job that's over within seconds can be too quick for that. Then it says so.
 - Folders that a fix makes writable start empty, and are emptied with each new pod. Files a container wrote outside a volume were already lost that way.

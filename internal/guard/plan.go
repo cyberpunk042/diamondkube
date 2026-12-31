@@ -35,7 +35,7 @@ const (
 
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "TracingPolicyNamespaced": tracingGVR, "NetworkPolicy": networkGVR,
-	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR,
+	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR, lockKind: lockGVR, lockBindKind: lockBindGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
 	"HTTPRoute": routeGVR, "Ingress": ingressGVR,
@@ -101,6 +101,9 @@ type Choices struct {
 	// Exploited says what happens to images that attackers know how to break into: Off, Later or
 	// Now. Empty means Off.
 	Exploited string `json:"exploited,omitempty"`
+	// Lock says whether Kubernetes itself follows the rules too, so that they hold when Kyverno is
+	// switched off: Off or On. Empty means Off.
+	Lock string `json:"lock,omitempty"`
 	// Exceptions are the ones a person asked for. Tools that need one get it by themselves, except
 	// for those in Refused, as namespace/tool.
 	Exceptions []Exception `json:"exceptions,omitempty"`
@@ -126,6 +129,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", ExploitedOff, ExploitedLater, ExploitedNow}, c.Exploited) {
 		return fmt.Errorf("unknown answer for exploited images %q", c.Exploited)
+	}
+	if !slices.Contains([]string{"", LockOff, LockOn}, c.Lock) {
+		return fmt.Errorf("unknown answer for when Kyverno is off %q", c.Lock)
 	}
 	for _, l := range c.Sites {
 		for _, s := range l {
@@ -239,6 +245,8 @@ type Plan struct {
 	YAML      string `json:"yaml"`             // every policy, as it would be applied
 	// Digest identifies this exact plan and effect. Apply refuses any other.
 	Digest string `json:"digest"`
+	// Unlocked are rules that Kubernetes doesn't follow by itself, because an exception of Kyverno's is about them.
+	Unlocked []string `json:"unlocked,omitempty"`
 
 	policies []*unstructured.Unstructured
 	places   []string // known places for images
@@ -346,12 +354,21 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		}
 		sort.Strings(p.audit[r.ID])
 		for _, o := range policiesFor(r, c, p.audit[r.ID]) {
-			if r.check == nil || r.ID == exploitedRule && !strings.HasSuffix(o.GetName(), "-debug") {
+			if (r.check == nil || r.ID == exploitedRule) && !strings.HasSuffix(o.GetName(), "-debug") {
 				if err := exempt(o, r.ID, p.Exceptions); err != nil {
 					return nil, err
 				}
 			}
 			p.policies = append(p.policies, o)
+		}
+	}
+	if c.Lock == LockOn {
+		for _, o := range secondLock(p.policies) {
+			if name := strings.TrimSuffix(o.GetName(), "-debug"); !slices.Contains(f.Exempt, name) {
+				p.policies = append(p.policies, o)
+			} else if id := strings.TrimPrefix(name, policyPrefix); !slices.Contains(p.Unlocked, id) {
+				p.Unlocked = append(p.Unlocked, id)
+			}
 		}
 	}
 
@@ -495,7 +512,7 @@ func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured
 	sort.Strings(skip)
 	out := []*unstructured.Unstructured{policy(r, c, "", "Deny", "NotIn", slices.Compact(skip))}
 	if r.debug {
-		out = append(out, forDebug(out[0]))
+		out = append(out, forDebug(out[0], r))
 	}
 	if len(audit) > 0 {
 		out = append(out, policy(r, c, "-report", "Audit", "In", audit))

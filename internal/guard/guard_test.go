@@ -99,10 +99,10 @@ func TestStrictness(t *testing.T) {
 		deniesBad, deniesGood              bool
 	}{
 		{Choices{Profile: Staging, Strictness: AuditOnly}, 0, 1, 2, 6, false, false},
-		{Choices{Profile: Staging, Strictness: Progressive}, 0, 1, 2, 7, false, true},
-		{Choices{Profile: Staging, Strictness: Enforce}, 1, 0, 2, 6, true, true},
-		{Choices{Profile: Staging, Strictness: Enforce, AuditNamespaces: []string{"bad"}}, 0, 1, 2, 12, false, true},
-		{Choices{Profile: Dev, Strictness: Enforce}, 0, 0, 3, 3, false, false},
+		{Choices{Profile: Staging, Strictness: Progressive}, 0, 1, 2, 11, false, true},
+		{Choices{Profile: Staging, Strictness: Enforce}, 1, 0, 2, 10, true, true},
+		{Choices{Profile: Staging, Strictness: Enforce, AuditNamespaces: []string{"bad"}}, 0, 1, 2, 16, false, true},
+		{Choices{Profile: Dev, Strictness: Enforce}, 0, 0, 3, 4, false, false},
 	}
 	for _, tt := range tests {
 		p, err := BuildPlan(workloads(), tt.c, Facts{})

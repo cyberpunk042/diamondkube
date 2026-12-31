@@ -460,6 +460,18 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	}
 	if own > 0 {
 		f.say(Info, "The wizard's rules are on (%d). They don't cover the whole standard set.", own)
+		holds := 0
+		if _, err := v.c.each(ctx, lockBindGVR, func(o unstructured.Unstructured) {
+			if o.GetLabels()[managedByLabel] == managedBy {
+				holds += locked([]*unstructured.Unstructured{&o})
+			}
+		}); err != nil {
+			f.say(Info, "We couldn't read which rules Kubernetes itself follows.")
+		} else if holds > 0 {
+			f.say(Good, "Kubernetes itself follows %s too, so switching Kyverno off doesn't let everything in.", plural(holds, "of them", "of them"))
+		} else if v.c.serves(lockGVR) && slices.ContainsFunc(slices.Collect(maps.Values(rules)), blocks) && labelled < len(v.spaces) {
+			f.say(Gap, "Whoever switches Kyverno off lets every pod in. In step 3, let Kubernetes follow the rules too.")
+		}
 	}
 
 	if f.Level < LevelIntermediary {

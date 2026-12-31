@@ -5,6 +5,10 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 ## Next
 
 - **[Old Kyverno policies, brought back to life](docs/old-policies.md).** Kyverno 1.20 keeps policies of its first kind, but doesn't run them any more. Step 2 finds yours, writes the new policy for each rule, tries it on your apps, and puts it in when you say so. A new one refuses exactly what the old one refused, or you get the reason why there's none. We compared 334 published rules in both versions of Kyverno, without a difference.
+- **[A second lock](docs/production.md#the-second-lock).** Whoever switched Kyverno off could start anything. Now Kubernetes itself can follow the rules for apps too, with nothing running for that. It's a new question in step 3, and new setups start with it. A setup from before keeps its answers, so choose **Kubernetes refuses too** there. This needs Kubernetes 1.30 or later. The accounts for the nightly check and the watcher need their permissions again, as below.
+- **The rules for apps now also cover `kubectl debug`.** Before, only the rules for images looked at a container that someone adds to a running pod. The others let in a privileged one, from anyone who may debug that app. Turn your rules on again to get this. If you debug apps where rules are strict, use `kubectl debug --profile=restricted` with an image that has a version, or a namespace that only reports.
+- **Tested with Kubernetes 1.38.** It has a new, optional way to add containers to a running pod (`pods/dynamic`). The rules cover it.
+- Fixed: "What an attacker could reach" didn't notice who may add a container to other apps, because it looked for the wrong permission.
 - What your cluster warns about is shown once in the terminal, and not at every request.
 - The accounts for the nightly check and the watcher may now also read Kyverno's old kinds of policy. Apply `docs/check-access.yaml` again if you use it.
 
