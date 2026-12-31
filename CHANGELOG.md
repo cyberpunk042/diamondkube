@@ -2,11 +2,6 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
-## Next
-
-- The CI now scans the whole history for secrets with gitleaks. Two test fixtures are allowed by their exact path; a real secret fails the job.
-- The demo shop in the README no longer pins an old tag.
-
 ## v0.4.0
 
 31 December 2026. See how an attack would go on, and stop it even when Kyverno is off.
@@ -39,6 +34,8 @@ What's new:
 - While your rules are turned on, the list says where each one counts. Before, the same name came back several times.
 - **Fixed: KubeArmor could be off while everything looked fine.** When it can't load everything from Kubernetes in its first minute, it switches itself off, and Kubernetes still calls it ready. DiamondKube believed that. Now the home screen, the check and the watcher say so, with the command that starts it again.
 - Fixed: Trivy Operator often never scanned apps with several containers, because their scans locked each other out. The install command in step 2 now avoids that. If you have Trivy Operator already, add `--set trivy.configFile.cache.backend=memory` to your next `helm upgrade`.
+- The CI now scans the whole history for secrets with gitleaks. Two test fixtures are allowed by their exact path; a real secret fails the job.
+- The demo shop in the README no longer pins an old tag.
 - Fixed: with "Deny by default", apps that use EKS Pod Identity could no longer get their AWS credentials. Now that one address on the node stays open for them.
 - **Tested with Kubernetes 1.38.** It has a new, optional way to add containers to a running pod (`pods/dynamic`). The rules cover it.
 - Fixed: "What an attacker could reach" didn't notice who may add a container to other apps, because it looked for the wrong permission.
