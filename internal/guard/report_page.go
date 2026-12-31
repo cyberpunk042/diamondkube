@@ -16,6 +16,7 @@ var statusWords = map[string]string{Met: "Holds everywhere we looked", Partly: "
 
 var reportTemplate = template.Must(template.New("report").Funcs(template.FuncMap{
 	"join":  func(l []string) string { return strings.Join(l, ", ") },
+	"side":  facetTitle,
 	"level": func(n int) string { return strings.ToUpper(levelNames[n][:1]) + levelNames[n][1:] },
 	"words": func(s string) string { return statusWords[s] },
 	"short": func(s string) string {

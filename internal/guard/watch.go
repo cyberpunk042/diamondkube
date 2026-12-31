@@ -90,6 +90,8 @@ type Notes struct {
 	Servers map[string]map[string]int `json:"servers,omitempty"`
 	Counted time.Time                 `json:"counted,omitzero"`
 	Warned  time.Time                 `json:"warned,omitzero"`
+	// How the diamond changed.
+	Diamond History `json:"diamond"`
 }
 
 // fill makes the maps that aren't there yet, also in notes of an older version.
@@ -321,6 +323,7 @@ func (n *Notes) summarize(now time.Time, cluster string, hello bool) {
 			delete(n.Attacks, id)
 		}
 	}
+	items = append(items, n.movedSince()...)
 	items = append(items, n.refusedPods(now)...)
 	items = append(items, n.refusedCalls(now)...)
 	add(Unsure, "Couldn't check: ")
@@ -383,6 +386,8 @@ type Watcher struct {
 	heard  knocks
 	reads  map[string]time.Time   // when each kind of proxy was last read
 	said   map[string]bool        // what the log says only once
+	looked time.Time              // when it last judged the diamond
+	doubt  string                 // what changed there, if only one look saw it so far
 	page   atomic.Pointer[string] // its metrics
 	turned atomic.Int64           // when it last came round
 }
@@ -436,6 +441,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 			}
 			if quick = now; all && err == nil {
 				full = now
+				w.look(ctx)
 			}
 		}
 		if now.Sub(read) >= w.Read {

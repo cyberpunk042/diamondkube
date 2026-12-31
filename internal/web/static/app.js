@@ -982,7 +982,32 @@ function home() {
         ${f.id === 'vulnerabilities' && f.facts.some(x => x.kind === 'good') ? '<button data-do="holes" class="btn-soft mt-4">See every app</button>' : ''}
         ${f.next ? `<div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label mb-2">Next step</h4>${step(f.next)}</div>` : ''}
         <div class="mt-5 pt-5 border-t border-slate-800"><h4 class="label">The levels</h4><ol class="mt-2 space-y-2">${f.goals.map((g, i) => `<li class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm ${f.level > i ? 'text-slate-200' : 'text-slate-400'}">${chip(f.level > i ? LEVEL_COLOR[i + 1] : 'grey', LEVELS[i + 1])}<span class="min-w-0">${esc(g)}</span>${i >= f.limit ? '<span class="text-xs text-slate-400">(DiamondKube can’t judge this yet)</span>' : ''}</li>`).join('')}</ol></div>
-      </div></div>${production(d, step)}${auditors()}${fleetCard()}`;
+      </div></div>${overTime(d)}${production(d, step)}${auditors()}${fleetCard()}`;
+}
+
+// How the levels changed: a bar for each side, and every change in words.
+function overTime(d) {
+  const l = d.history, day = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }), clock = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const card = inner => `<div class="panel p-5 mt-5" id="history"><h3 class="font-bold text-lg">Over time</h3>${inner}
+    ${d.unkept ? `<p class="text-sm text-amber-200 mt-3 break-words">${esc(d.unkept)}</p>` : ''}</div>`;
+  if (!l.length || !d.kept && !d.unkept && !l.some(c => c.from >= 0)) return card('<p class="text-sm text-slate-400 mt-1">Once you save your setup in the last step, DiamondKube notes here how each side gets better or worse. The watcher also does it while you’re away.</p>');
+  const start = new Date(l[0].at).getTime(), now = Math.max(new Date(d.at).getTime(), start + 1000), at = t => (new Date(t).getTime() - start) / (now - start) * 100;
+  const when = now - start < 2 * 864e5 ? t => `${day(t)}, ${clock(t)}` : day, word = n => n < 0 ? 'not known' : LEVELS[n];
+  const bar = f => {
+    const own = l.filter(c => c.facet === f.id);
+    const parts = own.map((c, i) => ({ from: at(c.at), to: i + 1 < own.length ? at(own[i + 1].at) : 100, level: c.to, since: c.at, until: own[i + 1]?.at }));
+    return `<div class="contents"><span class="col-span-2 sm:col-span-1 text-sm text-slate-300 sm:text-right">${esc(f.title)}</span><div class="relative h-6 rounded bg-slate-800/40 overflow-hidden">${parts.map(p =>
+      `<span class="absolute inset-y-0 border-l-2 border-obsidian-950 flex items-center" title="${esc(`${f.title}: ${word(p.level)}, from ${when(p.since)} ${p.until ? 'to ' + when(p.until) : 'until now'}`)}" style="left:${p.from.toFixed(2)}%;width:${(p.to - p.from).toFixed(2)}%;background:${SHINE[LEVEL_COLOR[p.level]]}">${
+        p.to - p.from > 18 ? `<span class="hidden sm:inline px-2 text-xs font-semibold text-obsidian-950 truncate">${word(p.level)}</span>` : ''}</span>`).join('')}</div><span class="justify-self-start">${levelChip(f)}</span></div>`;
+  };
+  const moves = l.filter(c => c.from >= 0).reverse(), name = id => d.facets.find(f => f.id === id)?.title || id;
+  const row = c => `<li class="py-2.5 text-sm"><p class="text-slate-200"><span class="${c.to > c.from ? 'text-emerald-400' : 'text-rose-400'} font-bold" role="img" aria-label="${c.to > c.from ? 'Better' : 'Worse'}">${c.to > c.from ? '▲' : '▼'}</span>
+    <span class="font-semibold">${esc(name(c.facet))}</span>: ${word(c.from)} → ${word(c.to)} <span class="text-slate-400">· ${when(c.at)}</span></p>${(c.why || []).map(w => `<p class="text-slate-400 mt-0.5 break-words">${esc(w)}</p>`).join('')}</li>`;
+  return card(`<p class="text-sm text-slate-400 mt-1">${moves.length ? 'Each side, from the first look until now.' : `Nothing changed since the first look on ${when(l[0].at)}.`}</p>
+    <div class="mt-4 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[11rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 sm:gap-y-2 items-center" role="group" aria-label="The level of each side over time. The list below has every change.">${d.facets.map(bar).join('')}
+      <span class="hidden sm:block"></span><span class="text-xs text-slate-400">${when(l[0].at)}</span><span class="text-xs text-slate-400">Now</span></div>
+    ${moves.length ? `<ul class="mt-4 divide-y divide-slate-800">${moves.slice(0, 5).map(row).join('')}</ul>${moves.length > 5 ? `<details><summary class="text-sm text-cyan-300 cursor-pointer">Everything before that</summary><ul class="divide-y divide-slate-800">${moves.slice(5).map(row).join('')}</ul></details>` : ''}` : ''}
+    ${d.kept ? `<p class="text-xs text-slate-400 mt-3 break-words">Kept in <span class="font-mono">${esc(d.kept)}</span>. Put it into Git with your setup, and your colleagues see it too.</p>` : d.unkept ? '' : '<p class="text-xs text-slate-400 mt-3">This is forgotten when DiamondKube stops, unless you save your setup in the last step.</p>'}`);
 }
 
 // A report to hand over. It opens in any browser, and the facts are there for programs too.

@@ -112,6 +112,8 @@ async function main() {
   ok('the fixes can be put to use', /cronjob\.batch\/analytics-job patched/.test(said) && !/Error/.test(said), said);
   await click('retest'); await p.click('h1 [data-do=home]'); await idle(); await shot('6-better');
   ok('the diamond got better', await level('network') > 0 && await level('running') > 0, await p.evaluate(() => state.diamond.facets.map(f => `${f.id} ${f.level} ${f.next?.text}`).join('\n')));
+  ok('and it shows how it got there', /▲\s*Network: Not there yet → /.test(await p.innerText('#history')), await p.innerText('#history'));
+  await p.locator('#history').screenshot({ path: `${shots}/demo-history.png` });
   await click('auditReport'); ok('the auditor’s report is there', await p.evaluate(() => state.report.report.standards.length) > 1);
   await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="5"]'); await click('undo');
   ok('Undo takes everything away', /Undone/.test(await text()), await text());

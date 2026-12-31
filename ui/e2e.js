@@ -19,7 +19,7 @@ const noPolicies = () => kc('get validatingpolicies,imagevalidatingpolicies -o n
 async function main() {
   fs.mkdirSync(shots, { recursive: true });
   const file = path.join(shots, 'diamondkube.yaml'), program = path.join(root, 'diamondkube');
-  fs.rmSync(file, { force: true }); for (const d of ['diamondkube-fixes', 'diamondkube-infra']) fs.rmSync(path.join(shots, d), { recursive: true, force: true });
+  fs.rmSync(file, { force: true }); fs.rmSync(path.join(shots, 'diamondkube-history.json'), { force: true }); for (const d of ['diamondkube-fixes', 'diamondkube-infra']) fs.rmSync(path.join(shots, d), { recursive: true, force: true });
   const app = spawn(program, ['-file', file], { stdio: ['ignore', 'pipe', 'inherit'] });
   process.on('exit', () => app.kill());
   const url = await new Promise((done, fail) => {
@@ -177,7 +177,7 @@ async function main() {
   if (process.env.DIAMONDKUBE_TEST_REGISTRY) await signing(p, { text, idle, next, shot });
 
   await fixes(p, { text, idle, next, shot });
-  await denying(p, { text, idle, next, shot });
+  await denying(p, { text, idle, next, shot, file });
   await trying(p, { text, idle, next, shot });
   await identifying(p, { text, idle, next, shot });
   await excepting(p, { text, idle, next, shot });
@@ -224,7 +224,7 @@ async function naming(p, { text, idle, shot }) {
 }
 
 // Every app namespace refuses everything by default, all at once.
-async function denying(p, { text, idle, next, shot }) {
+async function denying(p, { text, idle, next, shot, file }) {
   console.log('Deny by default');
   kc('create configmap payment-settings -n payments --from-literal=url=https://api.stripe.com/v1');
   await p.click('[data-do=step][data-i="1"]'); await idle();
@@ -254,6 +254,8 @@ async function denying(p, { text, idle, next, shot }) {
   ok('no connection test failed', net.proofs?.every(x => ['blocked', 'absent', 'not-tested'].includes(x.outcome)), JSON.stringify(net));
   await p.click('h1 [data-do=home]'); await idle(); await p.click('li [data-do=facet][data-i=network]');
   ok('the diamond names the one app that no rule can limit', /No network rule applies to analytics-job/.test(await text()) && !/Apps can connect to anything/.test(await text()), await text());
+  const past = path.join(path.dirname(file), 'diamondkube-history.json');
+  ok('it shows that saving the setup helped, and keeps that next to it', /▲\s*Watching: /.test(await p.innerText('#history')) && fs.existsSync(past) && JSON.parse(fs.readFileSync(past, 'utf8')).changes.some(x => x.facet === 'watching' && x.to > x.from && x.from >= 0), await p.innerText('#history'));
   await shot('9-home-denied');
   await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=step][data-i="5"]');
   await p.click('[data-do=undo]'); await idle();
@@ -271,7 +273,7 @@ async function fixes(p, { text, idle, next, shot }) {
   const agents = (on, classes) => p.evaluate(([on, classes]) => { state.overview.agents = on; state.overview.sandboxes = classes; render(); return document.querySelector('#content').innerText; }, [on, classes]);
   ok('it only asks about code from agents if that runs here', !/code from AI agents/.test(await agents(false, [])) && /gVisor or Kata/.test(await agents(true, [])) && await p.isDisabled('input[name=sandboxes][value=On]'));
   await agents(true, ['gvisor']); await p.check('input[name=sandboxes][value=On]');
-  ok('you can keep that code in a sandbox', await p.evaluate(() => state.choices.sandboxes.join() === 'gvisor') && /Only in a sandbox/.test(await p.innerText('#summary')) && /Answer (eight|nine) questions/.test(await p.innerText('#content')), await p.innerText('#content'));
+  ok('you can keep that code in a sandbox', await p.evaluate(() => state.choices.sandboxes.join() === 'gvisor') && /Only in a sandbox/.test(await p.innerText('#summary')) && /Answer (eight|nine|ten) questions/.test(await p.innerText('#content')), await p.innerText('#content'));
   await p.check('input[name=sandboxes][value=Off]'); await agents(false, []);
   await p.check('input[name=network][value=Off]'); await p.check('input[name=images][value=Off]');
   await next();

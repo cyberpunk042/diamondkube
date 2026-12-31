@@ -84,6 +84,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
 | [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
 | [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
+| [`history_test.go`](../../internal/guard/history_test.go) | Only real changes are kept, two who saw the same count as one, and a file of another cluster is never touched |
 | [`denied_test.go`](../../internal/guard/denied_test.go) | Lines of the meshes' proxies, one message for each new pair, one for someone who tries every door, and names for both sides |
 | [`turned_test.go`](../../internal/guard/turned_test.go) | An app that can't start is news, and an ordinary mistake isn't. The numbers of several API servers don't mix |
 | [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |

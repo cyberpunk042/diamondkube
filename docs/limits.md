@@ -119,6 +119,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
 - The watcher only sees attacks inside apps that KubeArmor or Tetragon reports.
 - [Refused connections](watching.md#refused-connections) only give a message if something reports them: Cilium with Hubble Relay, Istio without sidecars, Linkerd, or Calico for a watcher on your computer. In a very busy mesh, some can be missed. If a pod is gone before the watcher looks, its refusals are only counted.
+- [The history](watching.md#better-or-worse-over-time) knows when a change was *noticed*. It only shows levels: something can get worse without changing one. The watcher doesn't judge the side Watching, because that needs the right to talk to every pod. That side only changes when someone opens the home screen.
 - Kubernetes keeps its notes about refused pods for an hour. After [the second lock](production.md#the-second-lock) refused a pod that someone made by hand, it only counts it, by rule. So the watcher can say that it happened, and not who or where. An audit log can.
 - Whoever may start pods can name one like our test pods. Its refused connections then only show up in the daily summary.
 - A watcher that you run outside the cluster can't tell DiamondKube's own test attacks from real ones, so testing gives a message.

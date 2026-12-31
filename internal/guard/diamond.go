@@ -74,14 +74,19 @@ func (f *Facet) say(kind, format string, a ...any) {
 
 // Diamond is the whole picture.
 type Diamond struct {
-	Context string  `json:"context"`
-	Version string  `json:"version"`
-	Level   int     `json:"level"`
-	First   string  `json:"first"` // the facet to work on first
-	Facets  []Facet `json:"facets"`
+	Context string    `json:"context"`
+	Version string    `json:"version"`
+	At      time.Time `json:"at"` // when it was judged
+	Level   int       `json:"level"`
+	First   string    `json:"first"` // the facet to work on first
+	Facets  []Facet   `json:"facets"`
 	// Ready is what a cluster needs before you rely on it.
 	Ready   []Ready `json:"ready"`
 	Unknown string  `json:"unknown,omitempty"` // why we don't know that
+	// History is how it got here, if someone kept it.
+	History []Shift `json:"history"`
+	Kept    string  `json:"kept,omitempty"`   // the file with it
+	Unkept  string  `json:"unkept,omitempty"` // why it couldn't be written
 }
 
 // view is everything the facets share. Each one reads the rest itself.
@@ -102,6 +107,25 @@ func (c *Cluster) Diamond(ctx context.Context, saved bool) (*Diamond, error) {
 // diamond judges every facet. A facet that can't be read says why, and counts as nothing: unknown is never
 // protected.
 func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, error) {
+	d, v, err := c.judge(ctx, saved)
+	if err != nil {
+		return nil, nil, err
+	}
+	if d.Ready, err = c.ready(ctx); err != nil {
+		d.Ready, d.Unknown = []Ready{}, "We couldn't look: "+err.Error()
+	}
+	for _, id := range order {
+		i := slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == id })
+		if d.Facets[i].Level == d.Level && d.Facets[i].Next != nil {
+			d.First = id
+			break
+		}
+	}
+	return d, v, nil
+}
+
+// judge asks each facet, except the ones to skip.
+func (c *Cluster) judge(ctx context.Context, saved bool, skip ...string) (*Diamond, *view, error) {
 	version, err := c.kube.Discovery().ServerVersion()
 	if err != nil {
 		return nil, nil, fmt.Errorf("reach the cluster: %w", err)
@@ -123,8 +147,11 @@ func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, err
 			v.spaces = append(v.spaces, w.Namespace)
 		}
 	}
-	d := &Diamond{Context: c.Context, Version: version.GitVersion, Level: LevelZeroTrust}
+	d := &Diamond{Context: c.Context, Version: version.GitVersion, At: time.Now(), Level: LevelZeroTrust, History: []Shift{}}
 	for _, x := range facets {
+		if slices.Contains(skip, x.ID) {
+			continue
+		}
 		f := x.Facet
 		f.Facts = []Fact{}
 		if err := x.judge(ctx, v, &f); err != nil {
@@ -133,16 +160,6 @@ func (c *Cluster) diamond(ctx context.Context, saved bool) (*Diamond, *view, err
 		}
 		d.Facets = append(d.Facets, f)
 		d.Level = min(d.Level, f.Level)
-	}
-	if d.Ready, err = c.ready(ctx); err != nil {
-		d.Ready, d.Unknown = []Ready{}, "We couldn't look: "+err.Error()
-	}
-	for _, id := range order {
-		i := slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == id })
-		if d.Facets[i].Level == d.Level && d.Facets[i].Next != nil {
-			d.First = id
-			break
-		}
 	}
 	return d, v, nil
 }

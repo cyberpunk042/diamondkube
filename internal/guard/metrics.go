@@ -34,6 +34,12 @@ func (w *Watcher) measure() {
 		}
 		fmt.Fprintf(b, "diamondkube_problems{level=%s} %d\n", label(strings.ToLower(l)), k)
 	}
+	about("diamondkube_facet_level", "How well each side is protected: 0 nothing yet, 1 baseline, 2 intermediary, 3 zero trust.")
+	for _, x := range facets {
+		if l := n.Diamond.levelOf(x.ID); l != unseen {
+			fmt.Fprintf(b, "diamondkube_facet_level{facet=%s} %d\n", label(x.Title), l)
+		}
+	}
 	about("diamondkube_exploited_apps", "Running apps with this vulnerability, which attackers are known to use.")
 	for _, id := range slices.Sorted(maps.Keys(n.Problems)) {
 		if p := n.Problems[id]; len(p.Apps) > 0 && p.Gone.IsZero() {

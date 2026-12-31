@@ -39,6 +39,11 @@ table{border-collapse:collapse;width:100%;font-size:.88rem}th,td{text-align:left
 <p>Each side has a level: nothing yet, baseline, intermediary or zero trust. This is where the facts above come from.</p>
 {{range .Facets}}<div class="row"><div></div><div><h3>{{.Title}}</h3>{{if .Unknown}}<p>{{.Unknown}}</p>{{end}}<ul>{{range .Facts}}<li>{{.Text}}</li>{{end}}</ul></div><div class="status level-{{.Level}}">{{if .Unknown}}Not known{{else}}{{level .Level}}{{end}}</div></div>
 {{end}}
+{{if or .History .Unkept}}<h2>How the levels changed</h2>
+<p>Noted by DiamondKube's watcher, or when someone looked. A change can be older than the day it was noted.</p>{{if .Unkept}}<p>{{.Unkept}}</p>{{end}}
+<table><thead><tr><th>Noted</th><th>Side</th><th>From</th><th>To</th><th>Why</th></tr></thead><tbody>
+{{range .History}}<tr><td>{{.At.UTC.Format "2 January 2006, 15:04"}}</td><td>{{side .Facet}}</td><td>{{if lt .From 0}}First look{{else}}{{level .From}}{{end}}</td><td>{{level .To}}</td><td>{{range .Why}}{{.}} {{end}}</td></tr>
+{{end}}</tbody></table>{{end}}
 <h2>Every pod that we tried to start</h2>
 <p>We asked the cluster to start each of these. It checked them like real ones, but stored and started nothing.</p>
 <table><thead><tr><th>Point</th><th>Namespace</th><th>What we tried</th><th>What the cluster said</th></tr></thead><tbody>

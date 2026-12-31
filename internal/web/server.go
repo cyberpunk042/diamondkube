@@ -49,6 +49,9 @@ type Server struct {
 	moving atomic.Pointer[guard.Record] // a setup from another cluster that someone opened
 	setup  []byte                       // what the watcher used before the last change
 
+	looks sync.Mutex // one look at the diamond at a time, for its history
+	seen  guard.History
+
 	talk assist.Session // the assistant with a language model, if someone set one up
 }
 
@@ -307,7 +310,14 @@ func (s *Server) diamond(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.cluster.Diamond(r.Context(), saved)
+	d, err := s.cluster.Diamond(r.Context(), saved)
+	if err != nil {
+		return nil, err
+	}
+	s.looks.Lock()
+	defer s.looks.Unlock()
+	s.cluster.Remember(r.Context(), d, guard.HistoryNextTo(s.file), saved, &s.seen)
+	return d, nil
 }
 
 // report is for an auditor: the facts, and the same as a page of its own.
@@ -320,6 +330,7 @@ func (s *Server) report(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.cluster.Recall(r.Context(), x, guard.HistoryNextTo(s.file))
 	page, err := x.Page()
 	if err != nil {
 		return nil, err

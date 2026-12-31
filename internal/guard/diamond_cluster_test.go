@@ -4,6 +4,7 @@ package guard
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,11 +15,23 @@ import (
 // The diamond must see what really changes in a cluster, and never call something protected too early.
 func TestDiamond(t *testing.T) {
 	c, ctx := testCluster(t)
+	watcher := readOnly(t, c)
 	facet := func(id string, saved bool) Facet {
 		t.Helper()
 		d, err := c.Diamond(ctx, saved)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// The watcher has fewer rights, and must come to the same result. Otherwise the history would jump up and down.
+		w, _, err := watcher.judge(ctx, saved, itself)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range w.Facets {
+			i := slices.IndexFunc(d.Facets, func(f Facet) bool { return f.ID == x.ID })
+			if x.Level != d.Facets[i].Level || x.Unknown != d.Facets[i].Unknown {
+				t.Errorf("%s: level %d, and the watcher says %d. %s", x.ID, d.Facets[i].Level, x.Level, x.Unknown)
+			}
 		}
 		lowest := LevelZeroTrust
 		var out Facet

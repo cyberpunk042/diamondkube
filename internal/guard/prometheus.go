@@ -185,6 +185,8 @@ func alertRules(p picker, sends bool) *unstructured.Unstructured {
 				"If it needs it, allow it in step 4 of the wizard. If not, look at the app: someone inside it may be looking for a way on."),
 			rule("DiamondKubeLooksAround", fmt.Sprintf("max by (app) (diamondkube_refused_places) >= %d", manyDoors), "", "critical", "{{ $labels.app }} looks around",
 				"Many different places refused it. An ordinary app knows where it wants to go. Treat it as broken into."),
+			rule("DiamondKubeSlipped", `(max by (facet) (diamondkube_facet_level offset 1d) > max by (facet) (diamondkube_facet_level)) unless on() (max(diamondkube_problems{level="broken"}) > 0)`, "10m", "warning", "{{ $labels.facet }} is less protected than a day ago",
+				"To see what changed: open diamondkube, and look under Over time."),
 			rule("DiamondKubeCannotCheck", `max(diamondkube_problems{level="unsure"}) > 0`, "30m", "warning", "DiamondKube can't check everything", "To see what: diamondkube check"))
 	}
 	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}})
@@ -207,6 +209,18 @@ func dashboard() (*unstructured.Unstructured, error) {
 		return p
 	}
 	step := func(color string, from any) any { return map[string]any{"color": color, "value": from} }
+	// levels shows a bar for each facet, in the colour and with the name of its level.
+	levels := func(title string, x, y, w, h int) any {
+		p := panel("state-timeline", title, "max by (facet) (diamondkube_facet_level)", "{{facet}}", "none", x, y, w, h,
+			step("red", nil), step("orange", 1), step("blue", 2), step("green", 3)).(map[string]any)
+		names := map[string]any{}
+		for i, n := range levelNames {
+			names[fmt.Sprint(i)] = map[string]any{"text": strings.ToUpper(n[:1]) + n[1:], "index": i}
+		}
+		p["fieldConfig"].(map[string]any)["defaults"].(map[string]any)["mappings"] = []any{map[string]any{"type": "value", "options": names}}
+		p["options"] = map[string]any{"mergeValues": true, "showValue": "auto", "legend": map[string]any{"showLegend": false}}
+		return p
+	}
 	b, err := json.MarshalIndent(map[string]any{
 		"title": "DiamondKube", "uid": "diamondkube", "schemaVersion": 39, "tags": []any{"security"}, "refresh": "1m", "time": map[string]any{"from": "now-7d", "to": "now"},
 		"templating": map[string]any{"list": []any{map[string]any{"name": "source", "label": "Prometheus", "type": "datasource", "query": "prometheus"}}},
@@ -215,6 +229,7 @@ func dashboard() (*unstructured.Unstructured, error) {
 			panel("stat", "Not covered yet", `max(diamondkube_problems{level="warning"})`, "", "none", 6, 0, 6, 5, step("green", nil), step("orange", 1)),
 			panel("stat", "Rules compared", "max(diamondkube_rules)", "", "none", 12, 0, 6, 5),
 			panel("stat", "Since the last check", "time() - max(diamondkube_last_check_timestamp_seconds)", "", "s", 18, 0, 6, 5, step("green", nil), step("red", 900)),
+			levels("How well each side is protected", 0, 29, 24, 9),
 			panel("timeseries", "Open problems", "max by (level) (diamondkube_problems)", "{{level}}", "none", 0, 5, 24, 8),
 			panel("timeseries", "Attacks seen inside running apps in the last 15 minutes", "count by (app, attack, stopped) (time() - diamondkube_attack_last_timestamp_seconds < 900)", "{{app}}: {{attack}} (stopped: {{stopped}})", "none", 0, 13, 24, 8),
 			panel("timeseries", "Apps with a vulnerability that's being exploited", "max by (vulnerability) (diamondkube_exploited_apps)", "{{vulnerability}}", "none", 0, 21, 24, 8),

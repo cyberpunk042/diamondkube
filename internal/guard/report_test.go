@@ -102,7 +102,7 @@ func TestReportPage(t *testing.T) {
 		x.Level = LevelZeroTrust
 		d.Facets = append(d.Facets, x)
 	}
-	r := &Report{Cluster: "<script>alert(1)</script>", Facets: d.Facets, Spaces: []string{"shop"}, Attempts: []Attempt{{Control: "5.2.2", Refused: true, Said: strings.Repeat("ü", 900)}}}
+	r := &Report{Cluster: "<script>alert(1)</script>", Facets: d.Facets, Spaces: []string{"shop"}, History: []Shift{{Facet: "network", From: unseen, To: 1}, {Facet: "network", From: 1, To: 3, Why: []string{"<b>all closed"}}}, Attempts: []Attempt{{Control: "5.2.2", Refused: true, Said: strings.Repeat("ü", 900)}}}
 	for _, m := range mapped {
 		s := m.answer(d)
 		for _, c := range s.Controls {
@@ -122,6 +122,9 @@ func TestReportPage(t *testing.T) {
 	p := string(b)
 	if strings.Contains(p, "<script>") || !strings.Contains(p, "Supported at zero trust") || strings.Contains(p, "ZgotmplZ") {
 		t.Error("the page is wrong")
+	}
+	if !strings.Contains(p, "<td>First look</td><td>Baseline</td>") || !strings.Contains(p, "<td>Baseline</td><td>Zero trust</td><td>&lt;b&gt;all closed") {
+		t.Error("the history is wrong")
 	}
 	for _, s := range []string{"compliant", "certified"} {
 		if strings.Contains(strings.ToLower(p), s) {

@@ -58,6 +58,17 @@ kubectl apply -f https://raw.githubusercontent.com/cyberpunk042/diamondkube/main
 
 A scheduled job in the repository that holds the file can then use a kubeconfig for that account. It fails when protection is missing. `-prove` and `-restore` need more rights than that account has.
 
+## Better or worse over time
+
+The home screen shows how each side of the diamond changed, when, and what we saw that was new.
+
+![Over time: a bar for each side, and every change in words. This is a made-up example](images/history.png)
+
+- **It starts when you save your setup,** and includes how it was when you opened DiamondKube before that.
+- **Without the watcher,** a change gets the date when someone next opened the home screen. **With it,** DiamondKube looks once an hour, also while you're away. A change only counts if a second look sees it too, so an update that's just going on doesn't.
+- **It's in a file next to your setup,** `diamondkube-history.json`. In Git, your whole team sees the same history. It names your apps and what's weak about them, like the setup itself.
+- **The [auditor's report](reports.md) has it too,** as a list with dates.
+
 ## Hear about it
 
 The **watcher** runs the check by itself, and tells you when something changes. It's a small program in your cluster, and it's optional: without it, DiamondKube leaves no program of its own there.
@@ -75,8 +86,9 @@ After saving your setup in step 7, choose Slack, email or Prometheus. **Send a t
 | Someone tried to start a pod that could take over its node | Within about 5 minutes, or 15 if Kubernetes itself refused it |
 | An app was refused a connection, or looks around for one | [Within about 2 minutes](#refused-connections), if your network reports it |
 | New images can't start, although they [wait for a scan](vulnerabilities.md#scan-first-start-later) | Within about a minute |
+| A side of the diamond [lost a level](#better-or-worse-over-time) | Within an hour and a half, if you didn't get a message about the cause already |
 | It can't check your cluster any more | After three failed checks in a row |
-| Everything else: new apps that nothing covers, what it couldn't check, other pods that were refused, and how often each attack or connection was tried | Once a day, in one summary |
+| Everything else: new apps that nothing covers, what it couldn't check, other pods that were refused, sides of the diamond that changed, and how often each attack or connection was tried | Once a day, in one summary |
 
 - **One message per problem, not per event.** A thousand blocked shells are one message, and a count in the daily summary. A problem that keeps coming back goes quiet after three messages, until it has been fine for a day.
 - **No alarm about yourself.** While the wizard changes your rules or runs its test attacks, the watcher waits. Afterwards it compares with your new rules.
@@ -127,6 +139,8 @@ If your cluster runs the Prometheus Operator, for example through `kube-promethe
 - **If you chose only Prometheus,** all alerts go through your Alertmanager. Many send everything to nobody at first. DiamondKube follows your Alertmanager's routes to see where the watcher's alert would end up, and tells you if that's nowhere.
 
 **What if the watcher itself stops?** Prometheus notices after about 20 minutes. Without Prometheus, the only sign is that the daily summary doesn't come. That's why Watching only reaches zero trust with Prometheus, and an Alertmanager that sends its alert to someone.
+
+Grafana also shows the level of each side over time.
 
 ### Without putting it in the cluster
 

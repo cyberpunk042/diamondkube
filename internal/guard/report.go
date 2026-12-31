@@ -73,6 +73,8 @@ type Report struct {
 	Standards []Standard `json:"standards"`
 	Attempts  []Attempt  `json:"attempts"`
 	Limits    []string   `json:"limits"`
+	History   []Shift    `json:"history"`          // how the levels changed over time
+	Unkept    string     `json:"unkept,omitempty"` // why that isn't known
 }
 
 // danger is one setting that an app may not have.

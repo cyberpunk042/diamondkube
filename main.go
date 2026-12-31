@@ -336,6 +336,7 @@ func report(args []string) error {
 	if err != nil {
 		return err
 	}
+	c.Recall(ctx, r, guard.HistoryNextTo(o.file))
 	page, err := r.Page()
 	if err != nil {
 		return err

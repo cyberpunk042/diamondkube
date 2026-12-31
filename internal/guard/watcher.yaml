@@ -64,7 +64,7 @@ rules:
     resources: [endpointslices]
     verbs: [get, list]
   - apiGroups: [rbac.authorization.k8s.io]
-    resources: [rolebindings, clusterrolebindings]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list]
   - apiGroups: [admissionregistration.k8s.io]
     resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]

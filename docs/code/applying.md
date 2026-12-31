@@ -152,6 +152,18 @@ What to say about pods that weren't allowed to start. `turnedAway()` takes them 
 - What Kubernetes itself refuses leaves no trace but a number. `lockCounts()` reads that from the API server. With several servers, each counts for itself, and each answer comes from another one. So `since()` remembers them apart, by the moment that they started.
 - An app that tries again and again raises the same number. So `counted()` only speaks up if no app is known to do that.
 
+### history.go
+
+[`internal/guard/history.go`](../../internal/guard/history.go)
+
+How the diamond changed. Only changes are kept, one for each facet that moved, so years fit in a small file. `Remember()` runs when someone opens the home screen, and writes to the file next to the setup. `look()` does the same for the watcher, into its notes. `merge()` puts both together: two who saw the same change count as one.
+
+**Good to know**
+
+- A facet that couldn't be read hasn't changed. Otherwise one network hiccup would look like lost protection.
+- The watcher and a person must come to the same level, or the history would jump up and down. `TestDiamond` compares them each time. Watching is left out, because the watcher can't judge itself.
+- If a rule is missing, there's already a message. So `moved()` stays quiet then, and only the summary mentions the level.
+
 ### watcher.go
 
 [`internal/guard/watcher.go`](../../internal/guard/watcher.go)

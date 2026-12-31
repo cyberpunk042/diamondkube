@@ -136,6 +136,19 @@ func TestWatch(t *testing.T) {
 	}
 	next("Working again on test")
 	quiet()
+	b, err := notes.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n Notes
+	if err := json.Unmarshal(b, &n); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range facets {
+		if (n.Diamond.levelOf(f.ID) == unseen) != (f.ID == itself) {
+			t.Errorf("%s in the history: level %d", f.ID, n.Diamond.levelOf(f.ID))
+		}
+	}
 
 	if !armor {
 		return
