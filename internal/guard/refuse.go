@@ -488,6 +488,9 @@ var trivySettings = []string{
 	"--set trivyOperator.scanJobPodTemplatePodSecurityContext.runAsUser=10000",
 	"--set trivyOperator.scanJobPodTemplatePodSecurityContext.runAsGroup=10000",
 	"--set operator.scanJobsConcurrentLimit=3", // ten at once is too much for a small cluster
+	// An app with several containers is scanned by as many at once. With a cache in a file they lock each
+	// other out, and the operator doesn't try again until the app changes. Trivy recommends this instead.
+	"--set trivy.configFile.cache.backend=memory",
 	"--set operator.accessGlobalSecretsAndServiceAccount=false",
 	"--set operator.configAuditScannerEnabled=false",
 	"--set operator.rbacAssessmentScannerEnabled=false",

@@ -61,6 +61,8 @@ With "Step by step", namespaces with an app that wasn't scanned yet are left out
 
 In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](https://nvd.nist.gov/vuln/detail/CVE-2026-33634)). So the command that DiamondKube shows names both images by their exact digest. CI checks that Trivy's makers signed its image. **Trivy Operator's own image has no signature,** so there the digest only guarantees that you get the copy we tested. The command also runs three scans at a time instead of ten, so that a small cluster can keep up, turns off what DiamondKube doesn't read, and leaves the scanner without the right to read every secret in your cluster.
 
+It also keeps the scans' cache in memory. An app with several containers gets as many scans at once, and with a cache in a file they lock each other out. Trivy Operator then doesn't look at that app again until it changes.
+
 It runs the scans as a normal user. Trivy Operator's own default is root, and then the rule "Apps don't run as root" would stop all scanning without a word. If yours was installed another way, the preview shows its scans as an app called `scan-vulnerabilityreport`, and tells you which setting to change.
 
 ## Without internet

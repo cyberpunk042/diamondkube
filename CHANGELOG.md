@@ -20,6 +20,7 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 - **[Fixes and your setup as a pull request](docs/git.md#as-a-pull-request).** A fix goes into the file that defines the app: only the lines that must change, with your comments and your style kept. You see every line first. It uses `git` on your computer, so DiamondKube needs no token, and works with any Git server.
 - **[Install it with Homebrew, or as a plugin of kubectl](docs/install.md#with-homebrew).** Each release now updates both by itself.
 - **Step 4 is much shorter.** Your apps, connections and infrastructure each have a tab, and "Everything" shows it all on one page. What you should know before you turn the rules on is now right next to that button.
+- Fixed: Trivy Operator often never scanned apps with several containers, because their scans locked each other out. The install command in step 2 now avoids that. If you have Trivy Operator already, add `--set trivy.configFile.cache.backend=memory` to your next `helm upgrade`.
 - Fixed: with "Deny by default", apps that use EKS Pod Identity could no longer get their AWS credentials. Now that one address on the node stays open for them.
 - **Tested with Kubernetes 1.38.** It has a new, optional way to add containers to a running pod (`pods/dynamic`). The rules cover it.
 - Fixed: "What an attacker could reach" didn't notice who may add a container to other apps, because it looked for the wrong permission.
