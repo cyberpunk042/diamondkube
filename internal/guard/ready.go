@@ -69,6 +69,17 @@ func (c *Cluster) judgeReady(ctx context.Context, nodes []corev1.Node, pods []co
 			continue
 		}
 		found = true
+		if p.label == kubeArmor.pods {
+			quit, err := c.armorQuit(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if len(quit) > 0 {
+				what, command := kubeArmor.whyNot(Tool{quit: quit})
+				add(p.label, p.name+" on every node", Gap, &Step{Text: "Start it again there.", Command: command}, "%s", what)
+				continue
+			}
+		}
 		if len(missing) == 0 {
 			add(p.label, p.name+" on every node", Good, nil, "It runs on every node that has apps.")
 			continue

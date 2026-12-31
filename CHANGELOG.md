@@ -31,6 +31,7 @@ What's new:
 - **[Install it with Homebrew, or as a plugin of kubectl](docs/install.md#with-homebrew).** Each release now updates both by itself.
 - **Step 4 is much shorter.** Your apps, connections and infrastructure each have a tab, and "Everything" shows it all on one page. What you should know before you turn the rules on is now right next to that button.
 - While your rules are turned on, the list says where each one counts. Before, the same name came back several times.
+- **Fixed: KubeArmor could be off while everything looked fine.** When it can't read its settings in its first minute, it switches itself off, and Kubernetes still calls it ready. DiamondKube believed that. Now the home screen, the check and the watcher say so, with the command that starts it again.
 - Fixed: Trivy Operator often never scanned apps with several containers, because their scans locked each other out. The install command in step 2 now avoids that. If you have Trivy Operator already, add `--set trivy.configFile.cache.backend=memory` to your next `helm upgrade`.
 - Fixed: with "Deny by default", apps that use EKS Pod Identity could no longer get their AWS credentials. Now that one address on the node stays open for them.
 - **Tested with Kubernetes 1.38.** It has a new, optional way to add containers to a running pod (`pods/dynamic`). The rules cover it.

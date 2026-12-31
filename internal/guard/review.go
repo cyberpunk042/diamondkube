@@ -245,6 +245,9 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 		switch {
 		case !t.Installed:
 			v.add(Broken, k.name+" is gone", "Nothing limits what running apps do.")
+		case len(t.quit) > 0:
+			what, command := k.whyNot(t)
+			v.add(Broken, k.name+" switched itself off", what+" To start it again: "+command)
 		case !t.Ready:
 			v.add(Broken, k.name+" isn't running on every node", "Apps on the other nodes aren't limited while they run.")
 		default:

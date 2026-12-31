@@ -807,8 +807,12 @@ func judgeRunning(ctx context.Context, v *view, f *Facet) error {
 		return nil
 	}
 	if !t.Ready {
-		f.say(Gap, "%s is installed, but not running properly.", k.name)
-		f.Next = &Step{Text: "Find out why " + k.name + " isn't ready.", Command: k.broken}
+		what, command := k.whyNot(t)
+		f.say(Gap, "%s", what)
+		f.Next = &Step{Text: "Find out why " + k.name + " isn't ready.", Command: command}
+		if len(t.quit) > 0 {
+			f.Next.Text = "Start " + k.name + " again there."
+		}
 		return nil
 	}
 	f.Level = LevelBaseline

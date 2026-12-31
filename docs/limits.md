@@ -75,6 +75,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - They cover a list of known attacks, not everything an attacker could do. A program with another name isn't recognised.
 - They can't protect apps whose pods have no labels. The preview marks them.
 - KubeArmor's blocking is tested with the BPF method only. Its AppArmor method doesn't work on Kubernetes 1.37.3 or later yet ([kubernetes#143312](https://github.com/kubernetes/kubernetes/issues/143312)).
+- KubeArmor 1.7.8 can switch itself off shortly after it started, while Kubernetes still calls it ready. DiamondKube reads that in KubeArmor's log and tells you. An account that may not read that log can't see it.
 - Tetragon can refuse the reading of credentials in about 36 policies on each node, [counting yours](apps.md#kubearmor-or-tetragon). DiamondKube uses at most 30, and says which apps it only watches.
 - Tetragon's support is tested with version 1.8.0, without its runtime hooks.
 - With Tetragon, attacks through `kubectl exec` are only reported on nodes that use cgroup v2, as every current Linux does by default. They're stopped either way.

@@ -70,6 +70,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`ready_test.go`](../../internal/guard/ready_test.go) | Address ranges, Kyverno's memory, and the way from old rules to new ones, where a closed namespace stays closed |
 | [`fleet_test.go`](../../internal/guard/fleet_test.go) | The weakest cluster comes first, and one that's gone doesn't stop the rest |
 | [`debug_test.go`](../../internal/guard/debug_test.go) | Containers that someone adds to a running pod follow the rules. What the pod had already isn't judged again |
+| [`keeper_test.go`](../../internal/guard/keeper_test.go) | A pod of KubeArmor that switched itself off is found by its log, although Kubernetes calls it ready |
 | [`lock_test.go`](../../internal/guard/lock_test.go) | Every rule that blocks is there twice, except for what only Kyverno can check. Nothing that only reports is |
 | [`legacy_test.go`](../../internal/guard/legacy_test.go) | Which versions of Kyverno still run old policies, which of those should block, and that a warning is told once |
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |

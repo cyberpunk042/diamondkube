@@ -244,6 +244,8 @@ type Tool struct {
 	Ready     bool   `json:"ready"`
 	Version   string `json:"version"`
 	Policies  int    `json:"policies"`
+
+	quit []quitPod // see armorQuit
 }
 
 // NamespaceSummary counts problems against every rule, whatever the profile.

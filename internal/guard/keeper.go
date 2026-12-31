@@ -1,13 +1,19 @@
 package guard
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -106,7 +112,61 @@ func (c *Cluster) keeper(ctx context.Context) (*keeper, Tool, error) {
 func (c *Cluster) keeperTool(ctx context.Context, k *keeper) (Tool, error) {
 	t, err := c.tool(ctx, k.pods)
 	t.Ready = t.Ready && c.serves(k.gvr)
+	if err != nil || !t.Ready || k != kubeArmor {
+		return t, err
+	}
+	t.quit, err = c.armorQuit(ctx)
+	t.Ready = len(t.quit) == 0
 	return t, err
+}
+
+// quitPod is a pod of KubeArmor that does nothing any more, although Kubernetes says that it runs.
+type quitPod struct{ namespace, name, node string }
+
+// armorQuit finds the pods where KubeArmor has ended its work. When it can't read its settings within a
+// minute after it started, it switches everything off, and then waits forever for its own parts to end. So
+// Kubernetes never starts it again: the pod stays "Running" and ready, and nothing is blocked there. Seen in
+// 1.7.8. Only its log tells. If we may not read that, this finds nothing.
+func (c *Cluster) armorQuit(ctx context.Context) ([]quitPod, error) {
+	pods, err := c.kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{LabelSelector: kubeArmor.pods})
+	if err != nil {
+		return nil, fmt.Errorf("list KubeArmor's pods: %w", err)
+	}
+	var mu sync.Mutex
+	var out []quitPod
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(8)
+	for _, p := range pods.Items {
+		if p.DeletionTimestamp != nil || !ready(&p) { // it says goodbye when it's stopped on purpose, too
+			continue
+		}
+		g.Go(func() error {
+			lines, limit := int64(100), int64(1<<20)
+			b, err := c.kube.CoreV1().Pods(p.Namespace).GetLogs(p.Name, &corev1.PodLogOptions{Container: "kubearmor", TailLines: &lines, LimitBytes: &limit}).DoRaw(ctx)
+			if err == nil && bytes.Contains(b, []byte("Terminated KubeArmor")) {
+				mu.Lock()
+				defer mu.Unlock()
+				out = append(out, quitPod{p.Namespace, p.Name, p.Spec.NodeName})
+			}
+			return ctx.Err()
+		})
+	}
+	err = g.Wait()
+	slices.SortFunc(out, func(a, b quitPod) int { return cmp.Compare(a.name, b.name) })
+	return out, err
+}
+
+// whyNot says what's wrong with a tool that isn't ready, and which command helps.
+func (k *keeper) whyNot(t Tool) (what, command string) {
+	if len(t.quit) == 0 {
+		return k.name + " is installed, but not running properly.", k.broken
+	}
+	var nodes, names []string
+	for _, p := range t.quit {
+		nodes, names = append(nodes, p.node), append(names, p.name)
+	}
+	return fmt.Sprintf("%s switched itself off on %s: %s. Kubernetes still says that it runs, but nothing is blocked there.", k.name, plural(len(nodes), "node", "nodes"), few3(nodes)),
+		"kubectl delete pod -n " + t.quit[0].namespace + " " + strings.Join(names, " ")
 }
 
 // guarded reads which guards are on, from the live policies: "namespace/guard name" → whether it blocks.
@@ -191,6 +251,10 @@ func (c *Cluster) checkKeeper(ctx context.Context) ([]CheckItem, error) {
 		return out, nil
 	}
 	if !t.Ready {
+		if len(t.quit) > 0 {
+			what, command := k.whyNot(t)
+			return item("warn", what+" This starts it again:", command), nil
+		}
 		return item("warn", "Installed, but not running yet. Without it, you can still use every other step.", k.broken), nil
 	}
 	out := item("pass", "Version "+t.Version+" is running, and can block on every node.", "")

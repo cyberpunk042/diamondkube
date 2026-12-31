@@ -222,6 +222,8 @@ KubeArmor and Tetragon do the same job in different words. A `keeper` holds what
 
 `keeper()` finds the one that your cluster has. If it has both, that's the one which already holds our guards.
 
+`armorQuit()` reads the last lines of KubeArmor's own log. KubeArmor can switch itself off while Kubernetes still calls its pod ready, and nothing else shows that.
+
 ### tetragon.go
 
 [`internal/guard/tetragon.go`](../../internal/guard/tetragon.go)
