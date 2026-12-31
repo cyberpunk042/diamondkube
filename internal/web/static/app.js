@@ -76,19 +76,27 @@ async function call(path, body, method) {
 }
 
 // Reads an answer that comes in as one JSON object per line. It returns the last one.
-async function lines(r, each) {
+// showBad surfaces skipped malformed lines (a mangled chunk, a proxy's hiccup) instead of dying on them.
+async function lines(r, each, showBad) {
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '', end = null;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return end;
-    const all = (rest + value).split('\n');
-    rest = all.pop();
-    for (const l of all) {
-      const e = JSON.parse(l);
-      if (e.done) end = e; else each(e);
+  let rest = '', end = null, bad = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const all = (rest + value).split('\n');
+      rest = all.pop();
+      for (const l of all) {
+        let e;
+        try { e = JSON.parse(l); } catch { bad++; continue; }
+        if (e.done) end = e; else each(e);
+      }
     }
+  } finally {
+    reader.cancel().catch(() => {}); // never leave the connection hanging
   }
+  if (bad && showBad) each({ text: `\n[stream error: skipped ${bad} malformed chunk${bad > 1 ? 's' : ''}]` });
+  return end;
 }
 
 // Shows progress while f runs, and any error after it.
