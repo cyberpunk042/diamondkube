@@ -2,6 +2,13 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- Fixed: the demo cluster could be made to crash. A pod without a `spec`, a deployment without a `spec.template`, or `cat` with no arguments reached a panic instead of the refusal a real API server gives. All three are refused now, with the reason.
+- Fixed: looking at several clusters could leak a goroutine for each one that didn't answer, for as long as the program ran. Now at most eight sign-in helpers may be stuck at once; the rest are skipped with a word.
+- Fixed: undoing a big change could time out after a minute and leave the cluster half-reverted. Undo now gets at least double the time the change took, up to the twenty minutes that applying gets.
+- Fixed: a malformed line in a streaming answer no longer ends the whole stream. The page skips it, says how many it skipped, and carries on.
+
 ## v0.4.0
 
 31 December 2026. See how an attack would go on, and stop it even when Kyverno is off.

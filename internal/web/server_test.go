@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testHandler builds the real routes on a Server whose cluster is nil. The
@@ -380,5 +381,20 @@ func TestSavedWithBrokenFileReportsProblem(t *testing.T) {
 	}
 	if got["answers"] != nil || got["problem"] == nil || got["problem"] == "" {
 		t.Errorf("answers=%v problem=%v", got["answers"], got["problem"])
+	}
+}
+
+// Undoing a change gets at least double the time making it took, never less
+// than a minute, and never more than apply's own 20-minute ceiling.
+func TestUndoLimitScalesWithTheChange(t *testing.T) {
+	for _, x := range []struct {
+		took time.Duration
+		want time.Duration
+	}{{0, time.Minute}, {10 * time.Second, time.Minute}, {time.Minute, 2 * time.Minute}, {15 * time.Minute, 20 * time.Minute}, {time.Hour, 20 * time.Minute}} {
+		s := testHandler(t)
+		s.took = x.took
+		if got := s.undoLimit(); got != x.want {
+			t.Errorf("took %s: limit %s, want %s", x.took, got, x.want)
+		}
 	}
 }

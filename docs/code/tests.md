@@ -70,6 +70,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`diamond_tools_test.go`](../../internal/guard/diamond_tools_test.go) | Tools aren't judged like your own apps, for example for a missing signature |
 | [`ready_test.go`](../../internal/guard/ready_test.go) | Address ranges, Kyverno's memory, and the way from old rules to new ones, where a closed namespace stays closed |
 | [`fleet_test.go`](../../internal/guard/fleet_test.go) | The weakest cluster comes first, and one that's gone doesn't stop the rest |
+| [`fleetcap_test.go`](../../internal/guard/fleetcap_test.go) | A kubeconfig full of dead contexts can't leak a goroutine per cluster: never more sign-in helpers stuck at once than the cap allows |
 | [`debug_test.go`](../../internal/guard/debug_test.go) | Containers that someone adds to a running pod follow the rules. What the pod had already isn't judged again |
 | [`keeper_test.go`](../../internal/guard/keeper_test.go) | A pod of KubeArmor that switched itself off is found by its log, although Kubernetes calls it ready |
 | [`lock_test.go`](../../internal/guard/lock_test.go) | Every rule that blocks is there twice, except for what only Kyverno can check. Nothing that only reports is |
@@ -105,7 +106,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
 | [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
-| [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502 |
+| [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502. Undoing a change gets at least double the time making it took |
 | [`cluster_test.go`](../../internal/web/cluster_test.go) | Each question of the page gets its answer from the demo's pretend cluster, all the way through the Kubernetes API |
 
 ## Examples
@@ -137,6 +138,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`legacy_test.go`](../../internal/play/legacy_test.go) | The demo's old policies are found, tried, replaced and taken out again |
 | [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
 | [`continue_test.go`](../../internal/play/continue_test.go) | A negative or unreadable `continue` page is clamped or refused, never a panic |
+| [`badshape_test.go`](../../internal/play/badshape_test.go) | An object the real API server would refuse — a pod without a spec, a deployment without a template — is refused here too, never a panic later. `cat` and `head` with no arguments end well |
 | [`origin_test.go`](../../internal/play/origin_test.go) | The `exec` WebSocket only opens for a page from this computer |
 | [`export_watcher_test.go`](../../internal/guard/export_watcher_test.go) | A watcher Deployment with no container is reported, not a panic, when an export reads it |
 
