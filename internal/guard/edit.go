@@ -137,6 +137,9 @@ func editManifest(text string, at int, kind string, patch map[string]any) (strin
 		if i > 0 && c.to > e.changes[i-1].from {
 			return "", errTooClever
 		}
+		if strings.Contains(text, "\r\n") { // someone writes it on Windows
+			c.text = strings.ReplaceAll(c.text, "\n", "\r\n")
+		}
 		out = out[:c.from] + c.text + out[c.to:]
 	}
 	return out, sameAsKubernetes(docs, out, at, kind, patch)

@@ -47,6 +47,10 @@ func TestEditKeepsTheRest(t *testing.T) {
 		} else if got != head+x.after {
 			t.Errorf("%s:\n%s", x.name, strings.TrimPrefix(got, head))
 		}
+		windows := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+		if w, err := editManifest(windows(head+x.before), 1, "Deployment", patch); err != nil || w != windows(got) {
+			t.Errorf("%s, with the line ends of Windows: %v\n%q", x.name, err, w)
+		}
 		if again, err := editManifest(got, 1, "Deployment", patch); err != nil || again != got {
 			t.Errorf("%s, a second time: %v\n%s", x.name, err, again)
 		}
