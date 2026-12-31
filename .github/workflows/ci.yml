@@ -61,10 +61,12 @@ jobs:
       # The race detector makes everything many times slower, so the test of the speed runs without it
       - name: Attack paths of a large company, in little time
         run: go test -count=1 -v -run 'TestReachIsFast$' ./internal/guard
-      # cosign's library needs an old PGP package with no fixed version
-      # (GO-2026-5932); it is whitelisted by id only. The 2026-12-30 bump to
-      # cosign v3.1.7 made govulncheck report no vulnerabilities at all, so
-      # the whitelist is a fallback, not a finding anyone has accepted.
+      # Two known vulnerabilities sit in libraries we import but never call:
+      # cosign's old PGP package (GO-2026-5932, no fixed version) and
+      # go-ntlmssp (GO-2026-5543, fixed upstream, pulled by notation-go).
+      # Neither is whitelisted: govulncheck's default run reports no
+      # reachable vulnerabilities, and the gate below fails on any other.
+      # See docs/limits.md for what each one is.
       - name: No other known vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -252,7 +254,7 @@ jobs:
         with: {persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
-      - run: sh demo/audited.sh
+      - run: demo/audited.sh
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with: {cluster_name: diamondkube, config: demo/audited-kind.yaml, node_image: kindest/node:v1.37.0}
       - name: Install Kyverno and the demo shop

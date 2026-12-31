@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Makes the audit policy, and a new key that encrypts the secrets, for demo/audited-kind.yaml.
 set -eu
 dir=/tmp/diamondkube-audited # audited-kind.yaml mounts exactly this folder

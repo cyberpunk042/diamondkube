@@ -59,7 +59,7 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - A vulnerability that isn't on the US government's list may still be used by attackers. The scanner can also miss some, for example in programs that were built from source.
 - Being on the list doesn't mean that your app is open to it. The affected part may not be in use. Then make an exception.
 - DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
-- cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version.
+- cosign's library, which checks the signatures, includes [an old PGP package](https://pkg.go.dev/vuln/GO-2026-5932) with known weaknesses and no fixed version, and Notary's library pulls [go-ntlmssp](https://pkg.go.dev/vuln/GO-2026-5543), which can panic on a malformed NTLM challenge. DiamondKube never calls either part, and a fixed version of go-ntlmssp exists but its parents pin the old one.
 - One signer covers all the places you tick.
 - A key in a cloud's key service works, but as its public half that you paste. When you replace the key, paste the new one. cosign itself can't sign with a P-384 or P-521 key in Vault.
 - Private repositories on GitHub sign with a Sigstore of GitHub's own. Kyverno's public one doesn't know it, so `actions/attest` in a private repository doesn't count here. `cosign sign` there does, and leaves the repository's name in a public log.

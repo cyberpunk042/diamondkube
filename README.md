@@ -45,7 +45,7 @@ go install github.com/cyberpunk042/diamondkube@latest
 Start a shop that's weak on purpose, if you like:
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/cyberpunk042/diamondkube/v0.2.0/demo/shop.yaml
+kubectl apply -f https://raw.githubusercontent.com/cyberpunk042/diamondkube/main/demo/shop.yaml
 ```
 
 ```bash
