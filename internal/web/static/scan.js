@@ -20,7 +20,7 @@ function scanQuestion(group) {
 // What to know about it before you turn it on.
 function scanNotice() {
   if (state.choices.scanFirst !== 'On' || state.choices.strictness === 'Audit Only') return '';
-  return `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">A pod with a new image waits until it was scanned. The watcher from step 7 then lets it start, so start that too: without it, new images don’t start at all. Your scanner also needs the password of a private registry. Known images never wait, and Undo lets everything go.</p>`;
+  return 'A pod with a new image waits until it was scanned. The watcher from step 7 then lets it start, so start that too: without it, new images don’t start at all. Your scanner also needs the password of a private registry. Known images never wait, and Undo lets everything go.';
 }
 
 // An app whose only problem is that its image wasn't scanned isn't refused. It waits.

@@ -24,8 +24,9 @@ flowchart LR
   P --> N[node-tools]
   P --> D[demo]
   P --> S[systems]
+  P --> K[packages]
   P --> C[24 jobs with<br>clusters of their own]
-  U & N & D & S & C --> Q{All of them green?}
+  U & N & D & S & K & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
   Q -->|yes, and it's main| I[publish<br>image, signature, proofs] --> G[pages<br>the browser demo]
 ```
@@ -56,7 +57,7 @@ Each job has a time limit. A cluster that hangs is a failure, and not something 
 
 ## The jobs
 
-The minutes come from the run of 29 December 2026. Six jobs run several times, each time with something different, such as `prometheus (nobody)` and `prometheus (a team)`. [Their variants](#jobs-with-several-variants) are below.
+The minutes come from the run of 29 December 2026. Seven jobs run several times, each time with something different, such as `prometheus (nobody)` and `prometheus (a team)`. [Their variants](#jobs-with-several-variants) are below.
 
 ### Without a cluster
 
@@ -65,6 +66,7 @@ The minutes come from the run of 29 December 2026. Six jobs run several times, e
 | `unit` | 3 | Formatting, `go vet`, `golangci-lint` (errcheck, staticcheck, unused), ESLint on the browser code, and all fast tests with Go's race detector. It looks for known vulnerabilities in our own libraries. It also builds the styles and the diagrams again, and fails if they differ from what's in Git, or if a link in the documentation leads nowhere |
 | `node-tools` | 1 | Downloads what the makers of Longhorn, Rook, MetalLB, Calico and others publish today, and checks that our rules wouldn't refuse it |
 | `systems` | 5 | The fast tests on computers that people really use: Linux on ARM, a Mac and Windows. Then it opens the program there, with the pretend cluster of the browser demo |
+| `packages` | 5 | Installs a version that nobody published with Homebrew and with Krew, on Linux and a Mac, and starts it each time |
 | `demo` | 6 | Runs tests for real clusters against [the pretend one](demo.md), so that the browser demo doesn't promise what a real cluster wouldn't do. Then it builds the demo, and walks through it |
 
 One vulnerability is let through by its number: cosign uses an old package that has no fixed version. Any other one fails the job.
@@ -128,6 +130,15 @@ GitHub shows each variant as a job of its own, with its name in brackets. If one
 | `systems (windows-2025)` | Windows on Intel or AMD |
 
 These machines can't run a cluster for us. So this only shows that the program itself works there. What it does in a cluster doesn't depend on your computer.
+
+### packages: Homebrew and Krew
+
+| Variant | What it is |
+|---|---|
+| `packages (ubuntu-24.04)` | Linux on Intel or AMD |
+| `packages (macos-15)` | A Mac with Apple's processor, which is where most people use Homebrew |
+
+The version that it installs exists only on that machine. So a mistake in the two files shows up here, and not after a release.
 
 ### prometheus: does anyone hear the alarm?
 
@@ -205,6 +216,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 |---|---|---|
 | `unit` | All that need no cluster. `TestReachIsFast` has a step of its own | |
 | `systems` | All that need no cluster | |
+| `packages` | None. [`release/try-packages.sh`](../../release/try-packages.sh) says what it checks | |
 | `node-tools` | `TestPublishedToolsPass` | |
 | `demo` | 21 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
 | `kyverno` | `TestKyvernoCommand`, All that need nothing but Kyverno | `e2e` |
@@ -254,7 +266,7 @@ After that, `pages` puts [the browser demo](../demo.md) on [the project's page](
 
 ```mermaid
 flowchart LR
-  Y[You: Run workflow,<br>with a version] --> B[build<br>is CI green? six archives] --> T[try<br>opens four of them] --> P[publish<br>sign, tag, release] --> G[go install<br>gets the same version]
+  Y[You: Run workflow,<br>with a version] --> B[build<br>is CI green? six archives] --> T[try<br>opens four of them] --> P[publish<br>sign, tag, release] --> G[go install<br>gets the same version] --> H[packages, installed<br>Homebrew and Krew]
 ```
 
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) only runs when a person starts it.
@@ -262,6 +274,10 @@ flowchart LR
 1. **`build`** refuses if CI hasn't passed for the newest commit of `main`, if the version exists, or if [the changelog](../../CHANGELOG.md) says nothing about it. Then it builds the archives, each with the licenses of everything inside.
 2. **`try`** unpacks exactly these files on Linux, a Mac and Windows, and opens the program there with a pretend cluster.
 3. **`publish`** signs the list of checksums, gives the watcher's image the version as a second name, and makes the release. At the end it installs the version with Go, like you would.
+4. **`packages`** writes [`Formula/diamondkube.rb`](../../Formula/diamondkube.rb) for Homebrew and [`plugins/diamondkube.yaml`](../../plugins/diamondkube.yaml) for Krew, and adds them to `main`. They name the checksums of the archives, so they can't exist any earlier. A version that's only to try, such as `v0.4.0-rc.1`, is left out.
+5. **`installed`** follows our guide with both, from the real addresses.
+
+**After a release, `main` has a commit that CI hasn't seen,** because GitHub starts no pipeline for what a pipeline pushes. The next release waits for a green run of a newer commit anyway. Fetch `main` before you go on working.
 
 **The tag comes last.** Usually, a tag starts the release. If something then fails, a broken version already exists, and Go's servers keep it forever. Here, a version that fails never existed.
 
@@ -269,7 +285,7 @@ flowchart LR
 
 ## Why you can trust it
 
-- **Few rights.** The pipeline may only read this repository. Only `publish` may also write packages and sign, and only `pages` may change the project's page. No other job sees these permissions.
+- **Few rights.** The pipeline may only read this repository. Only `publish` may also write packages and sign, and only `pages` may change the project's page. In a release, `packages` may write to `main`, for the two files of Homebrew and Krew. No other job sees these permissions.
 - **The actions don't move.** Each one is named by its exact commit, because someone could move a version tag to other code. Istio and Kwok are checked against a checksum.
 - **No secrets.** There's no password or key stored for the pipeline. A pull request from a stranger can't steal what isn't there.
 - **The checkout keeps no credentials,** so nothing that runs later can push to the repository.

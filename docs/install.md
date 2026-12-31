@@ -4,6 +4,8 @@
 
 DiamondKube is one program without an installer. It runs on your computer and uses the same access to your cluster as `kubectl`.
 
+- [With Homebrew](#with-homebrew)
+- [As a plugin of kubectl](#as-a-plugin-of-kubectl)
 - [Download it](#download-it)
 - [Check the download](#check-the-download)
 - [With Go](#with-go)
@@ -11,6 +13,42 @@ DiamondKube is one program without an installer. It runs on your computer and us
 - [Update it, or remove it](#update-it-or-remove-it)
 
 Only want to look? [The demo](demo.md) runs in your browser.
+
+## With Homebrew
+
+On a Mac or Linux:
+
+```bash
+brew tap cyberpunk042/diamondkube https://github.com/cyberpunk042/diamondkube
+```
+
+```bash
+brew install cyberpunk042/diamondkube/diamondkube
+```
+
+The full name matters: Homebrew only runs what others wrote if you ask for exactly that. This also gives you `kubectl diamondkube`, which is the same program.
+
+## As a plugin of kubectl
+
+With [Krew](https://krew.sigs.k8s.io/docs/user-guide/setup/install/), on a Mac, Linux or Windows:
+
+```bash
+kubectl krew index add diamondkube https://github.com/cyberpunk042/diamondkube
+```
+
+```bash
+kubectl krew install diamondkube/diamondkube
+```
+
+Then write `kubectl diamondkube` where the guides say `diamondkube`. Krew warns that this plugin comes from a list of its own, because nobody at Kubernetes has looked at it.
+
+Without Krew it works too. `kubectl` finds every program whose name starts with `kubectl-`:
+
+```bash
+sudo ln -s /usr/local/bin/diamondkube /usr/local/bin/kubectl-diamondkube
+```
+
+Both check that the download is the published file, but not [who published it](#check-the-download).
 
 ## Download it
 
@@ -125,6 +163,6 @@ Which version do you have?
 diamondkube version
 ```
 
-To update it, download it again. [The changelog](../CHANGELOG.md) says what's new. The watcher in your cluster stays as it is until you start it again from the last step of the wizard. It then gets the image that belongs to your new version.
+To update it, use what you installed it with: `brew upgrade diamondkube`, `kubectl krew upgrade`, or download it again. [The changelog](../CHANGELOG.md) says what's new. The watcher in your cluster stays as it is until you start it again from the last step of the wizard. It then gets the image that belongs to your new version.
 
-To remove it, delete the program. Its policies stay in your cluster. If you don't want them any more, remove them first in step 1 of the wizard.
+To remove it, use `brew uninstall diamondkube` or `kubectl krew uninstall diamondkube`, or delete the program. Its policies stay in your cluster. If you don't want them any more, remove them first in step 1 of the wizard.

@@ -108,6 +108,25 @@ jobs:
         shell: bash
         run: go build -o "dist/diamondkube$(go env GOEXE)" . && release/try.sh "dist/diamondkube$(go env GOEXE)"
 
+  # Homebrew and Krew must be able to install the next release
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - name: Install a version that nobody published
+        run: |
+          [ "$(uname)" = Darwin ] || PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          git tag v0.0.0-rc.1 # only here
+          release/try-packages.sh v0.0.0-rc.1
+
   # What the makers of tools like Longhorn publish must not be refused
   node-tools:
     runs-on: ubuntu-24.04
@@ -1079,7 +1098,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, systems, demo, agents, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
+    needs: [unit, systems, packages, demo, agents, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

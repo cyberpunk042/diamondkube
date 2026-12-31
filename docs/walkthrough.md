@@ -118,7 +118,7 @@ Click **Save 3 fixes**, and run the commands that it shows. They change your app
 
 ## 6. Open what you need
 
-DiamondKube saw in the storefront's settings that it calls `checkout-api`, so that stays open. Two connections aren't in any setting. Open them yourself, under **Open a connection**:
+DiamondKube saw in the storefront's settings that it calls `checkout-api`, so that stays open. Two connections aren't in any setting. Open them yourself, in the tab **Connections**, under **Open a connection**:
 
 | From | To | Port | What for |
 |---|---|---|---|

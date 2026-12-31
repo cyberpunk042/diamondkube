@@ -33,7 +33,7 @@ async function main() {
   p.on('dialog', d => d.accept());
   const text = () => p.innerText('#content');
   const idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 120000 });
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
   const click = async what => { await p.click(`[data-do=${what}]`); await idle(); };
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/demo-${n}.png`, fullPage: true }); };
 
@@ -79,11 +79,15 @@ async function main() {
   await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await p.click('#fix-commands + [data-do=copy]'); await p.waitForFunction(() => document.getElementById('announce').textContent === 'Copied');
   ok('a command can be copied', /^kubectl patch /.test(await p.evaluate(() => navigator.clipboard.readText())));
-  await p.click('[data-do=jump][data-i=apps]'); await p.waitForFunction(() => Math.abs(document.getElementById('apps').getBoundingClientRect().top) < 200);
-  ok('you can jump to the apps', await p.evaluate(() => document.activeElement.id === 'apps'));
+  const part = async i => { await p.click(`[data-do=part][data-i=${i}]`); return text(); };
+  ok('step 4 has a tab for each part', /WHILE IT RUNS/i.test(await part('apps')) && /Open a connection/.test(await part('links')) && !/WHILE IT RUNS/i.test(await text()) && /shop-db/.test(await part('infra')), await text());
+  await p.click('[data-do=pieceFor]'); ok('and a database leads to its connections', await p.evaluate(() => state.part === 'links' && document.activeElement.name === 'link-from'));
+  await part('all');
   ok('it writes the fixes', await p.evaluate(() => state.fixes.length) > 2 && !(await p.evaluate(() => state.error)), await p.evaluate(() => state.error));
   await shot('1-preview');
-  await next(); const start = Date.now(); await click('apply');
+  await part('apps'); await shot('1-apps'); await part('all');
+  await next(); ok('the warnings are next to the button', /Before you turn it on/.test(await text())); await shot('1-ready');
+  const start = Date.now(); await click('apply');
   ok('the rules are on, and the apps still work', /Your rules are on/.test(await text()) && /Every app that was running still is/.test(await text()), await text());
   ok('waiting is short here', Date.now() - start < 25000, `${Date.now() - start} ms`);
   await next(); await click('prove'); await click('proveRuntime'); await click('proveNetwork');

@@ -38,7 +38,7 @@ const state = {
   signer: 'key', // how images are signed: key, github or notary
   from: 'any', // where GitHub may build them from: any, branch or tags
   branch: 'main',
-  picked: 0, applied: null, canUndo: false, log: [], percent: 0,
+  picked: 0, part: 'apps', applied: null, canUndo: false, log: [], percent: 0,
 };
 
 const FIRST_CHOICES = structuredClone(state.choices);
@@ -233,9 +233,9 @@ function networking(w) {
   const open = n.open.map(o => `<span class="block mt-1"><span class="font-mono text-cyan-300">${esc(o.service)}</span> stays open to ${o.from.length ? esc(o.from.join(', ')) : 'everyone'}. ${esc(o.why)}</span>`).join('');
   if (n.onNode?.includes(w.name)) return '<h3 class="label mt-6 pt-5 border-t border-slate-800">Network</h3><p class="text-sm text-amber-200 mt-3">This app uses its node’s network, so no network rule can limit it. Remove <span class="font-mono">hostNetwork</span> first.</p>';
   return `<h3 class="label mt-6 pt-5 border-t border-slate-800">Network, for all of ${esc(n.namespace)}</h3>`
-    + '<div>' + ((state.choices.network === 'Separate' || denies()) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || (n.apps?.length ? 'Except where an app needs one of these. “Each app” under “Connections” above lists them.' : 'We found nothing outside it that connects.') : esc(n.separateWhy)) : '')
-    + (state.choices.network === 'App' ? line('Apps next to each other can’t connect', !!n.apps?.length, n.apps?.length ? 'Except where one needs another. See “Each app” under “Connections” above.' : esc(n.appsWhy || '')) : '')
-    + (denies() ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed under “Connections” above.' : esc(n.denyWhy)) : '')
+    + '<div>' + ((state.choices.network === 'Separate' || denies()) ? line('Other namespaces can’t connect', n.separate, n.separate ? open || (n.apps?.length ? 'Except where an app needs one of these. “Each app” under the tab “Connections” lists them.' : 'We found nothing outside it that connects.') : esc(n.separateWhy)) : '')
+    + (state.choices.network === 'App' ? line('Apps next to each other can’t connect', !!n.apps?.length, n.apps?.length ? 'Except where one needs another. See “Each app” in the tab “Connections”.' : esc(n.appsWhy || '')) : '')
+    + (denies() ? line('Apps can’t connect out', n.deny, n.deny ? 'Except to what’s listed in the tab “Connections”.' : esc(n.denyWhy)) : '')
     + line('Nobody asks for the cloud’s credentials', n.cloud, n.cloud ? 'Whoever has them can often reach far beyond this cluster.' : esc(n.cloudWhy)) + '</div>';
 }
 
@@ -272,7 +272,7 @@ function connections() {
   const p = state.plan;
   if (!denies()) return '';
   const closed = p.network.filter(n => n.deny && n.separate && !n.onNode);
-  return `<div class="panel p-5 mb-5 scroll-mt-6" id="connections" data-jump="Connections"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
+  return `<div class="panel p-5 mb-5 scroll-mt-6" id="connections"><h3 class="font-semibold">Connections: ${closed.length} of ${count(p.network.length, 'app namespace')} would refuse everything by default</h3>
     <p class="text-sm text-slate-400 mt-1">Below is what stays open. Tools such as cert-manager and Vault are closed too, with what they need left open. The cluster’s own namespaces, such as kube-system, get no rules unless you choose that below. ${state.choices.trial ? 'All of this is only tried out.' : (p.future ? 'Namespaces you create later close by themselves within seconds.' : esc(p.futureWhy || '')) + ' ' + (p.global ? `${esc(p.global)} also holds one rule for the whole cluster, so an app namespace stays closed even if someone deletes its own rules.` : esc(p.globalWhy || ''))}</p>
     <div class="mt-3 divide-y divide-slate-800">${p.network.map(n => `<details class="py-3" ${n.namespace === state.space ? 'open' : ''}><summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer"><span class="font-mono text-sm text-cyan-300">${esc(n.namespace)}</span>
         <span class="flex flex-wrap gap-2">${(n.tools || []).map(t => chip('grey', t)).join('')}${unnamed(n).length && !n.outside && n.deny ? chip('amber', 'May need the internet') : ''}${n.byName?.length ? chip('grey', count(n.byName.length, 'website')) : ''}${n.outside ? chip('amber', 'Open to the outside') : ''}${n.deny && n.separate && !n.onNode ? chip('green', n.apps?.length ? 'A rule for each app' : 'Denies by default') : n.deny || n.separate ? chip('amber', 'Partly open') : chip('grey', 'Left open')}</span></summary>
@@ -438,19 +438,9 @@ function preview() {
   const fix = w && fixFor(w);
   const listed = w && state.choices.auditNamespaces.includes(w.namespace);
   const now = blockedNow(), side = now ? chip('red', `${count(now, 'app')} would be blocked`) : blockedLater() ? chip('amber', `${count(blockedLater(), 'app')} would be blocked later`) : waitCount() ? chip('amber', waitText()) : chip('green', 'Nothing would be blocked');
-  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
-    + '<nav id="jump" aria-label="On this page" class="flex flex-wrap items-center gap-2 mb-5"></nav>' + fixBar() + trial()
+  const apps = fixBar()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
-    + (state.choices.runtime === 'Block' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.</p>' : '')
-    + (p.unlocked?.length ? `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno has an exception for ${count(p.unlocked.length, 'of these rules', 'of these rules')}: ${esc(p.unlocked.map(id => p.rules.find(r => r.id === id)?.title || id).join(', '))}. Kubernetes doesn’t know Kyverno’s exceptions and would refuse those pods, so only Kyverno follows ${p.unlocked.length === 1 ? 'that rule' : 'those'}. To lock ${p.unlocked.length === 1 ? 'it' : 'them'} too, delete the exception and make one below.</p>` : '')
-    + infrastructure() + links()
-    + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
-    + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
-    + imageFacts()
-    + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
-    + scanNotice()
-    + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
-    + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4 scroll-mt-6" id="apps" data-jump="Your apps"><div class="md:col-span-5 space-y-2.5">
+    + (w ? `<div class="grid md:grid-cols-12 gap-4 mb-5" id="apps"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
         <span class="flex flex-wrap items-center justify-between gap-2"><span class="font-mono font-semibold text-sm break-all">${esc(r.name)}</span>${chip(...status(r))}</span>
         <span class="block text-xs text-slate-400 mt-1">${esc(r.namespace)} · ${esc(r.kind)}</span></button>`).join('')}</div>
@@ -460,7 +450,30 @@ function preview() {
         <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words ${fix ? 'hidden' : ''}"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p>${fix ? fix.changes.filter(c => c.rule === f.rule).map(fixLine).join('') : ''}${askException(w, f)}</div>`; }).join('') || `<p class="text-sm text-slate-400 mt-3">${w.allowed?.length ? 'This app meets every other rule you chose.' : 'This app meets every rule you chose.'}</p>`}</div>${allowed(w)}
       ${fix ? patchView(fix) : ''}${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
-    </div></div>` : '<p class="text-sm text-slate-400">There are no apps to test. The rules will apply to new ones.</p>');
+    </div></div>` : '<p class="text-sm text-slate-400 mb-5">There are no apps to test. The rules will apply to new ones.</p>')
+    + exceptions() + imageFacts();
+  const parts = { apps, links: trial() + links() + (state.choices.network === 'Off' ? '' : connections()) + identity(), infra: infrastructure() };
+  const some = Object.keys(parts).filter(k => parts[k]), all = state.part === 'all' && some.length > 1, on = parts[state.part] ? state.part : 'apps';
+  const tab = (k, here) => `<button data-do="part" data-i="${k}" ${here ? 'aria-current="true"' : ''} class="px-4 py-2 rounded-xl border text-sm ${here ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-100' : 'border-slate-800 text-slate-300 hover:bg-slate-800/60'}">${PARTS[k]}</button>`;
+  return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
+    + (some.length > 1 ? `<nav aria-label="Parts of the preview" class="flex flex-wrap gap-2 mb-6">${some.map(k => tab(k, !all && k === on)).join('')}${tab('all', all)}</nav>` : '')
+    + (all ? some.map(k => parts[k]).join('') + notices() : parts[on]);
+}
+
+const PARTS = { apps: 'Your apps', links: 'Connections', infra: 'Your infrastructure', all: 'Everything' };
+
+// What nobody can know from the settings, and what changes at once. It's next to the button that turns the rules on.
+function notices() {
+  const p = state.plan, c = state.choices, one = p.unlocked?.length === 1, l = [];
+  if (c.runtime === 'Block') l.push('Nobody can tell everything an app does from its settings. For important apps, choose “Watch first”, let them work for a while, then come back and choose “Block”.');
+  if (p.unlocked?.length) l.push(`Kyverno has an exception for ${count(p.unlocked.length, 'of these rules', 'of these rules')}: ${esc(p.unlocked.map(id => p.rules.find(r => r.id === id)?.title || id).join(', '))}. Kubernetes doesn’t know Kyverno’s exceptions and would refuse those pods, so only Kyverno follows ${one ? 'that rule' : 'those'}. To lock ${one ? 'it' : 'them'} too, delete the exception and make one in step 4.`);
+  if (c.network !== 'Off' && !c.trial) l.push(`Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them in step 4. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.`);
+  if (c.signedPlaces.length && c.images !== 'Off' && c.strictness !== 'Audit Only') l.push('Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.');
+  if (c.exploited !== 'Off') l.push(`An image is refused ${c.exploited === 'Now' ? 'as soon as' : 'two weeks after'} your scanner finds a vulnerability in it that’s being exploited, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.`);
+  if (scanNotice()) l.push(scanNotice());
+  if (c.mesh !== 'Off') l.push(`${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${c.trial ? ' The trial is only for the network limits, so these would be real.' : ''}`);
+  return l.length ? `<div class="mb-5 p-5 rounded-xl bg-amber-500/10 border border-amber-500/30" id="notices"><h3 class="font-semibold text-amber-100">Before you turn it on</h3>
+    <ul class="mt-2 space-y-2 list-disc pl-5 text-sm text-amber-200">${l.map(x => `<li class="break-words">${x}</li>`).join('')}</ul></div>` : '';
 }
 
 // Step 5: turn it on. While that runs, it shows every step.
@@ -471,7 +484,7 @@ function apply() {
   const color = { ok: 'text-emerald-400', error: 'text-rose-300', info: 'text-slate-300' };
   return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ` ${state.overview.keeperName} starts within seconds.`) + (state.choices.network === 'Off' ? '' : ' The network limits are on too.') + (state.choices.mesh === 'Off' ? '' : ' So are Istio’s rules.')
       : blockedNow() ? `${count(blockedNow(), 'app')} would be blocked the next time a pod starts.` : blockedLater() ? `${count(blockedLater(), 'app')} would be blocked later. The preview shows from which day.` : waitCount() ? `${waitText()} the next time a pod starts.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
-    + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
+    + (done || state.percent ? '' : notices()) + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
       ${state.canUndo ? '<button data-do="undo" class="btn-risk">Undo</button>' : ''}<button data-do="yaml" class="btn-soft">View YAML</button></div>
     <div role="progressbar" aria-label="Progress" aria-valuenow="${state.percent}" class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mb-4"><div class="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all" style="width:${state.percent}%"></div></div>
     <div class="panel p-4 font-mono text-xs min-h-[220px] space-y-1.5">${state.log.map(l => `<div class="${color[l.level]}">${esc(l.message)}</div>`).join('') || '<span class="text-slate-400">Progress will appear here.</span>'}</div>
@@ -848,7 +861,7 @@ const ACTIONS = {
   proveRuntime: () => run('Testing your running apps…', async () => { state.runtimeProof = await call('prove-runtime', {}); }),
   proveNetwork: () => run('Trying connections… This can take a minute.', async () => { state.networkProof = await call('prove-network', {}); }),
   copy: (_, button) => copy(button),
-  jump: ({ i }) => { const e = $(i); e.tabIndex = -1; e.focus({ preventScroll: true }); e.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); },
+  part: ({ i }) => { state.part = i; render(); },
   yaml: () => { $('yaml-text').textContent = state.plan.yaml; $('yaml').showModal(); },
   download: () => save('diamondkube-policies.yaml', state.plan.yaml),
   report: () => save('diamondkube-report.md', reportText()),
@@ -1045,7 +1058,7 @@ function steps() {
 const COPY = '<svg aria-hidden="true" viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const COPIED = '<svg aria-hidden="true" viewBox="0 0 24 24" class="w-4 h-4 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
 
-// Every command gets a button that copies it, and a long page gets buttons that jump to its parts.
+// Every command gets a button that copies it.
 function extras() {
   for (const pre of $('content').querySelectorAll('pre')) {
     const box = document.createElement('div');
@@ -1055,8 +1068,6 @@ function extras() {
     box.append(pre);
     box.insertAdjacentHTML('beforeend', `<button data-do="copy" aria-label="Copy" title="Copy" class="absolute bottom-1.5 right-1.5 p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800">${COPY}</button>`);
   }
-  const parts = [...$('content').querySelectorAll('[data-jump]')];
-  if ($('jump') && parts.length > 1) $('jump').innerHTML = '<span class="text-xs text-slate-400">Jump to</span>' + parts.reverse().map(e => `<button data-do="jump" data-i="${e.id}" class="btn-soft !py-1.5 !text-xs">${esc(e.dataset.jump)}</button>`).join('');
 }
 
 // Puts the command above a button into your clipboard.

@@ -148,3 +148,16 @@ func TestStopWaitsForWhatRuns(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Someone who started it through kubectl must be able to copy the commands from the help.
+func TestHelpNamesThePlugin(t *testing.T) {
+	if got := help("/usr/local/bin/diamondkube"); got != usage {
+		t.Errorf("the program itself: %s", got)
+	}
+	for _, started := range []string{"/x/kubectl-diamondkube", "kubectl-diamondkube.exe"} {
+		got := help(started)
+		if strings.Contains(got, "\n  diamondkube") || strings.Count(got, "\n  kubectl diamondkube") != strings.Count(usage, "\n  diamondkube") {
+			t.Errorf("%s: %s", started, got)
+		}
+	}
+}

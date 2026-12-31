@@ -87,7 +87,7 @@ async function main() {
   const shot = async n => { await p.evaluate(() => { document.querySelector('header').style.position = 'static'; }); await p.waitForTimeout(350); await p.locator('#learn').screenshot({ path: `${shots}/${n}.png` }); };
   const click = async d => { await p.click(`[data-do=${d}]`); await idle(); };
   const step = async i => { await p.locator(`[data-do=step][data-i="${i}"]:visible`).first().click({ timeout: 8000 }); await idle(); };
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
   const seen = () => p.evaluate(() => learn.seen);
   // Asks again until something was heard
   const until = async (what, seconds = 200) => { for (const end = Date.now() + seconds * 1000; ;) { await click('learnAgain'); const s = await seen(); if (what(s) || Date.now() > end) return s; await sleep(5); } };

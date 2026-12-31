@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the watcher's image has no time zones of its own
@@ -38,6 +39,14 @@ const usage = `Usage:
 
 Add -h to any of them for its options.
 `
+
+// help is the usage, with the name that you started it by. As a plugin of kubectl, that's two words.
+func help(started string) string {
+	if !strings.HasPrefix(filepath.Base(started), "kubectl-") {
+		return usage
+	}
+	return strings.ReplaceAll(usage, "\n  diamondkube", "\n  kubectl diamondkube")
+}
 
 // main picks the subcommand. Without one, it opens DiamondKube in your browser.
 func main() {
@@ -104,7 +113,7 @@ func run(args []string) error {
 	f := flag.NewFlagSet("diamondkube", flag.ExitOnError)
 	o.flags(f)
 	port := f.Int("port", 0, "local port (default: any free port)")
-	f.Usage = func() { fmt.Fprint(f.Output(), usage+"\nOptions:\n"); f.PrintDefaults() }
+	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
 		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report and version", f.Arg(0))

@@ -37,7 +37,7 @@ async function main() {
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
   const text = () => p.innerText('#content');
   const idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 90000 });
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
 
   await p.goto(url); await idle();
   ok('the secret is hidden from the address bar', !p.url().includes('#'));

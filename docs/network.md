@@ -117,7 +117,7 @@ In Istio's ambient mode, every call arrives at port 15008. There, the network ru
 
 ![Two connections opened by hand: visitors of shop.example.com to the storefront, and legacy-worker to checkout-api](images/07-connections.png)
 
-In step 4, "Open a connection" takes two sides and a port, and DiamondKube writes the rules for both. "Close it" takes them away again. It works from "Separate" on, not only app by app.
+In step 4, in the tab **Connections**, "Open a connection" takes two sides and a port, and DiamondKube writes the rules for both. "Close it" takes them away again. It works from "Separate" on, not only app by app.
 
 | From | To | What is written |
 |---|---|---|

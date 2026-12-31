@@ -83,7 +83,7 @@ async function main() {
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
   const click = async d => { await p.click(`[data-do=${d}]`); await idle(); };
   const step = async i => { await p.locator(`[data-do=step][data-i="${i}"]:visible`).first().click({ timeout: 8000 }); await idle(); };
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
   const app = name => p.evaluate(n => state.plan.network.flatMap(x => x.apps || []).find(a => a.app === 'books/Deployment/' + n), name);
 
   const reach = async () => { await click('asks'); await p.selectOption('[name=ask-app]', 'books/Deployment/stranger'); await idle(); const n = /(\d+) of \d+/.exec(await text())[1]; await click('home'); return n; };

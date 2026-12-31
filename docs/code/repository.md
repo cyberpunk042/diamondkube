@@ -121,8 +121,12 @@ The folders in `deploy/cloud` make a small, throwaway EKS, GKE or AKS cluster fo
 |---|---|
 | [`build.sh`](../../release/build.sh) | Builds the program for six kinds of computers, and packs each one with its licenses. The same commit gives the same archives |
 | [`licenses.sh`](../../release/licenses.sh) | Collects the licenses of every library in the program. It fails if one has none |
+| [`packages.sh`](../../release/packages.sh) | Writes what Homebrew and Krew need: where each archive is, and its checksum |
+| [`try-packages.sh`](../../release/try-packages.sh) | Installs a version with both, before it's published |
 | [`try.sh`](../../release/try.sh) | Opens a built program on this computer, with a pretend cluster: the page, the report and the list of clusters |
 | [`notes.sh`](../../release/notes.sh) | The text of a release, from the changelog |
+
+The release also writes [`Formula/diamondkube.rb`](../../Formula/diamondkube.rb) for Homebrew and [`plugins/diamondkube.yaml`](../../plugins/diamondkube.yaml) for Krew. Both look for a folder with exactly that name in a repository, so they can't be anywhere else.
 
 ## Continuous integration
 

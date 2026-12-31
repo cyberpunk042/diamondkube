@@ -23,7 +23,7 @@ So DiamondKube can also listen to your network for some days, and show you what 
 
 ## Do it
 
-In the wizard's step 4, under **Learn from real traffic**:
+In the wizard's step 4, in the tab **Connections**, under **Learn from real traffic**:
 
 - **With Cilium,** click **Start learning**. Come back after some days, or after a week if you have weekly jobs.
 - **With Calico,** run this next to your saved setup, and leave it on. Interrupt it for less than an hour, and it misses nothing:

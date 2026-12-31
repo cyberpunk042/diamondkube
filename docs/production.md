@@ -24,7 +24,7 @@ Apps that use Kubernetes, such as operators, need a way to it once everything is
 
 There are two ways to deal with that:
 
-- **Name the range.** In the wizard's step 4, below the connections, under **Where Kubernetes answers**, add the range that your provider uses for its control plane, such as `10.0.4.0/24`. Your apps can then reach all of it, but only on Kubernetes' own port. Ranges wider than a `/16` are refused.
+- **Name the range.** In the wizard's step 4, in the tab **Connections**, under **Where Kubernetes answers**, add the range that your provider uses for its control plane, such as `10.0.4.0/24`. Your apps can then reach all of it, but only on Kubernetes' own port. Ranges wider than a `/16` are refused.
 - **Hear about it.** [The watcher and the check](watching.md) tell you when Kubernetes answers somewhere that your rules don't allow. Apply your setup again, and it's repaired.
 
 With Cilium, you don't have to do anything. Its rules know Kubernetes by what it is.

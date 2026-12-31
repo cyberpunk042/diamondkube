@@ -36,7 +36,7 @@ It runs on your computer. It leaves no program in your cluster, unless you start
 
 **On a cluster of yours:** you need `kubectl` access to a test cluster, and Kyverno 1.20. Without Kyverno, the wizard shows the command that installs it. All other tools are optional.
 
-[Download DiamondKube](docs/install.md) for Linux, Mac or Windows, or install it with Go 1.27.5 or newer:
+[Download DiamondKube](docs/install.md) for Linux, Mac or Windows. There's also [Homebrew](docs/install.md#with-homebrew), [a plugin of kubectl](docs/install.md#as-a-plugin-of-kubectl), and Go 1.27.5 or newer:
 
 ```bash
 go install github.com/cyberpunk042/diamondkube@latest

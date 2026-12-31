@@ -24,7 +24,7 @@ async function main() {
   p.on('console', m => m.type() === 'error' && errors.push(m.text())); p.on('pageerror', e => errors.push(String(e)));
   const text = s => p.innerText(s), idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 220000 });
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
 
   await p.goto(url); await idle();
   await p.locator('[data-do=step][data-i="1"]:visible').first().click(); await idle();

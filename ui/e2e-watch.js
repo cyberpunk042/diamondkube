@@ -51,7 +51,7 @@ async function main() {
   const text = () => p.innerText('#content'), idle = () => p.waitForFunction(() => !state.busy, null, { timeout: 240000 });
   const shot = async n => { await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(350); await p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }); };
   const step = async i => { await p.click(`[data-do=step][data-i="${i}"]`); await idle(); };
-  const next = async () => { await p.click('#next'); await idle(); };
+  const next = async () => { await p.click('#next'); await idle(); const all = p.locator('[data-do=part][data-i=all]'); if (await all.count()) await all.click(); };
   const facet = async () => (await p.evaluate(async () => (await call('diamond', null, 'GET')).facets.find(f => f.id === 'watching')));
 
   await p.goto(url); await idle();

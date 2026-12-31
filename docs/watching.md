@@ -119,7 +119,7 @@ Who can report this depends on what you run. Step 7 shows what the watcher hears
 |---|---|---|
 | Cilium with [Hubble Relay](learning.md#what-you-need) | Cilium | Right away. If you turn the relay on later, update the watcher once |
 | Istio without sidecars | Istio's proxy on each node | What Istio's own rules refuse. Within a minute |
-| Linkerd | Its proxy next to each app | What Linkerd's own rules refuse. Within 15 minutes, for up to 300 pods |
+| Linkerd | Its proxy next to each app | What Linkerd's own rules refuse. Within 15 minutes, for up to 300 pods. Between two apps in the mesh, the port is missing, because Linkerd sends all of it through one of its own |
 | Calico with Whisker | Calico, but not to a program in your cluster | Run [the watcher on your computer](#without-putting-it-in-the-cluster) |
 | Another network, or Istio with sidecars | Nobody | The rules work all the same. You just don't hear of it |
 

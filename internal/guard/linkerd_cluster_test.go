@@ -280,7 +280,7 @@ func TestLinkerdOnTheCluster(t *testing.T) {
 	calls()
 	began := time.Now()
 	refused("a stranger in the mesh", "mesh-other", "other", "checkout-api.payments", "8080")
-	refusedBy(t, c, ctx, began, readOnly(t, c).linkerdRefused, "other in mesh-other", "checkout-api in payments, port 8080")
+	refusedBy(t, c, ctx, began, readOnly(t, c).linkerdRefused, "other in mesh-other", "checkout-api in payments") // Linkerd sends it all through one port
 	if !asks("payments", "mesh-nosy", "mesh-db", "3306") {
 		t.Error("an app of the same namespace may still use the database here")
 	}

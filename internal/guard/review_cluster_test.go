@@ -36,7 +36,8 @@ func kubectl(t *testing.T, stdin string, args ...string) {
 func readOnly(t *testing.T, c *Cluster) *Cluster {
 	t.Helper()
 	kubectl(t, "", "apply", "-f", "../../docs/check-access.yaml")
-	t.Cleanup(func() { kubectl(t, "", "delete", "-f", "../../docs/check-access.yaml") })
+	// A test may ask for it twice
+	t.Cleanup(func() { kubectl(t, "", "delete", "--ignore-not-found", "-f", "../../docs/check-access.yaml") })
 	return asAccount(c, "diamondkube-check", "diamondkube-check")
 }
 
