@@ -83,7 +83,13 @@ The page itself: the home screen and the seven steps. It has [a guide at the top
 
 [`internal/web/static/ask.js`](../../internal/web/static/ask.js)
 
-The page where you ask: what an attacker could reach, why something was refused, what apps may do, and questions in your own words. The first three are answered without a language model.
+The page where you ask: what an attacker could reach, why something was refused, what apps may do, what AI could do, and questions in your own words. All but the last are answered without a language model.
+
+### static/ai.js
+
+[`internal/web/static/ai.js`](../../internal/web/static/ai.js)
+
+"What could your AI do?" Shows the three dangerous things of each app with AI in it. The question of step 3 about code from agents is here too.
 
 ### static/rights.js
 

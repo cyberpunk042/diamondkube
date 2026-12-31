@@ -44,6 +44,22 @@ The seven rules for a pod, such as "Apps don't run as root". Each `Rule` has an 
 - The preview and Kyverno use the *same* expression. `Passes()` runs it here, so the two can't come to different answers.
 - The unsafe pod of a rule may break only that rule. Otherwise step 6 could credit the wrong one. A test checks this.
 
+### ai.go
+
+[`internal/guard/ai.go`](../../internal/guard/ai.go)
+
+[Apps with AI in them](../ai.md), and what a stranger's text could make them do.
+
+- `aiOf()` says what kind of AI app one is. `aiServices()` finds AI services by the names of settings that hold a key.
+- `aiApp()` puts the three dangerous things together. It asks nothing new: they come from [`reach.go`](reading.md#reachgo) and from the infrastructure list.
+- `login()` says whether a model server asks who you are. It answers "no" unless it sees otherwise.
+- `sandboxedAgents()` is the rule for code that agents wrote. It's the only rule that looks at a pod's labels, so its test pod needs one too.
+
+**Good to know**
+
+- The rule says `object.metadata`, and not `object.?metadata`. Kyverno only puts the path of a Deployment's pod in place of the first one.
+- `strongHandlers` goes by the handler of a RuntimeClass. Its name could be anything.
+
 ### lock.go
 
 [`internal/guard/lock.go`](../../internal/guard/lock.go)

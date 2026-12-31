@@ -45,6 +45,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`istio.sh`](../../demo/istio.sh) | Installs Istio in ambient or sidecar mode, and puts the shop into the mesh |
 | [`doors.sh`](../../demo/doors.sh) | Installs what lets visitors in: Traefik, Envoy Gateway, Contour, Kong, or a gateway of Istio |
 | [`tools.sh`](../../demo/tools.sh) | Installs cert-manager and Vault, and an app that uses both |
+| [`agents.sh`](../../demo/agents.sh) | Installs Agent Sandbox, and gVisor on the node |
 | [`argo.sh`](../../demo/argo.sh) | Installs Argo CD. It fetches the images one after the other first, because a registry that refuses once makes Kubernetes wait for long |
 | [`audited.sh`](../../demo/audited.sh) | Makes the audit policy and the key for `audited-kind.yaml`. Run it first |
 | [`sign.sh`](../../demo/sign.sh) | Fills a registry with images that are signed, unsigned, or signed by a stranger, and makes the keys |
@@ -209,7 +210,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | [`learning-light.svg`](../images/learning-light.svg), [`learning-dark.svg`](../images/learning-dark.svg) | Learning from real connections |
 | [`watching-light.svg`](../images/watching-light.svg), [`watching-dark.svg`](../images/watching-dark.svg) | The watcher, and who hears from it |
 
-[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). `shots/demo-retired.png` is [`old-policies.png`](../images/old-policies.png). All other screenshots come from real clusters:
+[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). `shots/demo-retired.png` is [`old-policies.png`](../images/old-policies.png). [`ai.png`](../images/ai.png) comes from the pretend cluster too: `e2e-ask.js` leaves it in `shots/ask/02-ai.png`. All other screenshots come from real clusters:
 
 | Screenshot | It shows |
 |---|---|

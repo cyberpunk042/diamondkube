@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -73,8 +74,11 @@ func secondLock(ps []*unstructured.Unstructured) (out []*unstructured.Unstructur
 
 // tryDeployment asks what would happen to a Deployment with this pod. Our second lock only looks at pods, so a
 // refusal here is Kyverno's. Nothing is stored.
-func (c *Cluster) tryDeployment(ctx context.Context, ns string, spec map[string]any) error {
+func (c *Cluster) tryDeployment(ctx context.Context, ns string, spec map[string]any, more ...map[string]string) error {
 	labels := map[string]any{"app": "diamondkube-test"}
+	for _, l := range more {
+		maps.Copy(labels, anyMap(l))
+	}
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "diamondkube-test", "namespace": ns},
 		"spec": map[string]any{"selector": map[string]any{"matchLabels": labels}, "template": map[string]any{"metadata": map[string]any{"labels": labels}, "spec": spec}}}}
 	_, err := c.dyn.Resource(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}).Namespace(ns).

@@ -42,6 +42,8 @@ const (
 	gateways   = "Gateway"
 	security   = "Security"
 	networking = "Network"
+	models     = "AI model"
+	aiService  = "AI service"
 )
 
 // Where a piece runs.
@@ -59,7 +61,10 @@ type store struct {
 	images []string // the last part of its image's name
 }
 
-const kafka = "Kafka"
+const (
+	kafka = "Kafka"
+	ray   = "Ray"
+)
 
 var stores = []store{
 	{"PostgreSQL", database, []int32{5432}, []string{"postgres", "postgresql", "postgresql-repmgr", "postgis", "timescaledb", "timescaledb-ha", "spilo", "pgvector", "crunchy-postgres", "percona-distribution-postgresql"}},
@@ -89,6 +94,19 @@ var stores = []store{
 	{"ZooKeeper", database, []int32{2181}, []string{"zookeeper"}},
 	{"etcd", database, []int32{2379}, []string{"etcd"}},
 	{"MinIO", storage, []int32{9000}, []string{"minio"}},
+	{"Qdrant", database, []int32{6333, 6334}, []string{"qdrant"}},
+	{"Weaviate", database, []int32{8080, 50051}, []string{"weaviate"}},
+	{"Milvus", database, []int32{19530}, []string{"milvus"}},
+	{"Chroma", database, []int32{8000}, []string{"chroma"}},
+	{"Ollama", models, []int32{11434}, []string{"ollama"}},
+	{"vLLM", models, []int32{8000}, []string{"vllm-openai", "vllm"}},
+	{"llama.cpp", models, []int32{8080}, []string{"llama.cpp"}},
+	{"SGLang", models, []int32{30000}, []string{"sglang"}},
+	{"LocalAI", models, []int32{8080}, []string{"localai", "local-ai"}},
+	{"Text Generation Inference", models, []int32{80, 8080, 3000}, []string{"text-generation-inference"}},
+	{"Text Embeddings Inference", models, []int32{80, 8080, 3000}, []string{"text-embeddings-inference"}},
+	{"KServe", models, []int32{8080}, []string{"huggingfaceserver"}},
+	{ray, models, []int32{8000, 8265, 10001}, []string{"ray", "ray-ml", "ray-llm"}},
 }
 
 // runner is an operator that runs databases, and what its source code says it needs. Only those that our CI runs
@@ -397,6 +415,10 @@ func (n *Network) piecesOutside(ws []Workload, cms []corev1.ConfigMap) (out []Pi
 	for _, w := range ws {
 		b, _ := json.Marshal(w.Pod)
 		note(string(b), w.Namespace, []Workload{w}, "Its own definition mentions it.")
+		keys := aiServices(w)
+		for _, k := range slices.Sorted(maps.Keys(keys)) {
+			note(keys[k], w.Namespace, []Workload{w}, "It gets a key for it: "+k+".")
+		}
 		for _, m := range settingsOf(w.Pod) {
 			readBy[w.Namespace+"/"+m] = append(readBy[w.Namespace+"/"+m], w)
 		}
@@ -606,6 +628,9 @@ var (
 	fullName = regexp.MustCompile(`\b([a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9-]+){2,})(?::([0-9]{1,5}))?\b`)
 )
 
+// bedrock is where Amazon runs AI models, in each region.
+var bedrock = regexp.MustCompile(`(?i)^bedrock[a-z-]*\.[a-z0-9-]+\.(amazonaws\.com|api\.aws)$`)
+
 // clouds are the services that run a piece for you. Where the port isn't always the same, we only know the
 // place if the settings say the port too.
 var clouds = []struct{ ending, product, kind, port string }{
@@ -615,6 +640,9 @@ var clouds = []struct{ ending, product, kind, port string }{
 	{".redis.cache.windows.net", "Azure Cache for Redis", cache, "6380"}, {".servicebus.windows.net", "Azure Service Bus or Event Hubs", queue, ""},
 	{".mongodb.net", "MongoDB Atlas", database, ""}, {".cloud.redislabs.com", "Redis Cloud", cache, ""}, {".aivencloud.com", "Aiven", database, ""}, {".neon.tech", "Neon", database, "5432"},
 	{".supabase.com", "Supabase", database, ""}, {".psdb.cloud", "PlanetScale", database, "3306"}, {".confluent.cloud", "Confluent Cloud", queue, "9092"},
+	{"api.openai.com", "OpenAI", aiService, "443"}, {".openai.azure.com", "Azure OpenAI", aiService, "443"}, {".services.ai.azure.com", "Azure AI Foundry", aiService, "443"}, {"api.anthropic.com", "Anthropic", aiService, "443"},
+	{"generativelanguage.googleapis.com", "Google Gemini", aiService, "443"}, {"aiplatform.googleapis.com", "Google Vertex AI", aiService, "443"},
+	{"api.mistral.ai", "Mistral", aiService, "443"}, {"api.groq.com", "Groq", aiService, "443"}, {"api.deepseek.com", "DeepSeek", aiService, "443"}, {"api.x.ai", "xAI", aiService, "443"}, {"api.cohere.com", "Cohere", aiService, "443"}, {"api.together.xyz", "Together AI", aiService, "443"},
 }
 
 // awayIn finds the infrastructure outside the cluster that some text names.
@@ -638,6 +666,9 @@ func (n *Network) awayIn(text string) (out []away) {
 		}
 	}
 	for _, m := range fullName.FindAllStringSubmatch(text, -1) {
+		if bedrock.MatchString(m[1]) {
+			add(m[1], cmp.Or(m[2], "443"), "Amazon Bedrock", aiService)
+		}
 		for _, x := range clouds {
 			if at := cmp.Or(m[2], x.port); strings.HasSuffix(strings.ToLower(m[1]), x.ending) && at != "" {
 				add(m[1], at, x.product, x.kind)

@@ -48,6 +48,7 @@
 //   - learn.go: listens to the network for days, see package traffic
 //   - reach.go: which app could reach what, and how dangerous each one is
 //   - rights.go: what each app may do in Kubernetes, compared with an audit log
+//   - ai.go: apps with AI in them, and what a stranger's text could make them do
 //   - images.go, newer.go: where images come from, signatures, and newer versions
 //   - verify.go: checks a signature, with the same library as Kyverno
 //   - dial.go, forward.go: how to reach the cluster, and a service in it

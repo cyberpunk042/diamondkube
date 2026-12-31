@@ -10,7 +10,7 @@ You see the list in two places. **Step 2** of the wizard shows what's there. **S
 
 | Question | Answers |
 |---|---|
-| **What is it?** | A database, cache, queue or storage, or a tool for secrets, monitoring, delivery, security, the network or visitors |
+| **What is it?** | A database, cache, queue, storage or AI model, or a tool for secrets, monitoring, delivery, security, the network or visitors |
 | **Where does it run?** | As an ordinary app, run by an operator, or outside the cluster |
 | **Who uses it?** | An app's settings say so, or the Secret that it reads, or you |
 
@@ -26,9 +26,9 @@ With "Separate namespaces" or "Deny by default", apps of the same namespace can 
 
 ## How it finds them
 
-**In the cluster, by the image.** It knows PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, Cassandra, ClickHouse, Elasticsearch, OpenSearch and others, Redis, Valkey and Memcached, Kafka, Redpanda, RabbitMQ and NATS, and MinIO. It also finds them in a mirror of your own. [The tools it knows](tools.md) are in the list too.
+**In the cluster, by the image.** It knows PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, Cassandra, ClickHouse, Elasticsearch, OpenSearch and others, Redis, Valkey and Memcached, Kafka, Redpanda, RabbitMQ and NATS, and MinIO. For AI, it knows model servers such as Ollama and vLLM, and vector databases such as Qdrant, Milvus, Weaviate and Chroma. It also finds them in a mirror of your own. [The tools it knows](tools.md) are in the list too.
 
-**Outside, by the address in your apps' settings.** Either a link such as `postgres://…@db.example.com/shop`, or the name that a cloud gives its databases, such as those of Amazon, Azure, Confluent and Neon. The name and password in a link are skipped, and never kept. A service of the type ExternalName counts too.
+**Outside, by the address in your apps' settings.** Either a link such as `postgres://…@db.example.com/shop`, or the name that a cloud gives its databases, such as those of Amazon, Azure, Confluent and Neon. [AI services](ai.md) are recognised by their address too, or by the name of the setting that holds their key. The name and password in a link are skipped, and never kept. A service of the type ExternalName counts too.
 
 **Who uses a piece, by three signs:**
 

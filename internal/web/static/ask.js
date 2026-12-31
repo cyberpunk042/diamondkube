@@ -3,16 +3,16 @@
 // The page where you ask. DiamondKube answers the first two kinds of questions itself. Only the last
 // one can use a language model, and only after you set one up.
 
-const TABS = { reach: 'What could an attacker reach?', refused: 'Why was it refused?', rights: 'What may apps do?', talk: 'In your own words' };
+const TABS = { reach: 'What could an attacker reach?', refused: 'Why was it refused?', rights: 'What may apps do?', ai: 'What could your AI do?', talk: 'In your own words' };
 const PROVIDERS = {
   local: ['A model on your computer', 'With Ollama, llama.cpp or a similar program. Nothing leaves your computer.', 'http://localhost:11434/v1'],
   claude: ['Claude', 'Made by Anthropic. Your facts go to them over the internet. For some models, they keep what you send for 30 days.', ''],
   openai: ['Another service', 'Any service with an API in the style of OpenAI.', ''],
 };
-const PLACES = { refused: 'See what was refused', reach: 'See what an attacker could reach', rights: 'See what apps may do', wizard: 'Open the wizard' };
+const PLACES = { refused: 'See what was refused', reach: 'See what an attacker could reach', rights: 'See what apps may do', ai: 'See what your AI could do', wizard: 'Open the wizard' };
 
 const ask = {
-  tab: 'reach', reach: null, app: '', refused: null, rights: null, pasted: '', why: null,
+  tab: 'reach', reach: null, app: '', refused: null, rights: null, ai: null, pasted: '', why: null,
   // The key is only kept until it's sent.
   kind: 'local', url: { ...Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, v[2]])) }, key: '', hide: false, models: null, model: '',
   set: null, facts: null, seen: false, look: false, draft: '', talk: [], stop: null,
@@ -28,11 +28,12 @@ const ASK_LOAD = {
     if (!ask.reach.some(a => appKey(a) === ask.app)) ask.app = ask.reach[0] ? appKey(ask.reach[0]) : '';
   },
   rights: async () => { rights.audited = null; ask.rights = await call('rights', null, 'GET'); },
+  ai: async () => { ask.ai = await call('ai', null, 'GET'); },
   refused: async () => { ask.refused = await call('refused', null, 'GET'); },
   talk: async () => { ask.set = await call('assistant', null, 'GET'); if (!ask.set) ask.facts = null; },
 };
 
-// Opens one of the four questions, and reads the cluster if it has to.
+// Opens one of the five questions, and reads the cluster if it has to.
 function openAsk(tab, fresh) {
   if (state.busy) return;
   state.step = 0; state.holes = null; state.asks = true; state.error = ''; ask.tab = tab;
@@ -184,13 +185,13 @@ function talkView() {
     <div class="mt-5"><label><span class="sr-only">Your question</span><textarea name="ask-draft" rows="3" maxlength="2000" placeholder="Ask about your cluster" class="${field}" ${state.busy ? 'disabled' : ''}>${esc(ask.draft)}</textarea></label><div class="flex gap-2 mt-2"><button data-do="askSend" class="btn-main">Ask</button>${ask.stop ? '<button data-do="askAbort" class="btn-soft">Stop</button>' : ''}</div></div>`;
 }
 
-// The page around the four questions.
+// The page around the five questions.
 function askView() {
   const fresh = ask.tab === 'talk' ? '' : '<button data-do="askFresh" class="btn-soft">Look again</button>';
   const text = ask.tab === 'rights' ? 'An app that’s hacked can do in Kubernetes whatever its account may do. So give each one only what it uses.' : ask.tab === 'talk' ? 'Optional. A language model explains what DiamondKube found. It’s off until you choose one.' : 'DiamondKube works this out itself, from your cluster’s own rules. No AI, and nothing leaves your computer.';
   return heading('Ask', text, `<div class="flex gap-2">${fresh}<button data-do="home" class="btn-soft">Back to the diamond</button></div>`)
     + `<nav aria-label="Questions" class="flex flex-wrap gap-2 mb-6">${Object.entries(TABS).map(([k, t]) => `<button data-do="asks" data-i="${k}" ${k === ask.tab ? 'aria-current="true"' : ''} class="px-4 py-2 rounded-xl border text-sm ${k === ask.tab ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-100' : 'border-slate-800 text-slate-300 hover:bg-slate-800/60'}">${t}</button>`).join('')}</nav>`
-    + { reach: reachView, refused: refusedView, rights: rightsView, talk: talkView }[ask.tab]();
+    + { reach: reachView, refused: refusedView, rights: rightsView, ai: aiView, talk: talkView }[ask.tab]();
 }
 
 // Someone changed a field on this page.

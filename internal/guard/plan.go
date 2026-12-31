@@ -13,6 +13,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 )
 
@@ -104,6 +105,8 @@ type Choices struct {
 	// Lock says whether Kubernetes itself follows the rules too, so that they hold when Kyverno is
 	// switched off: Off or On. Empty means Off.
 	Lock string `json:"lock,omitempty"`
+	// Sandboxes are the RuntimeClasses that code from agents may run in. Empty means that it may run anywhere.
+	Sandboxes []string `json:"sandboxes,omitempty"`
 	// Exceptions are the ones a person asked for. Tools that need one get it by themselves, except
 	// for those in Refused, as namespace/tool.
 	Exceptions []Exception `json:"exceptions,omitempty"`
@@ -129,6 +132,11 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", ExploitedOff, ExploitedLater, ExploitedNow}, c.Exploited) {
 		return fmt.Errorf("unknown answer for exploited images %q", c.Exploited)
+	}
+	for _, n := range c.Sandboxes {
+		if len(validation.IsDNS1123Subdomain(n)) > 0 {
+			return fmt.Errorf("%q can't be the name of a RuntimeClass", n)
+		}
 	}
 	if !slices.Contains([]string{"", LockOff, LockOn}, c.Lock) {
 		return fmt.Errorf("unknown answer for when Kyverno is off %q", c.Lock)
@@ -294,6 +302,11 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 
 	if c.refusesExploited() {
 		p.Rules = append(p.Rules, exploitedImages(c, f.Refused))
+	}
+
+	if len(c.Sandboxes) > 0 {
+		c.Sandboxes = slices.Compact(slices.Sorted(slices.Values(c.Sandboxes)))
+		p.Choices.Sandboxes, p.Rules = c.Sandboxes, append(p.Rules, sandboxedAgents(c.Sandboxes))
 	}
 
 	broken := make([][]string, len(ws))

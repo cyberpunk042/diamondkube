@@ -73,7 +73,7 @@ const shared = {
   RETIRED_ACTIONS: 'readonly', loadRetired: 'readonly',
   retiredChanged: 'readonly', retiredView: 'readonly',
   // rights.js
-  rights: 'writable', accountName: 'readonly', rightsView: 'readonly',
+  rights: 'writable', accountName: 'readonly', rightsView: 'readonly', aiView: 'readonly', sandboxQuestion: 'readonly',
   RIGHTS_ACTIONS: 'readonly', readLog: 'readonly',
   // runs.js
   RUN_STATE: 'readonly', runsAsking: 'writable', RUN_ACTIONS: 'readonly',

@@ -266,6 +266,8 @@ type Overview struct {
 	Mesh       string             `json:"mesh"`       // Istio or Linkerd, if we can work with it
 	Scanner    string             `json:"scanner"`    // finds known vulnerabilities. Empty if there's none
 	Lock       bool               `json:"lock"`       // Kubernetes can follow our rules by itself
+	Agents     bool               `json:"agents"`     // Agent Sandbox is installed
+	Sandboxes  []string           `json:"sandboxes"`  // the RuntimeClasses with a real sandbox
 	Remediator bool               `json:"remediator"` // a Nirmata Service Agent opens pull requests with fixes
 	Namespaces []NamespaceSummary `json:"namespaces"`
 	Skipped    []string           `json:"skipped"`
@@ -386,7 +388,10 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 		return nil, err
 	}
 	o.Scanner = c.scanner()
-	o.Lock = c.serves(lockGVR)
+	o.Lock, o.Agents = c.serves(lockGVR), c.serves(sandboxGVR)
+	if o.Sandboxes, err = c.sandboxes(ctx); err != nil {
+		return nil, err
+	}
 	o.Remediator = c.remediator(ctx)
 	for _, gvr := range append([]schema.GroupVersionResource{accessGVR, encryptGVR}, linkerdGVRs...) {
 		if _, err := c.each(ctx, gvr, func(x unstructured.Unstructured) {

@@ -299,6 +299,56 @@ report:
   artifact: {repository: library/redis, tag: "8.4.0"}
   vulnerabilities: []
 ---
+# An agent that answers customers. It reads what strangers write, holds a password, and may connect to anything
+apiVersion: v1
+kind: Namespace
+metadata: {name: assistant}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: helper, namespace: assistant}
+spec:
+  selector: {matchLabels: {app: helper}}
+  template:
+    metadata: {labels: {app: helper}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: helper
+          image: docker.io/langgenius/dify-api:1.20.0
+          command: [sh, -c, "sleep 1000000"]
+          env:
+            - {name: OLLAMA_API_BASE, value: "http://models.assistant:11434"}
+            - {name: SHOP_TOKEN, valueFrom: {secretKeyRef: {name: helper, key: shop}}}
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: helper, namespace: assistant}
+stringData: {shop: not-a-real-token}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: models, namespace: assistant}
+spec:
+  selector: {matchLabels: {app: models}}
+  template:
+    metadata: {labels: {app: models}}
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: ollama
+          image: docker.io/ollama/ollama:0.40.26
+          ports: [{containerPort: 11434}]
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: models, namespace: assistant}
+spec:
+  selector: {app: models}
+  ports: [{port: 11434}]
+---
 # Three policies from before the last upgrade of Kyverno. It doesn't run this kind any more, and says nothing.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy

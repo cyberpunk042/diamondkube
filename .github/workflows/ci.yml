@@ -241,6 +241,29 @@ jobs:
         if: failure()
         run: kubectl get pods,events -A
 
+  # Code that agents wrote: the real Agent Sandbox, and gVisor as the sandbox
+  agents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
+      - name: Install Kyverno, Agent Sandbox and gVisor
+        run: |
+          $(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p') --timeout 5m
+          bash demo/agents.sh
+      - name: Test against the cluster
+        run: DIAMONDKUBE_TEST_AGENTS=1 DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run 'TestAgentsOnTheCluster' ./internal/guard/
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods,sandboxes,events -A
+          docker exec diamondkube-control-plane journalctl -u containerd -n 80 --no-pager || true
+
   # A rule for each app: only the connections that it needs, also inside a namespace
   apps:
     runs-on: ubuntu-24.04
@@ -1029,7 +1052,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, systems, demo, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
+    needs: [unit, systems, demo, agents, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

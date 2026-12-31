@@ -117,3 +117,5 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 - The roles from an audit log are only as good as the log. If your audit policy leaves something out, the page can't know.
 - Whether secrets are encrypted comes from the API server that happens to answer. With several, the others could be set up differently. Before Kubernetes 1.32 it doesn't say what it encrypts, and some accounts may not read `/metrics`. Then there's no answer, and that never counts as safe.
 - The permissions of known tools are listed, but not judged.
+- "What could your AI do?" recognises [AI apps](ai.md) by their images, by what installed them, and by the AI services in their settings. An agent that gets its key some other way isn't on the list. It can't know which texts an agent reads, or what its tools can do elsewhere. Addresses that you opened are named as a way out, but not judged.
+- The rule for code from agents covers pods of Agent Sandbox. It checks that a sandbox is asked for, and not how good that sandbox is.

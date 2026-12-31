@@ -71,6 +71,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`legacy_test.go`](../../internal/guard/legacy_test.go) | Which versions of Kyverno still run old policies, which of those should block, and that a warning is told once |
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
+| [`ai_test.go`](../../internal/guard/ai_test.go) | Which apps have AI in them, which model servers have a login, when the three dangerous things come together, and that the rule and the preview agree on what a sandbox is |
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
 | [`report_test.go`](../../internal/guard/report_test.go) | The report never promises more than we know, and names from the cluster stay names |
 | [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
@@ -145,6 +146,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
 | [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
 | [`debug_cluster_test.go`](../../internal/guard/debug_cluster_test.go) | A privileged container, or one that runs as root, can't be added to a running pod by `kubectl debug` or, from Kubernetes 1.38 on, by `pods/dynamic`. A good one can |
+| [`ai_cluster_test.go`](../../internal/guard/ai_cluster_test.go) | The real Agent Sandbox: code without a sandbox, or with Kubernetes credentials, is refused. Code in gVisor runs |
 | [`lock_cluster_test.go`](../../internal/guard/lock_cluster_test.go) | Kyverno is scaled to zero, and every attack is still refused. A good pod starts |
 | [`legacy_cluster_test.go`](../../internal/guard/legacy_cluster_test.go) | After a real upgrade nothing runs the old policies. The new ones then refuse the same pods and Deployments, and let in what an exception lets in |
 | [`move_cluster_test.go`](../../internal/guard/move_cluster_test.go) | A setup from another cluster, with another name for one namespace, leads to a plan that this one accepts |

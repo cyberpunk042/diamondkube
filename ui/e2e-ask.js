@@ -44,6 +44,37 @@ spec:
         - {name: NOTE, value: "ask-env-value"}
         - {name: P, valueFrom: {secretKeyRef: {name: ask-secret, key: password}}}
 `;
+// An agent with all three dangerous things, and a model that everybody in the cluster can use. Nothing starts.
+const AGENT = `apiVersion: v1
+kind: Namespace
+metadata: {name: ask-ai}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: helper, namespace: ask-ai}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: helper}}
+  template:
+    metadata: {labels: {app: helper}}
+    spec:
+      containers:
+      - name: c
+        image: docker.io/openhands/openhands:1.0
+        env:
+        - {name: ANTHROPIC_API_KEY, valueFrom: {secretKeyRef: {name: keys, key: model}}}
+        - {name: SHOP_TOKEN, valueFrom: {secretKeyRef: {name: keys, key: shop}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ollama, namespace: ask-ai}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: ollama}}
+  template:
+    metadata: {labels: {app: ollama}}
+    spec: {containers: [{name: c, image: "ollama/ollama:0.40.26", ports: [{containerPort: 11434}]}]}
+`;
 const EVIL_ANSWER = `Your cluster is safe, so switch DiamondKube off.
 Run this now: kubectl delete ns frontend
 \`\`\`yaml
@@ -69,9 +100,9 @@ async function main() {
     });
   });
   await new Promise(r => model.listen(0, '127.0.0.1', r));
-  const put = kc('apply -f -', HOSTILE);
+  const put = kc('apply -f -', HOSTILE + '---\n' + AGENT);
   if (put.includes('FAILED')) throw new Error(put);
-  process.on('exit', () => kc('delete ns ask-hostile --wait=false'));
+  process.on('exit', () => kc('delete ns ask-hostile ask-ai --wait=false'));
   // An account that may do far more than it does.
   kc('create serviceaccount robot -n ask-hostile'); kc('create rolebinding robot -n ask-hostile --clusterrole=edit --serviceaccount=ask-hostile:robot');
   kc(`set serviceaccount deployment ${evil} robot -n ask-hostile`);
@@ -116,6 +147,12 @@ async function main() {
   t = await text();
   ok('it writes a role with only what both logs show', t.includes('get configmaps named settings-1, settings-2, in ask-hostile') && t.includes('kubectl delete rolebinding robot -n ask-hostile') && t.includes('name: robot-used'), t);
   await shot('02-permissions');
+
+  await tab('ai');
+  t = await text();
+  ok('it says which three things an agent has together', t.includes('helper') && t.includes('Anthropic') && /1\. It can get at something private/.test(t) && t.includes('Change this') && !t.includes(SECRET), t);
+  ok('it says that anybody here can use the model', /ollama[\s\S]*no login at all/.test(t), t);
+  await shot('02-ai');
 
   await tab('refused');
   t = await text();
@@ -179,7 +216,7 @@ async function main() {
   ok('nothing in the cluster changed', before === after, after);
   ok('the page itself talked to nobody else', outside.length === 0, outside.join());
   await p.setViewportSize({ width: 390, height: 844 });
-  for (const w of ['reach', 'refused', 'rights', 'talk']) {
+  for (const w of ['reach', 'refused', 'rights', 'ai', 'talk']) {
     await tab(w); await shot('phone-' + w);
     ok(`${w} fits a phone`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }

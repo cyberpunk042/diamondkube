@@ -50,7 +50,7 @@ async function main() {
   ok('one app has a vulnerability that attackers use', /CVE-2021-44228/.test(await text()), await text());
 
   await p.click('h1 [data-do=home]'); await idle(); await p.click('.btn-main[data-do=step]'); await idle();
-  ok('it finds the apps', /We found 8 apps/.test(await text()), await text());
+  ok('it finds the apps', /We found 10 apps/.test(await text()), await text());
   await next(); ok('Kyverno and KubeArmor are ready', /Kyverno\s+Ready/.test(await text()) && /can block on every node/.test(await text()), await text());
   await next(); await p.check('input[name=runtime][value=Block]'); await p.check('input[name=network][value=Deny]');
   await next(); ok('the preview blocks no app that runs now', /Nothing would be blocked/.test(await text()), await text());

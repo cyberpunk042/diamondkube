@@ -120,6 +120,7 @@ func TestEveryAnswerMoves(t *testing.T) {
 	with := map[string]string{"SignKey": "SignedPlaces", "SignGitHub": "SignedPlaces"}
 	full := movable().Answers
 	full.Images, full.SignedPlaces, full.SignGitHub = ImagesKnown, []string{"ghcr.io/acme/"}, "acme/shop"
+	full.Sandboxes = []string{"gvisor"}
 	shown := func(c Choices) (s string) {
 		for _, x := range c.levels() {
 			s += x.title + x.value + "\n"

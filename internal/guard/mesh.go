@@ -926,7 +926,11 @@ func addSidecars(ws []Workload, nss []corev1.Namespace, pods []corev1.Pod) {
 }
 
 // Full is the pod as it will start, with what Istio adds.
-func (w Workload) Full() map[string]any { return withAdded(w.Pod, w.Added) }
+func (w Workload) Full() map[string]any {
+	out := maps.Clone(withAdded(w.Pod, w.Added))
+	out["metadata"] = map[string]any{"labels": anyMap(w.Labels)}
+	return out
+}
 
 // withAdded is a pod as it will really start, with the containers that a mesh adds. The app's own definition
 // stays as it is.

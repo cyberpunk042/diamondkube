@@ -31,6 +31,8 @@ type Rule struct {
 	adjust func(policy *unstructured.Unstructured, action string)
 	// debug also covers containers added to a running pod
 	debug bool
+	// labels are what makes the rule look at a pod, if it doesn't look at every one
+	labels map[string]string
 }
 
 // containers are the ones that a pod starts with.
@@ -132,18 +134,27 @@ func RulesFor(profile string) []Rule {
 	return out
 }
 
-var programs = sync.OnceValues(func() (map[string]cel.Program, error) {
-	env, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType))
+var rulesEnv = sync.OnceValues(func() (*cel.Env, error) {
+	return cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType))
+})
+
+// compile makes a rule's expression ready to run.
+func compile(expression string) (cel.Program, error) {
+	env, err := rulesEnv()
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]cel.Program{}
+	ast, iss := env.Compile(expression)
+	if iss.Err() != nil {
+		return nil, iss.Err()
+	}
+	return env.Program(ast)
+}
+
+var programs = sync.OnceValues(func() (out map[string]cel.Program, err error) {
+	out = map[string]cel.Program{}
 	for _, r := range Rules {
-		ast, iss := env.Compile(r.CEL)
-		if iss.Err() != nil {
-			return nil, fmt.Errorf("rule %s: %w", r.ID, iss.Err())
-		}
-		if out[r.ID], err = env.Program(ast); err != nil {
+		if out[r.ID], err = compile(r.CEL); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", r.ID, err)
 		}
 	}

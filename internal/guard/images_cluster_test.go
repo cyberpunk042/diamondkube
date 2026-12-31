@@ -130,10 +130,11 @@ func TestImages(t *testing.T) {
 	if err != nil || len(running.Items) == 0 {
 		t.Fatalf("no storefront: %v", err)
 	}
+	safe := &corev1.SecurityContext{AllowPrivilegeEscalation: new(bool)} // the other rules look at it too
 	for image, ok := range map[string]bool{"signed:1.0": true, "unsigned:1.0": false, "../evil/app:1": false} {
 		pod := running.Items[0].DeepCopy()
 		image = strings.Replace(registry+"/shop/"+image, "shop/../", "", 1)
-		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, corev1.EphemeralContainer{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: image}})
+		pod.Spec.EphemeralContainers = append(pod.Spec.EphemeralContainers, corev1.EphemeralContainer{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug", Image: image, SecurityContext: safe}})
 		_, err := c.kube.CoreV1().Pods(pod.Namespace).UpdateEphemeralContainers(ctx, pod.Name, pod, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
 		if (err == nil) != ok {
 			t.Errorf("debug with %s: %v", image, err)

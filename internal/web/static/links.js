@@ -91,7 +91,7 @@ function infrastructure() {
   const data = p.pieces.filter(x => x.ports.length), here = data.filter(x => x.where !== 'outside'), away = data.filter(x => x.where === 'outside'), tools = p.pieces.filter(x => !x.ports.length);
   return `<div class="panel p-5 mb-5 scroll-mt-6" id="infrastructure" data-jump="Infrastructure"><h3 class="font-semibold">Your infrastructure</h3>
     <p class="text-sm text-slate-400 mt-1">What your apps stand on. We recognise it by its images, and by addresses in your apps’ settings. An address in a Secret stays hidden from us: we never read those, and only see which app reads which one.</p>
-    ${here.length ? `<h4 class="label mt-5">Databases, queues and storage in the cluster</h4><ul class="divide-y divide-slate-800">${here.map(row).join('')}</ul>` : ''}
+    ${here.length ? `<h4 class="label mt-5">Databases, queues, storage and AI models in the cluster</h4><ul class="divide-y divide-slate-800">${here.map(row).join('')}</ul>` : ''}
     ${away.length ? `<h4 class="label mt-5">Outside the cluster</h4><ul class="divide-y divide-slate-800">${away.map(row).join('')}</ul>` : ''}
     ${tools.length ? `<h4 class="label mt-5">Tools</h4><p class="text-sm text-slate-400 mt-1">These keep what they need. “Connections” below shows what stays open for them.</p><ul class="mt-2 text-sm text-slate-300 list-disc pl-5">${Object.entries(Object.groupBy(tools, x => x.kind)).map(([k, l]) => `<li><span class="text-slate-100">${esc(k)}:</span> <span class="text-slate-400">${esc([...new Set(l.map(x => x.product))].join(', '))}</span></li>`).join('')}</ul>` : ''}</div>`;
 }

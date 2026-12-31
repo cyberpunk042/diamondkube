@@ -37,6 +37,7 @@ type Reach struct {
 	Count   int      `json:"count"`   // how many those are in all
 	AnyPort bool     `json:"anyPort"` // on every port of each of them
 	Of      int      `json:"of"`      // out of this many others
+	From    int      `json:"from"`    // how many others can connect to it
 	// Internet is "all", "some" or "none".
 	Internet string `json:"internet"`
 	// Cloud means that it can ask for the cloud's credentials.
@@ -483,7 +484,7 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 			return nil, err
 		}
 	}
-	out := []Reach{}
+	out, from := []Reach{}, make([]int, len(ws))
 	for i, w := range ws {
 		if only != "" && only != w.id() {
 			continue
@@ -510,6 +511,7 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 			}
 			if p := r.ports(nets[i], nets[j]); p != "" {
 				x.Count++
+				from[j]++
 				x.AnyPort = x.AnyPort && p == "any port"
 				if only != "" || x.Count <= firstTargets {
 					x.Apps = append(x.Apps, Target{ws[j].Namespace, ws[j].Kind, ws[j].Name, p})
@@ -520,6 +522,11 @@ func (c *Cluster) reaches(ctx context.Context, only string) ([]Reach, error) {
 		cloud := podNet{ips: []netip.Addr{netip.MustParseAddr(cloudAddress)}}
 		x.Cloud = r.out(nets[i], cloud, corev1.ProtocolTCP, 80) && (nets[i].host || !r.cloudShut[w.Namespace])
 		out = append(out, x)
+	}
+	if only == "" {
+		for i := range out {
+			out[i].From = from[i]
+		}
 	}
 	return out, nil
 }

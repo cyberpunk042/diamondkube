@@ -152,11 +152,11 @@ function check() {
 // Step 3: your answers. What this cluster can't do is shown, but can't be picked.
 function choose() {
   const armor = state.overview.keeper.ready, keeper = state.overview.keeperName, mesh = state.overview.mesh;
-  const group = (key, legend, items, off = false) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
-    ${items.map(([value, title, text]) => { const on = state.choices[key] === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
+  const group = (key, legend, items, off = false, now = state.choices[key]) => `<fieldset class="mb-7 disabled:opacity-50" ${off ? 'disabled' : ''}><legend class="text-base font-semibold mb-3">${legend}</legend><div class="grid sm:grid-cols-3 gap-3">
+    ${items.map(([value, title, text]) => { const on = now === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', `Answer ${mesh ? 'eight' : 'seven'} questions. We turn them into policies.`)
+  return heading('How should we protect it?', `Answer ${count(7 + !!mesh + (sandboxQuestion(group) !== ''), 'question').replace(/^\d+/, n => ({ 7: 'seven', 8: 'eight', 9: 'nine' })[n])}. We turn them into policies.`)
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -195,6 +195,7 @@ function choose() {
       ['Off', EXPLOITED.Off, 'Shows which apps have a vulnerability that’s being exploited. Blocks nothing.'],
       ['Later', EXPLOITED.Later, 'Gives you two weeks to update each image. After that, new copies of it can’t start.'],
       ['Now', EXPLOITED.Now, 'New copies can’t start as soon as we know. An app can stop working when its pod moves to another node.']], !state.overview.scanner && state.choices.exploited === 'Off')
+    + sandboxQuestion(group)
     + (state.overview.scanner ? '' : `<p class="text-sm ${state.choices.exploited === 'Off' ? 'text-slate-400' : 'text-amber-200'} -mt-4 mb-7">This needs a vulnerability scanner, which we can’t find here. ${state.choices.exploited === 'Off' ? 'Step 2 shows how to install one.' : 'Choose “Only tell me”, or install one as step 2 shows.'}</p>`)
     + (state.overview.remediator ? '' : '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems. Step 2 recognises one where it runs.</p>');
 }
@@ -739,7 +740,7 @@ async function applyPlan() {
 }
 
 // What Ask worked out under other rules is no longer true.
-const forget = () => { ask.reach = ask.refused = null; };
+const forget = () => { ask.reach = ask.refused = ask.ai = null; };
 
 const ACTIONS = {
   ...ASK_ACTIONS,
@@ -910,6 +911,7 @@ document.addEventListener('change', e => {
   const text = type !== 'radio' && type !== 'checkbox', c = state.choices;
   if (type === 'checkbox') c[name] = checked ? [...c[name], value] : c[name].filter(v => v !== value);
   else if (name === 'signer') state.signer = value;
+  else if (name === 'sandboxes') c.sandboxes = value === 'On' ? state.overview.sandboxes : [];
   else c[name] = value;
   if (name === 'network' && value === 'Off') c.trial = false;
   state.plan = null; state.error = '';
@@ -1062,7 +1064,7 @@ function render() {
   if (here) $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Kyverno off', LOCK[state.choices.lock]) + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Kyverno off', LOCK[state.choices.lock]) + (state.choices.sandboxes?.length ? row('Code from agents', 'Only in a sandbox') : '') + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words whitespace-pre-line min-w-0">${esc(state.error)}</span>

@@ -51,15 +51,16 @@ type Moved struct {
 
 // here is what this cluster has, as far as an answer can name it.
 type here struct {
-	spaces  map[string]bool // every namespace
-	ws      []Workload
-	keeper  bool
-	mesh    bool
-	scanner bool
-	lock    bool // Kubernetes can follow our rules by itself
-	doors   map[string]bool
-	noTrial error
-	now     time.Time
+	spaces    map[string]bool // every namespace
+	ws        []Workload
+	keeper    bool
+	mesh      bool
+	scanner   bool
+	sandboxes []string
+	lock      bool // Kubernetes can follow our rules by itself
+	doors     map[string]bool
+	noTrial   error
+	now       time.Time
 }
 
 // opening is one answer that names something: a namespace, an app, an address or a door.
@@ -223,6 +224,9 @@ func (c Choices) levels() []level {
 	l := []level{{"For", c.Profile}, {"Strictness", say(c.Strictness)}, {"Running apps", say(c.Runtime)}, {"Network", say(c.Network)},
 		{"Service identity", cmp.Or(mesh[c.Mesh], "Off")}, {"Images", cmp.Or(images[c.Images], "Any image")}, {"Exploited images", cmp.Or(exploited[c.Exploited], "Only tell me")},
 		{"When Kyverno is off", cmp.Or(map[string]string{LockOn: "Kubernetes refuses too"}[c.Lock], "Nothing refuses")}}
+	if len(c.Sandboxes) > 0 {
+		l = append(l, level{"Code from agents", "Only in " + strings.Join(c.Sandboxes, ", ")})
+	}
 	if c.Trial {
 		l = append(l, level{"Network rules", "Only tried out"})
 	}
@@ -255,6 +259,9 @@ func (c *Cluster) Move(ctx context.Context, r *Record, names map[string]string, 
 		return nil, err
 	}
 	h.keeper = t.Installed
+	if h.sandboxes, err = c.sandboxes(ctx); err != nil {
+		return nil, err
+	}
 	mesh, err := c.meshNow(ctx)
 	if err != nil {
 		return nil, err
@@ -344,6 +351,9 @@ func move(r *Record, h *here, names map[string]string, picked map[string]bool) (
 	}
 	if !h.lock && a.Lock == LockOn {
 		a.Lock, lost["When Kyverno is off"] = LockOff, "This needs Kubernetes 1.30 or later."
+	}
+	if a.Sandboxes = slices.DeleteFunc(slices.Clone(a.Sandboxes), func(n string) bool { return !slices.Contains(h.sandboxes, n) }); len(a.Sandboxes) == 0 && len(r.Answers.Sandboxes) > 0 {
+		lost["Code from agents"] = "This needs the RuntimeClass " + strings.Join(r.Answers.Sandboxes, " or ") + ". Install it, and open the setup again."
 	}
 	if a.Trial && h.noTrial != nil {
 		a.Trial, lost["Network rules"] = false, "They can't be tried out here: "+h.noTrial.Error()+". So they'd refuse connections as soon as you turn them on."

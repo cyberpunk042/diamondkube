@@ -2,7 +2,7 @@
 
 # Ask
 
-The button **Ask** on the home screen answers three kinds of questions.
+The button **Ask** on the home screen answers questions about your cluster.
 
 ![Before any rules: an attacker in the storefront reaches all 8 other apps, and anything outside the cluster](images/02-attacker-before.png)
 
@@ -10,7 +10,9 @@ The button **Ask** on the home screen answers three kinds of questions.
 
 **Why was it refused?** It finds what the cluster refused lately, says which rule did it, and how to fix your app. You can also paste the message you got.
 
-**In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The first two kinds of questions never need it.
+**What could your AI do?** For [apps with AI in them](ai.md): can a stranger's text make one send something private away?
+
+**In your own words.** This part is optional, and off until you choose a language model: one on your own computer, Claude, or any service with an API in the style of OpenAI. The other questions never need it.
 
 ## What may apps do?
 

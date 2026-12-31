@@ -53,7 +53,7 @@ func TestDemoCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Workloads != 8 || o.Nodes != 3 || !o.Kyverno.Ready || !o.Keeper.Ready || o.Scanner == "" || len(o.Pieces) == 0 {
+	if o.Workloads != 10 || o.Nodes != 3 || !o.Kyverno.Ready || !o.Keeper.Ready || o.Scanner == "" || len(o.Pieces) == 0 {
 		t.Errorf("%+v", o)
 	}
 	v, err := g.Vulnerabilities(ctx)
@@ -62,6 +62,13 @@ func TestDemoCluster(t *testing.T) {
 	}
 	if v.Apps[0].Name != "product-search" || v.Apps[0].Exploited == 0 {
 		t.Errorf("the app that attackers can break into isn't first: %+v", v.Apps[0])
+	}
+	ai, err := g.AIApps(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(ai.Apps, func(a guard.AIApp) bool { return a.Name == "helper" && a.Three }) || !slices.ContainsFunc(ai.Apps, func(a guard.AIApp) bool { return a.Name == "models" && len(a.Problems) == 1 }) {
+		t.Errorf("the agent that holds a password, or the open model: %+v", ai.Apps)
 	}
 	// Its address is only in a secret, so no setting shows this connection.
 	live, err := g.LiveConnections(ctx)

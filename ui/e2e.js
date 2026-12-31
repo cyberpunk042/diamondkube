@@ -267,6 +267,12 @@ async function fixes(p, { text, idle, next, shot }) {
   await p.click('[data-do=step][data-i="3"]');
   await p.check('input[name=profile][value=Production]'); await p.check('input[value=Enforce]');
   await p.check('input[name=runtime][value=Off]', { force: true });
+  // Agent Sandbox isn't here, so the page only plays that it is.
+  const agents = (on, classes) => p.evaluate(([on, classes]) => { state.overview.agents = on; state.overview.sandboxes = classes; render(); return document.querySelector('#content').innerText; }, [on, classes]);
+  ok('it only asks about code from agents if that runs here', !/code from AI agents/.test(await agents(false, [])) && /gVisor or Kata/.test(await agents(true, [])) && await p.isDisabled('input[name=sandboxes][value=On]'));
+  await agents(true, ['gvisor']); await p.check('input[name=sandboxes][value=On]');
+  ok('you can keep that code in a sandbox', await p.evaluate(() => state.choices.sandboxes.join() === 'gvisor') && /Only in a sandbox/.test(await p.innerText('#summary')) && /Answer (eight|nine) questions/.test(await p.innerText('#content')), await p.innerText('#content'));
+  await p.check('input[name=sandboxes][value=Off]'); await agents(false, []);
   await p.check('input[name=network][value=Off]'); await p.check('input[name=images][value=Off]');
   await next();
   await p.click('[data-do=fixes]'); await idle();

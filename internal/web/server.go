@@ -76,6 +76,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/why", s.api(s.why))
 	mux.HandleFunc("GET /api/reach", s.api(func(r *http.Request) (any, error) { return s.cluster.Reaches(r.Context()) }))
 	mux.HandleFunc("GET /api/reach-of", s.api(func(r *http.Request) (any, error) { return s.cluster.ReachOf(r.Context(), r.URL.Query().Get("app")) }))
+	mux.HandleFunc("GET /api/ai", s.api(func(r *http.Request) (any, error) { return s.cluster.AIApps(r.Context()) }))
 	mux.HandleFunc("GET /api/rights", s.api(func(r *http.Request) (any, error) { return s.cluster.Rights(r.Context()) }))
 	mux.HandleFunc("POST /api/rights-audit", s.within(10*time.Minute, func(r *http.Request) (any, error) {
 		v, err := s.cluster.CompareAudit(r.Context(), cappedBody(r, auditLimit))

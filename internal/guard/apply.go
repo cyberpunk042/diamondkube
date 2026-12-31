@@ -854,11 +854,14 @@ func attackPod(r Rule) map[string]any {
 }
 
 // tryPod asks the real API server, with every admission check, but stores and starts nothing.
-func (c *Cluster) tryPod(ctx context.Context, ns string, spec map[string]any) error {
+func (c *Cluster) tryPod(ctx context.Context, ns string, spec map[string]any, labels ...map[string]string) error {
 	pod := &corev1.Pod{}
 	o := map[string]any{"metadata": map[string]any{"generateName": "diamondkube-test-", "namespace": ns}, "spec": spec}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
 		return err
+	}
+	for _, l := range labels {
+		pod.Labels = l
 	}
 	_, err := c.kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 	return err
@@ -883,7 +886,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 		}
 		control := map[string]error{}
-		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil))
+		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil), sandboxedAgents(nil))
 		for _, r := range rules {
 			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID && !isLock(o) })
 			if i < 0 {
@@ -917,7 +920,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 				out = append(out, pr)
 				continue
 			}
-			err := c.tryPod(ctx, pr.Namespace, attackPod(r))
+			err := c.tryPod(ctx, pr.Namespace, attackPod(r), r.labels)
 			switch {
 			case err == nil && deny:
 				pr.Outcome, pr.Detail = "allowed", "The cluster accepted it. This rule isn't working."
@@ -932,7 +935,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 					by = ", by another rule that this breaks too"
 				}
 				pr.Outcome, pr.Detail = "blocked", "Kubernetes itself refused the pod"+by+", so that also works when Kyverno is off. Kyverno refused a Deployment with it, by the policy "+policyPrefix+r.ID+"."
-				if err := c.tryDeployment(ctx, pr.Namespace, attackPod(r)); err == nil {
+				if err := c.tryDeployment(ctx, pr.Namespace, attackPod(r), r.labels); err == nil {
 					pr.Outcome, pr.Detail = "allowed", "Kubernetes itself refused the pod, but Kyverno accepted a Deployment with it. Its rule isn't working."
 				} else if !strings.Contains(err.Error(), policyPrefix+r.ID) {
 					pr.Outcome, pr.Detail = "blocked-by-other", "Kubernetes itself refused the pod. A Deployment with it was refused too, but not by Kyverno's rule: "+shorten(err.Error())

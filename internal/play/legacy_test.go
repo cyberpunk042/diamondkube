@@ -41,7 +41,7 @@ func TestDemoOldPolicies(t *testing.T) {
 		}
 		for _, n := range x.New {
 			ids = append(ids, x.ID)
-			if n.State != "" || n.Looked != 8 || n.Unseen != "" || (x.Policy == "limit-memory") != (len(n.Refused) > 0) {
+			if n.State != "" || n.Looked != 10 || n.Unseen != "" || (x.Policy == "limit-memory") != (len(n.Refused) > 0) {
 				t.Errorf("%+v", n)
 			}
 		}
