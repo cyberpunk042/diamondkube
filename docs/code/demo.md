@@ -62,7 +62,7 @@ What the cluster holds. Every object is a nested map, as in JSON, so nothing get
 
 [`internal/play/admission.go`](../../internal/play/admission.go)
 
-What happens between a request and the store. `admit()` asks Kubernetes' own pod security levels first, and then every Kyverno policy. `judge()` evaluates one policy in CEL, the language that these policies are written in. `generate()` makes what a policy adds to each new namespace.
+What happens between a request and the store. `admit()` asks Kubernetes' own pod security levels first, and then every Kyverno policy. `judge()` evaluates one policy in CEL, the language that these policies are written in. `generate()` makes what a policy adds to each new namespace, and `mutate()` what a policy changes in a new pod.
 
 **Good to know:** like Kyverno, `podIn()` also applies a rule for pods to a Deployment that would create them. So a refusal comes when you change the Deployment, and not silently later.
 
@@ -76,7 +76,7 @@ Who may do what, from the roles and bindings that exist. The demo's own user may
 
 [`internal/play/pods.go`](../../internal/play/pods.go)
 
-What Kubernetes' controllers do. `settle()` brings everything up to now, whenever someone asks. Nothing runs in the background. A Deployment gets its pods, a new pod is ready after a second, and an update goes step by step.
+What Kubernetes' controllers do. `settle()` brings everything up to now, whenever someone asks. Nothing runs in the background. A Deployment gets its pods, a new pod is ready after a second, and an update goes step by step. A pod with a scheduling gate waits without a node, until someone takes the gate off.
 
 If a policy refuses a pod, the Deployment keeps waiting, and there's an event that says why. DiamondKube looks for exactly that.
 

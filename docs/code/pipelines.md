@@ -102,7 +102,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `tools` | 3 | cert-manager and Vault, closed. They must still hand out certificates and secrets |
 | `argo` | 4 | Argo CD, closed, must still deploy from a Git server. Then it puts back a rule of ours that somebody deleted |
 | `prometheus` | 15 and 16 | The watcher with Prometheus and Alertmanager. Once the alerts lead to a team and once to nobody, and the program must notice the difference |
-| `vulnerabilities` | 10 | Trivy finds an old image with holes that attackers use, and Kyverno refuses it. It first checks who signed the scanner that we suggest |
+| `vulnerabilities` | 15 | Trivy finds an old image with holes that attackers use, and Kyverno refuses it. New images wait for their scan, and then start. It first checks who signed the scanner that we suggest |
 | `kubescape` | 4 | The same with the other scanner that we can read |
 
 ### Larger pictures
@@ -203,7 +203,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 
 | Job | Tests in Go | In a browser |
 |---|---|---|
-| `unit` | All that need no cluster | |
+| `unit` | All that need no cluster. `TestReachIsFast` has a step of its own | |
 | `systems` | All that need no cluster | |
 | `node-tools` | `TestPublishedToolsPass` | |
 | `demo` | 21 that are made for real clusters. [`demo/pretend.sh`](../../demo/pretend.sh) lists them | `e2e`, `e2e-apps`, `e2e-ask`, `e2e-demo` |
@@ -224,7 +224,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `tools` | `TestKyvernoCommand`, `TestToolsKeepWorking` | |
 | `argo` | `TestKyvernoCommand`, `TestArgoOnTheCluster` | |
 | `prometheus` | `TestKyvernoCommand` | `e2e-watch` |
-| `vulnerabilities` | `TestKyvernoCommand`, `TestScannerCommand`, `TestExploited`, `TestScansGoOn` | `e2e-holes` |
+| `vulnerabilities` | `TestKyvernoCommand`, `TestScannerCommand`, `TestExploited`, `TestScansGoOn`, `TestScanFirstOnTheCluster` | `e2e-holes` |
 | `kubescape` | `TestKyvernoCommand`, `TestExploited` | |
 | `ask` | `TestKyvernoCommand`, `TestRightsOnTheCluster`, `TestAtRestOnTheCluster` | `e2e-ask` |
 | `nodes` | `TestKyvernoCommand`, `TestNodesComeAndGo` | |

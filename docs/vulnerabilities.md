@@ -31,6 +31,32 @@ The rule covers new pods, also when an app restarts or moves to another node. Po
 - **You can fix first and turn it on afterwards.** Scanners forget an image as soon as nobody uses it. While DiamondKube is open, it remembers what it saw, so the old image still gets on the list.
 - **If the list is missing, nothing is refused.** That way a mistake can't stop your whole cluster. The check and the watcher report it as broken.
 
+## Scan first, start later
+
+Usually a scanner looks at an image once it runs. By then, the damage may be done. With [Trivy Operator](https://github.com/aquasecurity/trivy-operator), answer "May an image start before it was scanned?" in step 3 with **Wait for the scan**:
+
+```mermaid
+flowchart LR
+    pod[New pod] --> known{Were its images scanned?}
+    known -->|yes| start[It starts at once]
+    known -->|not yet| gate[It waits. No node gets it]
+    gate --> trivy[Trivy scans its images]
+    trivy --> watcher[The watcher sees the report]
+    watcher --> bad{Does a rule refuse it now?}
+    bad -->|no| start
+    bad -->|yes| stays[It keeps waiting, and the check says so]
+```
+
+- **It takes a minute or two, once for each image.** After that, new copies start at once, also when the watcher or the scanner is down. DiamondKube remembers an image for 180 days after its last scan, in the config map `diamondkube-scanned`.
+- **You need [the watcher](watching.md#hear-about-it).** Only it lets a waiting pod start. Without it, new images never start, and the check calls that broken.
+- **Nobody else can let a pod go.** The wait is a [scheduling gate](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/), a feature of Kubernetes itself. A policy lets only the watcher take ours off, and lets the watcher change nothing else in a pod. Both hold without Kyverno too.
+- **Use it together with "Refuse at once".** A scan by itself only finds things. Just before the pod starts, the watcher adds what the scan found to the list above, and Kyverno looks at the pod once more.
+- **It sees what a service mesh adds.** Trivy Operator reads your app's own definition, where the mesh's proxy isn't. For such an image, a small pod with the name `diamondkube-scan-…` stands in, in the namespace `diamondkube`. It never starts, and goes away after the scan.
+- **You can always go back.** Undo, or the answer **Start at once**, lets every waiting pod start. An [exception](apps.md#tools-that-need-more) does that for one app, for example if your scanner can't open its image.
+- **If the list is missing, nothing waits.** As above, a mistake can't stop your whole cluster, and the check reports it as broken.
+
+With "Step by step", namespaces with an app that wasn't scanned yet are left out, because an image that your scanner can't open would never start again. Have everything scanned first, and give the scanner the password of a private registry.
+
 ## The scanner itself
 
 In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](https://nvd.nist.gov/vuln/detail/CVE-2026-33634)). So the command that DiamondKube shows names both images by their exact digest. CI checks that Trivy's makers signed its image. **Trivy Operator's own image has no signature,** so there the digest only guarantees that you get the copy we tested. The command also runs three scans at a time instead of ten, so that a small cluster can keep up, turns off what DiamondKube doesn't read, and leaves the scanner without the right to read every secret in your cluster.

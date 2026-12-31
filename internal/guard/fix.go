@@ -471,6 +471,8 @@ func writeFix(w Workload, broken []Finding, rules []Rule, e evidence) (Fix, erro
 					add(f.Rule, FixCheck, "%s becomes %s. %s Test it first. Your scanner looks at it once it runs.", ct.Image, n.Image, n.Why)
 				}
 			}
+		case scannedRule:
+			add(f.Rule, FixYours, "Nothing to change. A new copy waits until your scanner has looked at its image.")
 		case "signed-images":
 			add(f.Rule, FixYours, "Sign its image, or ask whoever builds it to.")
 		case "known-images":

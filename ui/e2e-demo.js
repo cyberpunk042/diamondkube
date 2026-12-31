@@ -56,7 +56,9 @@ async function main() {
   ok('it finds the apps', /We found 10 apps/.test(await text()), await text());
   await next(); ok('Kyverno and KubeArmor are ready', /Kyverno\s+Ready/.test(await text()) && /can block on every node/.test(await text()), await text());
   await next(); await p.check('input[name=runtime][value=Block]'); await p.check('input[name=network][value=Deny]');
+  await p.check('input[name=scanFirst][value=On]'); await shot('3-choose');
   await next(); ok('the preview blocks no app that runs now', /Nothing would be blocked/.test(await text()), await text());
+  ok('new images would wait, and it says for what', /without it, new images don’t start at all/.test(await text()), await text());
   await click('fixes');
   const take = async what => { const [d] = await Promise.all([p.waitForEvent('download'), p.click(`[data-do=${what}]`)]); await idle(); return [d.suggestedFilename(), await d.path()]; };
   const names = file => { const z = fs.readFileSync(file); let at = z.readUInt32LE(z.length - 6), out = []; for (let n = z.readUInt16LE(z.length - 12); n--; at += 46 + z.readUInt16LE(at + 28) + z.readUInt16LE(at + 30) + z.readUInt16LE(at + 32)) out.push(z.toString('utf8', at + 46, at + 46 + z.readUInt16LE(at + 28))); return out; };

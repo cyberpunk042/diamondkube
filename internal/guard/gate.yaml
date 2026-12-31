@@ -1,0 +1,42 @@
+# Only there if new images have to wait for their scan. The watcher keeps a list of the ones that were scanned,
+# and lets a waiting pod start once its images are on it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: diamondkube-scanned
+  namespace: diamondkube
+  labels: {diamondkube.io/list: scanned}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: diamondkube-release, namespace: diamondkube}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [diamondkube-scanned]
+    verbs: [update]
+  - apiGroups: [""] # stand-ins for images that only a tool puts into pods. They never start
+    resources: [pods]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: diamondkube-release, namespace: diamondkube}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: diamondkube-release}
+subjects: [{kind: ServiceAccount, name: diamondkube-watcher, namespace: diamondkube}]
+---
+# Kubernetes has no smaller right for this. The policy diamondkube-scanned-images-guard limits it to taking our own
+# gate off a pod that still waits
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: diamondkube-release}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: diamondkube-release}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: diamondkube-release}
+subjects: [{kind: ServiceAccount, name: diamondkube-watcher, namespace: diamondkube}]

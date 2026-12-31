@@ -192,12 +192,17 @@ func (c *Cluster) each(ctx context.Context, gvr schema.GroupVersionResource, f f
 
 // pages does the same, with this many objects at a time.
 func (c *Cluster) pages(ctx context.Context, gvr schema.GroupVersionResource, size int64, f func(unstructured.Unstructured)) (bool, error) {
+	return c.pagesIn(ctx, gvr, "", size, f)
+}
+
+// pagesIn is the same for one namespace. Without a name it means all of them.
+func (c *Cluster) pagesIn(ctx context.Context, gvr schema.GroupVersionResource, ns string, size int64, f func(unstructured.Unstructured)) (bool, error) {
 	if !c.serves(gvr) {
 		return false, nil
 	}
 	o := metav1.ListOptions{Limit: size}
 	for {
-		l, err := c.dyn.Resource(gvr).List(ctx, o)
+		l, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, o)
 		if err != nil {
 			return true, fmt.Errorf("list %s: %w", gvr.Resource, err)
 		}
@@ -722,7 +727,10 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 	f.Level = LevelIntermediary
 	f.say(Good, "The watcher tells you when one that's being exploited turns up.")
 
-	blocked, skips := false, []string(nil)
+	blocked, skips, waits := false, []string(nil), false
+	if _, err := v.c.each(ctx, mutatingGVR, func(o unstructured.Unstructured) { waits = waits || ours(&o) && o.GetName() == waitPolicy }); err != nil {
+		return err
+	}
 	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
 		if ours(&o) && o.GetName() == policyPrefix+exploitedRule && blocks(&o) {
 			blocked = true
@@ -752,6 +760,11 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 	default:
 		f.Level = LevelZeroTrust
 		f.say(Good, "Images with one of those can't start.")
+		if waits {
+			f.say(Good, "A new image waits until it was scanned.")
+		} else if v.c.canGate() == nil {
+			f.say(Info, "A new image already runs while its first scan is on. Step 3 can make it wait.")
+		}
 		if len(holes) > 0 {
 			f.Next = &Step{Text: "Update " + appNames(holes) + ". New copies can't start once the time you gave them is over."}
 		}

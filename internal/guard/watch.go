@@ -328,7 +328,7 @@ type Watcher struct {
 	Tell    []mail.Sender
 	Keep    Keeper
 	Daily   time.Duration // when the summary goes out, after midnight
-	// Refresh keeps the list of refused images up to date. Only the watcher in the cluster does.
+	// Refresh keeps the lists of refused and scanned images up to date, and lets pods start after their scan. Only the watcher in the cluster does.
 	Refresh bool
 	Log     func(string)
 	// Tested tells when DiamondKube last ran its own test attacks, if it can know.
@@ -383,6 +383,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 		}
 		if now.Sub(read) >= w.Read {
 			w.alerts(ctx)
+			w.release(ctx)
 			read = now
 		}
 		if n := w.notes; n.Summary.IsZero() {
@@ -461,6 +462,11 @@ func (w *Watcher) check(ctx context.Context, full bool) error {
 				v.add(Unsure, "The list of refused images can't be updated", err.Error())
 			}
 		}
+		if full && r.Answers.scansFirst() && w.Refresh {
+			if err := w.Cluster.refreshScanned(ctx); err != nil {
+				v.add(Unsure, "The list of scanned images can't be updated", err.Error())
+			}
+		}
 		return v, nil
 	}
 	v, err := look()
@@ -516,6 +522,22 @@ func (w *Watcher) alerts(ctx context.Context) {
 		return err == nil && !at.Before(from) && !at.After(to)
 	})
 	w.notes.Alerts = now
+}
+
+// release lets new pods start whose images were scanned.
+func (w *Watcher) release(ctx context.Context) {
+	if !w.Refresh {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	n, err := w.Cluster.release(ctx, w.Load)
+	if n > 0 {
+		w.Log(plural(n, "pod", "pods") + " may start now, after the scan")
+	}
+	if err != nil && !errors.Is(err, ErrChanging) && ctx.Err() == nil { // the check says what's missing
+		w.Log(err.Error())
+	}
 }
 
 // after leaves out what happened before the watcher first started. That isn't news.

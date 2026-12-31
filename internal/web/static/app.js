@@ -28,7 +28,7 @@ const state = {
   diamond: null, facet: null, holes: null, asks: false, // holes: the page with every app's known vulnerabilities
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', lock: 'On', outside: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', exploited: 'Off', scanFirst: 'Off', lock: 'On', outside: [] },
   runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
@@ -156,7 +156,7 @@ function choose() {
     ${items.map(([value, title, text]) => { const on = now === value; return `<label class="p-4 rounded-xl border cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-cyan-400 ${on ? 'bg-cyan-500/10 border-cyan-500/60' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
       <span class="flex items-center justify-between"><span class="font-semibold text-sm">${title}</span><input type="radio" name="${key}" value="${value}" ${on ? 'checked' : ''} class="accent-cyan-400 w-4 h-4 !outline-none"></span>
       <span class="block text-xs text-slate-400 mt-1">${text}</span></label>`; }).join('')}</div></fieldset>`;
-  return heading('How should we protect it?', `Answer ${count(7 + !!mesh + (sandboxQuestion(group) !== ''), 'question').replace(/^\d+/, n => ({ 7: 'seven', 8: 'eight', 9: 'nine' })[n])}. We turn them into policies.`)
+  return heading('How should we protect it?', `Answer ${count(8 + !!mesh + (sandboxQuestion(group) !== ''), 'question').replace(/^\d+/, n => ({ 8: 'eight', 9: 'nine', 10: 'ten' })[n])}. We turn them into policies.`)
     + group('profile', 'What is this cluster for?', [
       ['Dev', 'Development', '3 rules that protect the nodes. Apps still start if Kyverno is down.'],
       ['Staging', 'Staging', '6 rules. Adds no root, no extra privileges and fixed image versions.'],
@@ -195,8 +195,8 @@ function choose() {
       ['Off', EXPLOITED.Off, 'Shows which apps have a vulnerability that’s being exploited. Blocks nothing.'],
       ['Later', EXPLOITED.Later, 'Gives you two weeks to update each image. After that, new copies of it can’t start.'],
       ['Now', EXPLOITED.Now, 'New copies can’t start as soon as we know. An app can stop working when its pod moves to another node.']], !state.overview.scanner && state.choices.exploited === 'Off')
-    + sandboxQuestion(group)
     + (state.overview.scanner ? '' : `<p class="text-sm ${state.choices.exploited === 'Off' ? 'text-slate-400' : 'text-amber-200'} -mt-4 mb-7">This needs a vulnerability scanner, which we can’t find here. ${state.choices.exploited === 'Off' ? 'Step 2 shows how to install one.' : 'Choose “Only tell me”, or install one as step 2 shows.'}</p>`)
+    + scanQuestion(group) + sandboxQuestion(group)
     + (state.overview.remediator ? '' : '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems. Step 2 recognises one where it runs.</p>');
 }
 
@@ -223,6 +223,7 @@ function missing() {
   const c = state.choices;
   if (c.mesh !== 'Off' && !state.overview.mesh) return 'We can’t find Istio or Linkerd here. Under “Must services prove who they are?”, choose “Off”.';
   if (c.exploited !== 'Off' && !state.overview.scanner) return 'We can’t find a vulnerability scanner here. Under “What about images that attackers know how to break into?”, choose “Only tell me”.';
+  if (c.scanFirst === 'On' && noWait()) return `${noWait()} Under “May an image start before it was scanned?”, choose “${SCAN_FIRST.Off}”.`;
   if (c.images === 'Signed' && !c.signedPlaces.length) return 'Under “Which images may run?”, tick at least one place whose images you sign.';
   if (c.images !== 'Off' && c.signedPlaces.length && state.signer === 'key' && c.signKey.includes('PRIVATE KEY')) { c.signKey = ''; return 'That was your private key, so we removed it. It never left this page. Paste the public one, usually in cosign.pub.'; }
   if (c.images !== 'Off' && c.signedPlaces.length && !(state.signer === 'key' ? c.signKey : c.signGitHub).trim()) return state.signer === 'key' ? 'Paste your public key, so we can recognise your signature.' : 'Name the GitHub account that builds your images.';
@@ -444,8 +445,9 @@ function patchView(f) {
 const shortDay = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 // An app whose only problem still has time is no emergency.
 const waits = r => r.blocked && r.findings.filter(f => f.blocked).every(f => f.from);
-const blockedNow = () => state.plan.results.filter(r => r.blocked && !waits(r)).length;
-const status = r => waits(r) ? ['amber', `Would be blocked from ${shortDay(r.findings.filter(f => f.blocked).map(f => f.from).sort()[0])}`] : r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
+const blockedNow = () => state.plan.results.filter(r => r.blocked && !waits(r) && !onlyScan(r)).length;
+const blockedLater = () => state.plan.results.filter(r => waits(r)).length;
+const status = r => onlyScan(r) ? ['amber', 'Would wait for its scan'] : waits(r) ? ['amber', `Would be blocked from ${shortDay(r.findings.filter(f => f.blocked).map(f => f.from).sort()[0])}`] : r.blocked ? ['red', 'Would be blocked'] : r.findings.length ? ['amber', 'Report only'] : ['green', 'No problems'];
 
 // Step 4: what would happen to each app.
 function preview() {
@@ -454,7 +456,7 @@ function preview() {
   const w = p.results[state.picked];
   const fix = w && fixFor(w);
   const listed = w && state.choices.auditNamespaces.includes(w.namespace);
-  const now = blockedNow(), side = now ? chip('red', `${count(now, 'app')} would be blocked`) : p.blocked ? chip('amber', `${count(p.blocked, 'app')} would be blocked later`) : chip('green', 'Nothing would be blocked');
+  const now = blockedNow(), side = now ? chip('red', `${count(now, 'app')} would be blocked`) : blockedLater() ? chip('amber', `${count(blockedLater(), 'app')} would be blocked later`) : waitCount() ? chip('amber', waitText()) : chip('green', 'Nothing would be blocked');
   return heading('What would change?', 'We tested every app against the exact rules Kyverno will use. Nothing has changed yet.', side)
     + '<nav id="jump" aria-label="On this page" class="flex flex-wrap items-center gap-2 mb-5"></nav>' + fixBar() + trial()
     + (now ? '<p class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-sm text-rose-200">Blocked apps that are already running keep running. They would be refused the next time they are updated or a pod restarts.</p>' : '')
@@ -464,6 +466,7 @@ function preview() {
     + (state.choices.network === 'Off' ? '' : state.choices.trial ? connections() : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Network limits also apply to apps that are already running, as soon as you turn them on. We can’t see connections whose address is kept in a Secret or inside an image. ${denies() ? 'Databases and services outside the cluster are cut off too, unless you allow them below. After turning it on, we watch your apps for 40 seconds, and put everything back if one breaks. If something stops working later' : 'If something stops working'}, use Undo.</p>` + connections())
     + (state.choices.signedPlaces.length && state.choices.images !== 'Off' && state.choices.strictness !== 'Audit Only' ? '<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">Kyverno reads each signature from your registry. While it can’t reach the registry, those apps can’t start or restart.</p>' : '')
     + (state.choices.exploited === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.choices.exploited === 'Now' ? 'An image is refused as soon as your scanner finds a vulnerability in it that’s being exploited' : 'An image is refused two weeks after your scanner finds a vulnerability in it that’s being exploited'}, also at a restart. The watcher from step 7 keeps that list up to date. Without it, the list stays as it is today.</p>`)
+    + scanNotice()
     + (state.choices.mesh === 'Off' ? '' : `<p class="mb-5 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm text-amber-200">${state.overview.mesh}’s rules work at once, also on running apps. We can’t see calls whose address is kept in a Secret or inside an image. We watch your apps for 40 seconds afterwards, and put everything back if one breaks.${state.choices.trial ? ' The trial is only for the network limits, so these would be real.' : ''}</p>` + identity())
     + exceptions() + (w ? `<div class="grid md:grid-cols-12 gap-4 scroll-mt-6" id="apps" data-jump="Your apps"><div class="md:col-span-5 space-y-2.5">
       ${p.results.map((r, i) => `<button data-do="pick" data-i="${i}" aria-pressed="${i === state.picked}" class="w-full p-3.5 rounded-xl border text-left transition ${i === state.picked ? 'bg-slate-800/80 border-cyan-500/50' : 'bg-obsidian-950/60 border-slate-800 hover:border-slate-600'}">
@@ -471,7 +474,7 @@ function preview() {
         <span class="block text-xs text-slate-400 mt-1">${esc(r.namespace)} · ${esc(r.kind)}</span></button>`).join('')}</div>
     <div class="md:col-span-7 panel p-5"><h3 class="font-mono font-bold break-all">${esc(w.name)}</h3>
       <div>${w.findings.map(f => { const r = rule(f.rule); return `<div class="py-4 border-b border-slate-800 last:border-0"><div class="flex flex-wrap items-center justify-between gap-2">
-        <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked ? f.from ? chip('amber', `Blocks from ${shortDay(f.from)}`) : chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
+        <h4 class="font-semibold text-sm">${esc(r.title)}</h4>${f.blocked && f.rule === 'scanned-images' ? chip('amber', 'Waits') : f.blocked ? f.from ? chip('amber', `Blocks from ${shortDay(f.from)}`) : chip('red', 'Blocks') : chip('amber', 'Reports')}</div>
         <p class="text-sm text-slate-400 mt-1">${esc(r.why)}</p>${f.detail ? `<p class="text-sm text-slate-200 mt-2 break-words">${esc(f.detail)}</p>` : ''}<p class="text-sm text-emerald-300 mt-2 break-words ${fix ? 'hidden' : ''}"><span class="font-semibold">Fix:</span> ${esc(r.fix)}</p>${fix ? fix.changes.filter(c => c.rule === f.rule).map(fixLine).join('') : ''}${askException(w, f)}</div>`; }).join('') || `<p class="text-sm text-slate-400 mt-3">${w.allowed?.length ? 'This app meets every other rule you chose.' : 'This app meets every rule you chose.'}</p>`}</div>${allowed(w)}
       ${fix ? patchView(fix) : ''}${running(w)}${networking(w)}
       ${(state.choices.strictness !== 'Audit Only' || state.choices.runtime === 'Block' || state.choices.network !== 'Off') && (listed || w.blocked || state.choices.network !== 'Off' || w.runtime?.some(g => g.mode === 'Block')) ? `<button data-do="audit" data-ns="${esc(w.namespace)}" class="btn-soft mt-4">${listed ? `Follow the normal rules in ${esc(w.namespace)}` : `Only report in ${esc(w.namespace)} for now`}</button>` : ''}
@@ -485,7 +488,7 @@ function apply() {
   const done = state.applied === p.digest;
   const color = { ok: 'text-emerald-400', error: 'text-rose-300', info: 'text-slate-300' };
   return heading(done ? 'Your rules are on' : 'Ready to turn it on?', done ? 'Kyverno now checks every new or changed pod outside system namespaces.' + (state.choices.runtime === 'Off' ? '' : ` ${state.overview.keeperName} starts within seconds.`) + (state.choices.network === 'Off' ? '' : ' The network limits are on too.') + (state.choices.mesh === 'Off' ? '' : ' So are Istio’s rules.')
-      : blockedNow() ? `${count(blockedNow(), 'app')} would be blocked the next time a pod starts.` : p.blocked ? `${count(p.blocked, 'app')} would be blocked later. The preview shows from which day.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
+      : blockedNow() ? `${count(blockedNow(), 'app')} would be blocked the next time a pod starts.` : blockedLater() ? `${count(blockedLater(), 'app')} would be blocked later. The preview shows from which day.` : waitCount() ? `${waitText()} the next time a pod starts.` : 'No current app would be blocked.', done ? chip('green', 'On') : '')
     + `<div class="flex flex-wrap gap-3 mb-5">${done ? '' : '<button data-do="apply" class="btn-main">Turn on these rules</button>'}
       ${state.canUndo ? '<button data-do="undo" class="btn-risk">Undo</button>' : ''}<button data-do="yaml" class="btn-soft">View YAML</button></div>
     <div role="progressbar" aria-label="Progress" aria-valuenow="${state.percent}" class="w-full h-2 bg-slate-800 rounded-full overflow-hidden mb-4"><div class="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all" style="width:${state.percent}%"></div></div>
@@ -550,13 +553,13 @@ function tally() {
 function finish() {
   const p = state.plan, t = tally(), on = p && state.applied === p.digest;
   if (!on) return heading('Nothing is turned on yet', 'Go back to step 5 to turn on your rules. Then this page shows your report.');
-  const todo = p.results.filter(r => r.findings.length);
+  const todo = p.results.filter(r => r.findings.some(f => f.rule !== 'scanned-images'));
   return heading('Your security report', `${state.overview.context}, ${new Date().toLocaleString()}`, '<button data-do="report" class="btn-soft">Download report</button>')
     + `<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
       ${tile('Test attacks stopped', t.run ? `${t.stopped} of ${t.tested}` : 'Not run', t.run ? `${t.untested} couldn’t be tested` : 'Go back to step 6', !t.run || t.open ? 'text-amber-400' : 'text-emerald-400')}
       ${tile('Apps with no problems', `${p.clean} of ${p.results.length}`, 'For the rules you chose')}
-      ${tile('Apps to fix', todo.length, p.blocked ? `${p.blocked} would be blocked${blockedNow() < p.blocked ? ', now or later' : ''}` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
-      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Service identity: ${MESH[state.choices.mesh].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}. Exploited: ${EXPLOITED[state.choices.exploited].toLowerCase()}`)}</div>
+      ${tile('Apps to fix', todo.length, blockedNow() + blockedLater() ? `${blockedNow() + blockedLater()} would be blocked${blockedLater() ? ', now or later' : ''}` : waitCount() ? `${waitCount()} would wait for a scan` : 'None blocked', todo.length ? 'text-amber-400' : 'text-emerald-400')}
+      ${tile('Rules on', p.rules.length, `${STRICT[state.choices.strictness]}. Running apps: ${state.choices.runtime.toLowerCase()}. Network: ${NETWORK[state.choices.network].toLowerCase()}. Service identity: ${MESH[state.choices.mesh].toLowerCase()}. Images: ${IMAGES[state.choices.images].toLowerCase()}. Exploited: ${EXPLOITED[state.choices.exploited].toLowerCase()}. New images: ${SCAN_FIRST[state.choices.scanFirst].toLowerCase()}`)}</div>
     ${keepIt()}
     <div class="panel divide-y divide-slate-800"><h3 class="label px-4 py-3">What to fix next</h3>
       ${todo.length ? '<div class="px-4 py-3 flex flex-wrap items-center justify-between gap-3"><p class="text-sm text-slate-300">The wizard can write most of this for you.</p><button data-do="step" data-i="4" class="btn-soft !py-1.5">Go to the fixes</button></div>' : ''}
@@ -635,12 +638,12 @@ function exportIt() {
           : `<button data-do="exportNow" class="btn-main mt-4">Write ${count(todo.length, 'file', 'files')}</button><p class="text-xs text-slate-400 mt-2 break-words">To ${esc(x.path)}</p>`}`}</div>`;
 }
 
-const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'App' ? [...state.plan.network.some(n => !n.apps?.length) ? ['connections inside some namespaces'] : [], 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures'], ...state.overview?.scanner ? ['vulnerabilities that your scanner doesn’t know, or in images it can’t open'] : ['known vulnerabilities in your images'], ...state.choices.exploited === 'Off' ? [] : ['a new image, until your scanner has looked at it']];
+const uncovered = () => [...state.choices.runtime === 'Off' ? ['what happens inside running apps'] : state.choices.runtime === 'Watch' ? ['blocking anything inside running apps'] : ['attacks inside running apps that aren’t on our list'], ...state.choices.network === 'Off' ? ['connections between apps'] : state.choices.network === 'Cloud' ? ['connections between apps, other than to the cloud’s credentials'] : state.choices.network === 'App' ? [...state.plan.network.some(n => !n.apps?.length) ? ['connections inside some namespaces'] : [], 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : state.choices.network === 'Deny' ? ['connections inside a namespace', 'connections of the cluster’s own namespaces', 'data hidden in name lookups'] : ['connections inside a namespace, or out to the internet'], ...state.choices.mesh === 'Off' ? ['who a caller really is'] : state.choices.mesh === 'Encrypt' ? ['which service may call which'] : ['calls between apps of one namespace'], ...state.choices.images === 'Off' ? ['who made your images'] : [state.choices.signedPlaces.length ? 'signatures of images you didn’t mark as yours' : 'image signatures'], ...state.overview?.scanner ? ['vulnerabilities that your scanner doesn’t know, or in images it can’t open'] : ['known vulnerabilities in your images'], ...state.choices.exploited === 'Off' || state.choices.scanFirst === 'On' ? [] : ['a new image, until your scanner has looked at it']];
 
 // The report of step 7 as a file.
 function reportText() {
   const p = state.plan, t = tally();
-  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}\n- Exploited vulnerabilities: ${EXPLOITED[state.choices.exploited]}\n`
+  return `# Security report: ${state.overview.context}\n\n${new Date().toISOString()}\n\n- Profile: ${state.choices.profile}\n- Strictness: ${STRICT[state.choices.strictness]}\n- Rules on: ${p.rules.length}\n- Running apps: ${state.choices.runtime}\n- Network: ${NETWORK[state.choices.network]}\n- Service identity: ${MESH[state.choices.mesh]}\n- Images: ${IMAGES[state.choices.images]}\n- Exploited vulnerabilities: ${EXPLOITED[state.choices.exploited]}\n- New images: ${SCAN_FIRST[state.choices.scanFirst]}\n`
     + `- Test attacks stopped: ${t.run ? `${t.stopped} of ${t.tested} (${t.untested} couldn’t be tested)` : 'not run'}\n\n## Test attacks\n\n${(state.proof || []).map(a => `- ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n') || 'Not run.'}\n`
     + (state.networkProof?.length ? `\n## Test connections\n\n${state.networkProof.map(a => `- ${a.namespace}${a.app ? '/' + a.app : ''}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
     + (state.runtimeProof?.length ? `\n## Test attacks inside running apps\n\n${state.runtimeProof.map(a => `- ${a.namespace}/${a.app}, ${a.name}: ${OUTCOME[a.outcome][1]}`).join('\n')}\n` : '')
@@ -680,6 +683,7 @@ function useAnswers() {
   state.choices = Object.assign(structuredClone(FIRST_CHOICES), state.file.answers);
   state.choices.mesh ||= 'Off';
   state.choices.exploited ||= 'Off';
+  state.choices.scanFirst ||= 'Off';
   state.choices.lock ||= 'Off';
   state.signer = state.choices.signGitHub ? 'github' : 'key';
 }
@@ -1065,7 +1069,7 @@ function render() {
   if (here) $('steps').scrollLeft = here.offsetLeft - $('steps').offsetLeft - 16;
   const row = (k, v) => `<div class="flex justify-between gap-2"><dt class="text-slate-400">${k}</dt><dd class="text-slate-200">${esc(v)}</dd></div>`;
   $('summary').innerHTML = row('For', state.choices.profile) + row('Strictness', STRICT[state.choices.strictness])
-    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('Kyverno off', LOCK[state.choices.lock]) + (state.choices.sandboxes?.length ? row('Code from agents', 'Only in a sandbox') : '') + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
+    + row('Running apps', state.choices.runtime) + row('Network', NETWORK[state.choices.network]) + row('Identity', MESH[state.choices.mesh]) + row('Images', IMAGES[state.choices.images]) + row('Exploited', EXPLOITED[state.choices.exploited]) + row('New images', SCAN_FIRST[state.choices.scanFirst]) + row('Kyverno off', LOCK[state.choices.lock]) + (state.choices.sandboxes?.length ? row('Code from agents', 'Only in a sandbox') : '') + row('Rules', state.applied && state.applied === state.plan?.digest ? 'On' : state.applied ? 'On, with changes waiting' : 'Not applied here');
   const o = state.overview || state.diamond;
   $('cluster').textContent = o ? `${o.context} · ${o.version}` : 'Connecting…';
   const problem = state.error && `<div role="alert" class="mb-5 p-4 rounded-xl bg-rose-500/10 border border-rose-500/40 text-sm text-rose-200 flex flex-wrap items-center justify-between gap-3"><span class="break-words whitespace-pre-line min-w-0">${esc(state.error)}</span>

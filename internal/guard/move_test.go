@@ -119,6 +119,7 @@ func TestEveryAnswerMoves(t *testing.T) {
 	// Shown together with the places that have to be signed.
 	with := map[string]string{"SignKey": "SignedPlaces", "SignGitHub": "SignedPlaces"}
 	full := movable().Answers
+	full.ScanFirst = ScanFirstOn
 	full.Images, full.SignedPlaces, full.SignGitHub = ImagesKnown, []string{"ghcr.io/acme/"}, "acme/shop"
 	full.Sandboxes = []string{"gvisor"}
 	shown := func(c Choices) (s string) {

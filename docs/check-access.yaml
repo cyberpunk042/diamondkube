@@ -35,7 +35,7 @@ rules:
     resources: [networkpolicies, ingresses, ingressclasses]
     verbs: [get, list]
   - apiGroups: [policies.kyverno.io]
-    resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
+    resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, mutatingpolicies, policyexceptions]
     verbs: [get, list]
   - apiGroups: [admissionregistration.k8s.io] # the rules that Kubernetes itself follows
     resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]

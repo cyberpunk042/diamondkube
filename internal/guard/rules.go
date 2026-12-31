@@ -31,6 +31,10 @@ type Rule struct {
 	adjust func(policy *unstructured.Unstructured, action string)
 	// debug also covers containers added to a running pod
 	debug bool
+	// skip has namespaces where the rule doesn't hold, besides those of the system
+	skip []string
+	// own leaves out what a mesh adds to a pod, because the preview can't judge it
+	own bool
 	// labels are what makes the rule look at a pod, if it doesn't look at every one
 	labels map[string]string
 }

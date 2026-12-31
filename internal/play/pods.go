@@ -46,7 +46,8 @@ func (c *Cluster) settle(now time.Time) {
 	}
 	for _, p := range c.all("/pods") {
 		at0, err := time.Parse(time.RFC3339, text(p, "metadata", "creationTimestamp"))
-		if text(p, "status", "phase") == "Pending" && (err != nil || now.Sub(at0) >= startsIn) {
+		if text(p, "status", "phase") == "Pending" && len(list(at(p, "spec", "schedulingGates"))) == 0 && (err != nil || now.Sub(at0) >= startsIn) {
+			c.toNode(p)
 			c.start(p, now)
 		}
 		c.probe(p, now)
@@ -276,7 +277,12 @@ func (c *Cluster) launch(owner object, name, node string, now time.Time) bool {
 	}
 	pods := kindNamed("Pod")
 	fill(p, pods)
-	if err := c.admit(asked{kind: pods, ns: text(owner, "metadata", "namespace")}, p, nil); err != nil {
+	a := asked{kind: pods, ns: text(owner, "metadata", "namespace")}
+	err := c.mutate(a, p)
+	if err == nil {
+		err = c.admit(a, p, nil)
+	}
+	if err != nil {
 		if old := c.refused[place(owner)]; old.said != err.Error() || now.Sub(old.at) >= retry {
 			c.refused[place(owner)] = refusal{err.Error(), now}
 			c.keep(kindNamed("Event"), object{"apiVersion": "v1", "kind": "Event", "type": "Warning", "reason": "FailedCreate", "message": "Error creating: " + err.Error(), "count": int64(1),
@@ -299,12 +305,24 @@ func first(l []any) any {
 	return l[0]
 }
 
-// newPod gives a pod its place. It starts a moment later.
+// newPod gives a pod its place. It starts a moment later. With a scheduling gate, both wait until that's gone.
 func (c *Cluster) newPod(p object) {
 	s := p["spec"].(object)
 	if s["serviceAccountName"] == nil {
 		s["serviceAccountName"] = "default"
 	}
+	if len(list(s["schedulingGates"])) == 0 {
+		c.toNode(p)
+	}
+	set(p, "Pending", "status", "phase")
+	if p["metadata"].(object)["resourceVersion"] == nil {
+		c.keep(kindNamed("Pod"), p)
+	}
+}
+
+// toNode finds a node for a pod that has none yet.
+func (c *Cluster) toNode(p object) {
+	s := p["spec"].(object)
 	if nodes := c.all("/nodes"); text(s, "nodeName") == "" && len(nodes) > 0 {
 		// The one that has the fewest pods of this app, so that losing one hurts least
 		has := map[string]int{}
@@ -321,10 +339,6 @@ func (c *Cluster) newPod(p object) {
 			names[i] = text(n, "metadata", "name")
 		}
 		s["nodeName"] = slices.MinFunc(names, func(a, b string) int { return has[a] - has[b] })
-	}
-	set(p, "Pending", "status", "phase")
-	if p["metadata"].(object)["resourceVersion"] == nil {
-		c.keep(kindNamed("Pod"), p)
 	}
 }
 

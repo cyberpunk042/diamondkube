@@ -46,7 +46,15 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 ### Images and vulnerabilities
 
 - A signature shows who built an image, not that it's safe.
-- **A brand-new image isn't scanned before it starts.** Your scanner looks at it once it runs. If it has a vulnerability that attackers use, that copy keeps running, and only later ones are refused.
+- **A brand-new image isn't scanned before it starts, unless you ask for that.** Your scanner looks at it once it runs. If it has a vulnerability that attackers use, that copy keeps running, and only later ones are refused. With Trivy Operator, [new images can wait](vulnerabilities.md#scan-first-start-later). Kubescape can't look at an image before it runs.
+- When new images wait:
+  - A name with a version can get new content later. Only an image named by its digest is certain to be the one that was scanned.
+  - DiamondKube believes the scanner's reports. Whoever may write `VulnerabilityReport` objects in a namespace can claim that an image was scanned. Give that right only to the scanner.
+  - A pod that names its own node can't wait, because Kubernetes doesn't allow it. It's refused until its image was scanned. That includes `kubectl debug node/…`.
+  - Containers that someone adds to a running pod with `kubectl debug` aren't checked for a scan. The other rules still hold for them.
+  - An app that stops its old copy before it starts the new one, such as a StatefulSet with one copy, is away for as long as the scan takes.
+  - An image that the scanner can't open never starts. After 15 minutes, the check says which one.
+  - Our own network tests use one small image, by its exact digest. That one counts as scanned from the start.
 - A vulnerability that isn't on the US government's list may still be used by attackers. The scanner can also miss some, for example in programs that were built from source.
 - Being on the list doesn't mean that your app is open to it. The affected part may not be in use. Then make an exception.
 - DiamondKube reads Trivy Operator's and Kubescape's results, not those of other scanners.
@@ -87,6 +95,8 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 ### Istio
 
+- Without sidecars, Istio keeps the tunnel between two pods open for five minutes after its last use, and sends new calls through it. A network rule only stops new tunnels. So a connection that you close there can go on until one of the two pods restarts, or until they haven't talked for five minutes. Istio's own rules count at once.
+- With sidecars, Istio only encrypts calls that go through a Service. An app that calls a pod by its address is refused once only encrypted calls are let in. The picture of an attack still shows that way as open, because an attacker can take the other one.
 - Istio's rules cover TCP. New namespaces don't get them by themselves, so run the wizard again. The check warns about new callers, and about apps that left the mesh.
 - The wizard doesn't read Istio's sidecar settings (`Sidecar`, `DestinationRule`). One that turns encryption off for a caller would cut that caller off.
 

@@ -1,0 +1,302 @@
+package guard
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/cyberpunk042/diamondkube/internal/play"
+)
+
+// pretend starts a pretend cluster, and connects to it as its admin and as the watcher.
+func pretend(t *testing.T) (admin, watcher *Cluster) {
+	t.Helper()
+	p, err := play.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(p)
+	t.Cleanup(s.Close)
+	as := func(name, user string) *Cluster {
+		file := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(file, []byte(strings.Replace(string(play.Kubeconfig(s.URL)), "token: demo", "token: demo"+user, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Connect(file, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	return as("admin", ""), as("watcher", `, as: "`+watcherUser+`"`)
+}
+
+// report writes what Trivy Operator writes after a scan without findings.
+func report(t *testing.T, c *Cluster, ns, name, server, repository, tag string) {
+	t.Helper()
+	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": trivyGVR.GroupVersion().String(), "kind": "VulnerabilityReport",
+		"metadata": map[string]any{"name": name, "namespace": ns}, "report": map[string]any{
+			"updateTimestamp": time.Now().UTC().Format(time.RFC3339), "scanner": map[string]any{"name": "Trivy", "version": "0.77.0"},
+			"registry": map[string]any{"server": server}, "artifact": map[string]any{"repository": repository, "tag": tag}, "vulnerabilities": []any{}}}}
+	if _, err := c.dyn.Resource(trivyGVR).Namespace(ns).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A new image waits, the scan comes, and only the watcher lets it go.
+func TestScanFirst(t *testing.T) {
+	t.Parallel()
+	c, w := pretend(t)
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
+	t.Cleanup(stop)
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := Choices{Profile: Dev, Strictness: Enforce, Network: NetworkSeparate, Exploited: ExploitedNow, ScanFirst: ScanFirstOn}
+	f, err := c.Facts(ctx, ws, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := BuildPlan(ws, ch, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range p.Results { // the demo's scanner has seen some of its apps
+		waits := slices.ContainsFunc(r.Findings, func(f Finding) bool {
+			return f.Rule == scannedRule && strings.Contains(f.Detail, "A new copy waits until it is.")
+		})
+		if r.Name == "product-search" && waits || r.Namespace == "trivy-system" && waits || r.Name == "models" && !waits {
+			t.Errorf("%s waits: %v, %+v", r.Name, waits, r.Findings)
+		}
+	}
+	before, r, err := c.Apply(ctx, ch, p.Digest, func(Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.gateHolds()(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "trivy-system"}}) || !r.gateHolds()(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "catalog"}}) || (&Record{}).gateHolds()(&corev1.Pod{}) {
+		t.Error("the watcher doesn't know where pods wait")
+	}
+	load := func(context.Context) (*Record, error) { return r, nil }
+
+	l, err := c.Prove(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(l, func(x Proof) bool { return x.Rule == scannedRule }); i < 0 || l[i].Outcome != "blocked" || !strings.Contains(l[i].Detail, "no node gets it") {
+		t.Errorf("%+v", l)
+	}
+
+	said := func(level, title string) bool {
+		t.Helper()
+		v, err := c.Review(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(v.Notices, func(x Notice) bool { return x.Level == level && strings.Contains(x.Title, title) })
+	}
+	if !said(Broken, "New images can't start") { // nobody started the watcher
+		t.Error("the check doesn't say that the watcher is missing")
+	}
+
+	parts, err := watcherParts("", "", WatcherWish{}) // its rights, without the program
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range parts {
+		if strings.Contains(o.GetKind(), "Role") {
+			if err := c.write(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if l, err = c.ProveNetwork(ctx); err != nil || len(l) == 0 {
+		t.Errorf("our own test pod waits too, and nobody lets it go: %v", err)
+	}
+
+	const space = "catalog"
+	pods := c.kube.CoreV1().Pods(space)
+	start := func(name string, owner *metav1.OwnerReference, images ...string) {
+		t.Helper()
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}}
+		if owner != nil {
+			p.OwnerReferences = []metav1.OwnerReference{*owner}
+		}
+		for i, image := range images {
+			p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: fmt.Sprint("c", i), Image: image})
+		}
+		if _, err := pods.Create(ctx, p, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func(name string) bool {
+		t.Helper()
+		p, err := pods.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gateOf(p) >= 0
+	}
+	release := func(want int) {
+		t.Helper()
+		if n, err := w.release(ctx, load); err != nil || n != want {
+			t.Fatalf("%d pods may start, not %d: %v", n, want, err)
+		}
+	}
+
+	const known = "ghcr.io/example-shop/product-search:2.3.1"
+	start("fresh", nil, "registry.example.com/fresh:1")
+	release(0)
+	if !waits("fresh") {
+		t.Fatal("it doesn't wait for its scan")
+	}
+	remove := []byte(`[{"op":"remove","path":"/spec/schedulingGates"}]`)
+	if _, err := pods.Patch(ctx, "fresh", types.JSONPatchType, remove, metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "Only DiamondKube's watcher") {
+		t.Errorf("anyone can let it start: %v", err)
+	}
+	swap := []byte(`[{"op":"replace","path":"/spec/containers/0/image","value":"evil"}]`)
+	if _, err := w.kube.CoreV1().Pods(space).Patch(ctx, "fresh", types.JSONPatchType, swap, metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "may only take the gate") {
+		t.Errorf("the watcher can do more than let it start: %v", err)
+	}
+	report(t, c, space, "pod-fresh", "registry.example.com", "fresh", "1")
+	release(1)
+	if waits("fresh") {
+		t.Error("it still waits after its scan")
+	}
+	start("again", nil, "registry.example.com/fresh:1")
+	if waits("again") {
+		t.Error("an image that was scanned waits again")
+	}
+
+	// The scan finds that attackers know how to break into it. The rule against those has the last word.
+	if _, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "holed"}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "a", Image: known}}}}, metav1.CreateOptions{}); err == nil {
+		t.Error("an exploited image may exist")
+	}
+
+	// A mesh puts its proxy into the pod, but not into the app's own definition. So the scanner never sees it there.
+	rs, err := c.kube.AppsV1().ReplicaSets(space).List(ctx, metav1.ListOptions{})
+	if err != nil || len(rs.Items) == 0 {
+		t.Fatal(err)
+	}
+	own, yes := rs.Items[0], true
+	report(t, c, space, "own", "registry.example.com", "own", "1")
+	own.Spec.Template.Spec.Containers[0].Image = "registry.example.com/own:1"
+	if _, err := c.kube.AppsV1().ReplicaSets(space).Update(ctx, &own, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	start("meshed", &metav1.OwnerReference{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: own.Name, UID: "1", Controller: &yes}, "registry.example.com/own:1", "registry.example.com/proxy:1")
+	stands := func() []corev1.Pod {
+		t.Helper()
+		l, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: standInLabel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Items
+	}
+	release(0)
+	release(0)
+	if l := stands(); len(l) != 1 || l[0].Spec.Containers[0].Image != "registry.example.com/proxy:1" || len(l[0].Spec.SchedulingGates) != 1 {
+		t.Fatalf("%+v", l)
+	}
+	report(t, c, WatcherSpace, "pod-stand-in", "registry.example.com", "proxy", "1")
+	release(1)
+	if l := stands(); waits("meshed") || len(l) != 0 {
+		t.Errorf("it still waits, or the pod that stood in is still there: %+v", l)
+	}
+
+	// Its registry needs a password that the scanner doesn't have. An exception also lets go what already waits.
+	start("private", nil, "registry.example.com/private:1")
+	release(0)
+	ch.Exceptions = []Exception{{Namespace: space, Account: "default", Images: []string{"registry.example.com/private"}, Rules: []string{scannedRule}, Why: "The scanner has no password for it."}}
+	if ws, err = c.Workloads(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = c.Facts(ctx, ws, ch); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = BuildPlan(ws, ch, f); err != nil {
+		t.Fatal(err)
+	}
+	if _, r, err = c.Apply(ctx, ch, p.Digest, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	release(1)
+	if waits("private") {
+		t.Error("an exception doesn't let it go")
+	}
+
+	// Without the list, everything starts, and the check says so.
+	if err := c.removeScanned(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start("blind", nil, "registry.example.com/blind:1")
+	if waits("blind") || !said(Broken, "New images start without a scan") {
+		t.Error("a missing list isn't reported, or stops everything")
+	}
+	if err := c.saveScanned(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Undo lets go what still waits, and takes the watcher's right back.
+	start("last", nil, "registry.example.com/last:1")
+	if !waits("last") {
+		t.Error("it doesn't wait")
+	}
+	if err := c.Restore(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	if waits("last") {
+		t.Error("after Undo, it would wait forever")
+	}
+	if _, err := c.kube.RbacV1().ClusterRoleBindings().Get(ctx, releaseRole, metav1.GetOptions{}); err == nil {
+		t.Error("the watcher keeps its right")
+	}
+}
+
+// The list keeps what's gone for a while, and stays small enough for a config map.
+func TestScannedList(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+	old := []scannedImage{{Image: "docker.io/library/old:1", Seen: now.Add(-day)}, {Image: "docker.io/library/ancient:1", Seen: now.Add(-forgetAfter)}}
+	s := &scans{by: map[string]*scan{}}
+	s.add(&scan{image: "docker.io/library/nginx:1.29", digest: digest, at: now})
+	l := withScans(old, s, now)
+	for image, want := range map[string]bool{"nginx:1.29": true, "docker.io/library/nginx:1.29": true, "nginx@" + digest: true, "nginx:1.28@" + digest: true,
+		"old:1": true, proberImage: true, "ancient:1": false, "nginx": false, "nginx:1.2": false, "": false, "nginx:1.29@sha256:" + strings.Repeat("2", 64): false} {
+		if got := wasScanned(l, image); got != want {
+			t.Errorf("%q was scanned: %v", image, got)
+		}
+	}
+	d, err := scannedData(l, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"nginx:1.29", "docker.io/library/nginx:1.29", digest, "old:1"} {
+		if !strings.Contains(d[scannedKey], "\n"+line+"\n") {
+			t.Errorf("%s isn't on a line of its own in %s", line, d[scannedKey])
+		}
+	}
+	if d, err := scannedData(nil, now); err != nil || !strings.Contains(d[scannedKey], strings.Split(proberImage, "@")[1]) || strings.Count(d[scannedKey], "sha256:") != 1 {
+		t.Errorf("our own test image, and only that, is on every list: %q, %v", d[scannedKey], err)
+	}
+	many := make([]scannedImage, 9000)
+	for i := range many {
+		many[i] = scannedImage{Image: fmt.Sprintf("registry.example.com/some/longer/name/app-%d:1.%d", i, i), Digest: digest, Seen: now}
+	}
+	if d, err = scannedData(many, now); err != nil || len(d[scannedKey])+len(d[imagesKey]) >= maxListSize || len(d[scannedKey]) < maxListSize/5 {
+		t.Errorf("%d and %d bytes, %v", len(d[scannedKey]), len(d[imagesKey]), err)
+	}
+}

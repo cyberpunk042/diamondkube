@@ -36,6 +36,7 @@ type asked struct {
 	kind
 	ns, name, sub string
 	dry           bool
+	who           string // the account that asks. Empty means whoever tries the demo
 }
 
 // ServeHTTP answers like the Kubernetes API server.
@@ -44,6 +45,7 @@ func (c *Cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.settle(c.now())
 	a, found := c.route(parts, r)
+	a.who = r.Header.Get("Impersonate-User")
 	no := c.mayNot(a, found, r)
 	if found && a.sub == "exec" && no == nil {
 		c.mu.Unlock()
@@ -308,6 +310,9 @@ func (c *Cluster) create(a asked, o object) (any, int, error) {
 	}
 	o["apiVersion"], o["kind"] = a.apiVersion(), a.Kind
 	fill(o, a.kind)
+	if err := c.mutate(a, o); err != nil {
+		return nil, 0, err
+	}
 	if err := c.admit(a, o, nil); err != nil {
 		return nil, 0, err
 	}

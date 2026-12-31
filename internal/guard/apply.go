@@ -60,13 +60,13 @@ func (c *Cluster) managed(ctx context.Context) (Snapshot, error) {
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, identityGVR, addressGVR, admitGVR, serverGVR, routeGVR, ingressGVR, lockBindGVR, lockGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, guardGVR, tracingGVR, networkGVR, ciliumGVR, ciliumWideGVR, stagedGVR, calicoGVR, calicoStagedGVR, encryptGVR, accessGVR, identityGVR, addressGVR, admitGVR, serverGVR, routeGVR, ingressGVR, lockBindGVR, lockGVR, mutatingGVR} {
 		if !c.serves(gvr) {
 			continue
 		}
 		l, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
-		if (gvr == lockGVR || gvr == lockBindGVR) && apierrors.IsForbidden(err) {
-			continue // an account for the check from before these existed. See lockReadable
+		if (gvr == lockGVR || gvr == lockBindGVR || gvr == mutatingGVR) && apierrors.IsForbidden(err) {
+			continue // an account for the check from before these existed. See readable
 		}
 		if err != nil {
 			return nil, err
@@ -145,6 +145,11 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if p.Choices.refusesExploited() && c.scanner() == "" {
 		return nil, nil, errNoScanner
 	}
+	if p.Choices.scansFirst() {
+		if err := c.canGate(); err != nil {
+			return nil, nil, err
+		}
+	}
 	if p.Choices.Runtime != RuntimeOff {
 		k, t, err := c.keeper(ctx)
 		if err != nil {
@@ -194,6 +199,13 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 			return nil, nil, fmt.Errorf("write the list of refused images: %w", err)
 		}
 		emit(Event{"info", fmt.Sprintf("Wrote the list of refused images. It has %s so far.", plural(len(p.refused), "image", "images")), 10})
+	}
+
+	if p.Choices.scansFirst() {
+		if err := c.saveScanned(ctx, p.scanned); err != nil {
+			return nil, nil, fmt.Errorf("write the list of scanned images: %w", err)
+		}
+		emit(Event{"info", fmt.Sprintf("Wrote the list of scanned images. It has %s so far.", plural(len(p.scanned), "image", "images")), 10})
 	}
 
 	// Temporary rules can be left over from a change that was interrupted.
@@ -292,6 +304,12 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		if err := c.gatewayTook(ctx, p.policies); err != nil {
 			return fail(err)
 		}
+	}
+	if err := c.settleGate(ctx, before, p.policies); err != nil {
+		return fail(err)
+	}
+	if hasGate(p.policies) {
+		emit(Event{"info", "New images wait for their scan from now on. The watcher lets them start afterwards, so it has to run. You can start it in the last step.", 79})
 	}
 	silent, err := c.routesTaken(ctx, p.policies)
 	if err != nil {
@@ -443,7 +461,7 @@ func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured
 			continue // it only looks at what's there, so no pod is sent to it
 		}
 		// For the policies about running apps, see waitKept.
-		if k := p.GetKind(); k == "ValidatingPolicy" || k == "NamespacedValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" {
+		if k := p.GetKind(); k == "ValidatingPolicy" || k == "NamespacedValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" || k == "MutatingPolicy" {
 			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
 			if k == "NamespacedValidatingPolicy" {
 				want[p.GetName()] = anyFailure // another namespace can have one with this name
@@ -483,7 +501,7 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		return "", nil
 	}
 	ready := map[string]bool{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, newGVR("NamespacedValidatingPolicy"), imagePolicyGVR, generatingGVR} {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, newGVR("NamespacedValidatingPolicy"), imagePolicyGVR, generatingGVR, mutatingGVR} {
 		if _, err := c.each(ctx, gvr, func(o unstructured.Unstructured) {
 			if ours(&o) || o.GetLabels()[rewrite.Label] != "" {
 				yes, _, _ := unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
@@ -494,32 +512,44 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 			return "", err
 		}
 	}
+	inForce := map[string]map[string]bool{}
+	add := func(w admissionv1.WebhookClientConfig, on *admissionv1.FailurePolicyType) {
+		at := hookPath(w)
+		kinds := []string{"/vpol/", "/nvpol/", "/ivpol/", "/gpol/", "/mpol/"}
+		// A webhook with no FailurePolicy (the field is optional) has no
+		// behaviour to match against, so the policy is not counted as in
+		// force: waitReady keeps waiting, and apply fails safe instead of
+		// panicking on the nil pointer.
+		if on == nil || !slices.ContainsFunc(kinds, func(k string) bool { return strings.HasPrefix(at, k) }) {
+			return
+		}
+		for _, name := range strings.Split(at, "/") {
+			if inForce[name] == nil {
+				inForce[name] = map[string]bool{}
+			}
+			inForce[name][string(*on)] = true
+		}
+	}
 	hooks, err := c.kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
 	if err != nil && !apierrors.IsForbidden(err) {
 		return "", err
 	}
 	forbidden := err != nil
-	inForce := map[string]map[string]bool{}
 	if !forbidden {
 		for _, h := range hooks.Items {
 			for _, w := range h.Webhooks {
-				at := hookPath(w.ClientConfig)
-				if !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/nvpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
-					continue
-				}
-				// A webhook with no FailurePolicy (the field is optional) has no
-				// behaviour to match against, so the policy is not counted as in
-				// force: waitReady keeps waiting, and apply fails safe instead of
-				// panicking on the nil pointer.
-				if w.FailurePolicy == nil {
-					continue
-				}
-				for _, name := range strings.Split(at, "/") {
-					if inForce[name] == nil {
-						inForce[name] = map[string]bool{}
-					}
-					inForce[name][string(*w.FailurePolicy)] = true
-				}
+				add(w.ClientConfig, w.FailurePolicy)
+			}
+		}
+	}
+	if _, waits := want[waitPolicy]; waits && !forbidden { // the only one of ours that changes a pod
+		hooks, err := c.kube.AdmissionregistrationV1().MutatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return "", err
+		}
+		for _, h := range hooks.Items {
+			for _, w := range h.Webhooks {
+				add(w.ClientConfig, w.FailurePolicy)
 			}
 		}
 	}
@@ -730,7 +760,10 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 	if err := oneByOne(ctx, old, way, remove); err != nil {
 		return err
 	}
-	return together(ctx, last, remove)
+	if err := together(ctx, last, remove); err != nil {
+		return err
+	}
+	return c.settleGate(ctx, now, before)
 }
 
 // fewRules is how many we name one by one while they're applied.
@@ -812,12 +845,12 @@ func asWanted(want, have *unstructured.Unstructured) bool {
 		maps.Equal(want.GetAnnotations(), have.GetAnnotations()) && same(want.Object["spec"], have.Object["spec"])
 }
 
-// RemoveAll takes away every policy, and the list that one of them reads.
+// RemoveAll takes away every policy, and the lists that they read.
 func (c *Cluster) RemoveAll(ctx context.Context) error {
 	if err := c.Restore(ctx, nil); err != nil {
 		return err
 	}
-	return c.removeRefused(ctx)
+	return errors.Join(c.removeRefused(ctx), c.removeScanned(ctx))
 }
 
 // Proof is the result of one test attack.
@@ -855,16 +888,21 @@ func attackPod(r Rule) map[string]any {
 
 // tryPod asks the real API server, with every admission check, but stores and starts nothing.
 func (c *Cluster) tryPod(ctx context.Context, ns string, spec map[string]any, labels ...map[string]string) error {
+	_, err := c.tryPodAs(ctx, ns, spec, labels...)
+	return err
+}
+
+// tryPodAs does the same, and returns the pod as it would be stored.
+func (c *Cluster) tryPodAs(ctx context.Context, ns string, spec map[string]any, labels ...map[string]string) (*corev1.Pod, error) {
 	pod := &corev1.Pod{}
 	o := map[string]any{"metadata": map[string]any{"generateName": "diamondkube-test-", "namespace": ns}, "spec": spec}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(o, pod); err != nil {
-		return err
+		return nil, err
 	}
 	for _, l := range labels {
 		pod.Labels = l
 	}
-	_, err := c.kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
-	return err
+	return c.kube.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 }
 
 // Prove tries one attack per active rule and reports who stopped it.
@@ -886,7 +924,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 		}
 		control := map[string]error{}
-		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil), sandboxedAgents(nil))
+		rules := append(slices.Clone(Rules), knownImages(Choices{}, ImageFacts{}), exploitedImages(Choices{}, nil), scannedImages(nil, nil), sandboxedAgents(nil))
 		for _, r := range rules {
 			i := slices.IndexFunc(ps, func(o *unstructured.Unstructured) bool { return o.GetName() == policyPrefix+r.ID && !isLock(o) })
 			if i < 0 {
@@ -917,6 +955,11 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			}
 			if ctl != nil {
 				pr.Outcome, pr.Detail = "invalid", "A harmless pod was refused too, so this test proves nothing: "+ctl.Error()
+				out = append(out, pr)
+				continue
+			}
+			if r.ID == scannedRule && deny {
+				c.proveGate(ctx, &pr, attackPod(r))
 				out = append(out, pr)
 				continue
 			}

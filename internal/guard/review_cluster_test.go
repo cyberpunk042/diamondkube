@@ -37,9 +37,14 @@ func readOnly(t *testing.T, c *Cluster) *Cluster {
 	t.Helper()
 	kubectl(t, "", "apply", "-f", "../../docs/check-access.yaml")
 	t.Cleanup(func() { kubectl(t, "", "delete", "-f", "../../docs/check-access.yaml") })
+	return asAccount(c, "diamondkube-check", "diamondkube-check")
+}
+
+// asAccount returns the same cluster, seen by a service account.
+func asAccount(c *Cluster, ns, name string) *Cluster {
 	cfg := rest.CopyConfig(c.cfg)
-	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:diamondkube-check:diamondkube-check",
-		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:diamondkube-check", "system:authenticated"}}
+	cfg.Impersonate = rest.ImpersonationConfig{UserName: "system:serviceaccount:" + ns + ":" + name,
+		Groups: []string{"system:serviceaccounts", "system:serviceaccounts:" + ns, "system:authenticated"}}
 	return &Cluster{Context: "test", cfg: cfg, kube: kubernetes.NewForConfigOrDie(cfg), dyn: dynamic.NewForConfigOrDie(cfg)}
 }
 

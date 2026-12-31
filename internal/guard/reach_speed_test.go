@@ -1,3 +1,5 @@
+//go:build !race
+
 package guard
 
 import (
@@ -8,6 +10,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/labels"
 )
+
+// The race detector makes everything many times slower, so this runs without it, in a step of its own.
 
 // Every app is asked about every other one. So for a large company, that must take little time for each pair.
 func TestReachIsFast(t *testing.T) {

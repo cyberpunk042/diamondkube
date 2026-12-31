@@ -56,6 +56,7 @@ type here struct {
 	keeper    bool
 	mesh      bool
 	scanner   bool
+	gate      bool // new images can wait for their scan
 	sandboxes []string
 	lock      bool // Kubernetes can follow our rules by itself
 	doors     map[string]bool
@@ -223,6 +224,7 @@ func (c Choices) levels() []level {
 	exploited := map[string]string{ExploitedLater: "Refuse after two weeks", ExploitedNow: "Refuse at once"}
 	l := []level{{"For", c.Profile}, {"Strictness", say(c.Strictness)}, {"Running apps", say(c.Runtime)}, {"Network", say(c.Network)},
 		{"Service identity", cmp.Or(mesh[c.Mesh], "Off")}, {"Images", cmp.Or(images[c.Images], "Any image")}, {"Exploited images", cmp.Or(exploited[c.Exploited], "Only tell me")},
+		{"New images", cmp.Or(map[string]string{ScanFirstOn: "Wait for their scan"}[c.ScanFirst], "Start at once")},
 		{"When Kyverno is off", cmp.Or(map[string]string{LockOn: "Kubernetes refuses too"}[c.Lock], "Nothing refuses")}}
 	if len(c.Sandboxes) > 0 {
 		l = append(l, level{"Code from agents", "Only in " + strings.Join(c.Sandboxes, ", ")})
@@ -247,7 +249,7 @@ func (c *Cluster) Move(ctx context.Context, r *Record, names map[string]string, 
 	if err != nil {
 		return nil, fmt.Errorf("list namespaces: %w", err)
 	}
-	h := &here{spaces: map[string]bool{}, doors: map[string]bool{}, now: time.Now(), scanner: c.scanner() != "", lock: c.serves(lockGVR)}
+	h := &here{spaces: map[string]bool{}, doors: map[string]bool{}, now: time.Now(), scanner: c.scanner() != "", gate: c.canGate() == nil, lock: c.serves(lockGVR)}
 	for _, n := range l.Items {
 		h.spaces[n.Name] = true
 	}
@@ -348,6 +350,9 @@ func move(r *Record, h *here, names map[string]string, picked map[string]bool) (
 	}
 	if !h.scanner && a.refusesExploited() {
 		a.Exploited, lost["Exploited images"] = ExploitedOff, "This needs a vulnerability scanner, such as Trivy Operator. Install one, and open the setup again."
+	}
+	if !h.gate && a.scansFirst() {
+		a.ScanFirst, lost["New images"] = ScanFirstOff, "This needs Trivy Operator, and Kubernetes 1.30 or later. Install the scanner, and open the setup again."
 	}
 	if !h.lock && a.Lock == LockOn {
 		a.Lock, lost["When Kyverno is off"] = LockOff, "This needs Kubernetes 1.30 or later."

@@ -103,6 +103,12 @@ The page where you ask: what an attacker could reach, why something was refused,
 
 "What could your AI do?" Shows the three dangerous things of each app with AI in it. The question of step 3 about code from agents is here too.
 
+### static/scan.js
+
+[`internal/web/static/scan.js`](../../internal/web/static/scan.js)
+
+"May an image start before it was scanned?" The question of step 3, what it needs, and how the preview shows an app that would wait.
+
 ### static/rights.js
 
 [`internal/web/static/rights.js`](../../internal/web/static/rights.js)

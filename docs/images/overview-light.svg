@@ -36,7 +36,7 @@
 <text x="633" y="272.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">known holes</text>
 <rect x="736" y="224" width="182" height="66" rx="10" fill="#fdf5e2" stroke="#92560a" stroke-width="1.5"/>
 <text x="827" y="253.5" font-size="15" font-weight="600" fill="#92560a" text-anchor="middle">The watcher</text>
-<text x="827" y="272.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">optional, only reads</text>
+<text x="827" y="272.5" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">optional, tells you</text>
 <path d="M520 100L327 100" fill="none" stroke="#7c8aa0" stroke-width="2" stroke-linejoin="round"/>
 <path d="M320 100L331.0 94.0L331.0 106.0Z" fill="#7c8aa0"/>
 <text x="420" y="91" font-size="12.5" font-weight="400" fill="#526077" text-anchor="middle">reads</text>

@@ -456,7 +456,7 @@ func (c *Cluster) RemoveWatcher(ctx context.Context) error {
 	slices.Reverse(parts)
 	var errs []error
 	for _, o := range parts {
-		if o.GetKind() == "Namespace" || o.GetName() == RefusedList { // a rule may still read the list
+		if o.GetKind() == "Namespace" || o.GetName() == RefusedList { // a rule may still read the list, and so for the parts in gate.yaml
 			continue
 		}
 		if err := c.watcherClient(o.GetKind(), o.GetNamespace()).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {

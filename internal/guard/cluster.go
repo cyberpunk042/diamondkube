@@ -265,6 +265,7 @@ type Overview struct {
 	KeeperName string             `json:"keeperName"`
 	Mesh       string             `json:"mesh"`       // Istio or Linkerd, if we can work with it
 	Scanner    string             `json:"scanner"`    // finds known vulnerabilities. Empty if there's none
+	ScanFirst  bool               `json:"scanFirst"`  // a new image can wait until it was scanned
 	Lock       bool               `json:"lock"`       // Kubernetes can follow our rules by itself
 	Agents     bool               `json:"agents"`     // Agent Sandbox is installed
 	Sandboxes  []string           `json:"sandboxes"`  // the RuntimeClasses with a real sandbox
@@ -387,7 +388,7 @@ func (c *Cluster) Scan(ctx context.Context) (*Overview, error) {
 	if o.Mesh, err = c.meshNow(ctx); err != nil {
 		return nil, err
 	}
-	o.Scanner = c.scanner()
+	o.Scanner, o.ScanFirst = c.scanner(), c.canGate() == nil
 	o.Lock, o.Agents = c.serves(lockGVR), c.serves(sandboxGVR)
 	if o.Sandboxes, err = c.sandboxes(ctx); err != nil {
 		return nil, err

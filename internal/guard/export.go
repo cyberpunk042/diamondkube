@@ -192,7 +192,7 @@ func facetOf(o *unstructured.Unstructured) string {
 		return "running"
 	case o.GetKind() == "AuthorizationPolicy", o.GetKind() == "PeerAuthentication", byLinkerd(o):
 		return "identity"
-	case strings.HasPrefix(rule, exploitedRule):
+	case strings.HasPrefix(rule, exploitedRule), strings.HasPrefix(rule, scannedRule):
 		return "vulnerabilities"
 	case o.GetKind() == "ImageValidatingPolicy", strings.HasPrefix(rule, "fixed-image-version"), strings.HasPrefix(rule, knownRule), strings.HasPrefix(rule, signedRule):
 		return "images"
@@ -254,6 +254,18 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 		out[p] = exportHeader + text
 		policies = append([]string{p}, policies...)
 	}
+	if r.Answers.scansFirst() {
+		text, err := gateFile()
+		if err != nil {
+			return nil, err
+		}
+		if len(watcher) > 0 { // it already brings the namespace
+			_, text, _ = strings.Cut(text, "---\n")
+		}
+		const p = "policies/vulnerabilities/scanned.yaml"
+		out[p] = exportHeader + text
+		policies = append([]string{p}, policies...)
+	}
 	all := map[string]any{"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization"}
 	for p, text := range watcher {
 		out[p] = text
@@ -298,6 +310,13 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 			how = "Run the wizard there to fill it, or start the watcher, which also keeps it up to date."
 		}
 		out["README.md"] += "- The list of refused images isn't in here, because it changes with every scan. On a new cluster it starts empty, and refuses nothing. " + how + "\n"
+	}
+	if r.Answers.scansFirst() {
+		how := "The watcher fills it."
+		if len(watcher) == 0 {
+			how = "**Start the watcher there.** It fills the list, and lets new pods start after their scan. Nothing else does."
+		}
+		out["README.md"] += "- New images wait for their scan. The list of scanned ones isn't in here. On a new cluster it starts empty, and as long as it's empty nothing waits. " + how + "\n"
 	}
 	return out, nil
 }

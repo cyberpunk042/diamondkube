@@ -85,7 +85,7 @@ The same rules a second time, for Kubernetes itself. They hold when somebody [sw
 
 - `secondLock()` turns each of Kyverno's rules that blocks into two objects: a policy, and a binding that switches it on. It skips rules that need more than the pod, such as a signature.
 - `tryDeployment()` shows in step 6 that Kyverno works too. Kubernetes' copy only looks at pods, so whoever refuses a Deployment is Kyverno.
-- `lockReadable()` tells an account that may not read these policies apart from policies that are gone.
+- `readable()` tells an account that may not read these policies apart from policies that are gone.
 
 **Good to know**
 
@@ -118,6 +118,34 @@ Refuses images with a hole that attackers are known to use. Kyverno can't read a
 - With "after two weeks", an image may still start for a while. `grace()` holds that time, so that a fix doesn't have to be there the same night.
 - A missing list refuses nothing, or a lost config map would stop every app. `reviewRefused()` tells you about it instead.
 - One made-up image is always on the list. The test attack uses it, which proves that the list is really read.
+
+### gate.go
+
+[`internal/guard/gate.go`](../../internal/guard/gate.go)
+
+Lets a new image wait [until it was scanned](../vulnerabilities.md#scan-first-start-later). Three policies work together:
+
+| Policy | Who follows it | What it does |
+|---|---|---|
+| `diamondkube-scanned-images-wait` | Kyverno | Puts a scheduling gate on a new pod with an unknown image |
+| `diamondkube-scanned-images` | Kyverno | Refuses a pod that has neither the gate nor known images. That also catches a new image in a running pod |
+| `diamondkube-scanned-images-guard` | Kubernetes itself | Lets only the watcher take the gate off, and nothing else |
+
+`scannedImages()` writes the second, `gatePolicies()` the other two. `saveScanned()` writes the list that they read. In the watcher, `release()` runs every 20 seconds: it finds the waiting pods, reads the scanner's reports of their namespaces, adds to the list, and takes the gates off. `settleGate()` gives the watcher its right after Apply. After Undo it takes that back, and lets every waiting pod start.
+
+**Good to know**
+
+- Why wait instead of refuse? Trivy Operator skips an app without any pod. So an image that's refused would never be scanned. A pod that waits is enough for it.
+- `standIns()` makes pods for images that aren't in the app's own definition, because the scanner reads only that. They never start.
+- `ungate()` names the exact version of the pod that it looked at. If someone changes the image in between, Kubernetes refuses.
+- Both Kyverno policies list two kinds of requests. With only one, Kyverno would copy them to Deployments, which have no gate.
+- `scanSpaces()` leaves out the namespaces of the scanner and the watcher. Otherwise they would wait for themselves.
+
+### gate.yaml
+
+[`internal/guard/gate.yaml`](../../internal/guard/gate.yaml)
+
+The list of scanned images, and the watcher's right to let pods start. It's only there while new images wait.
 
 ### refusal.go
 

@@ -116,6 +116,10 @@ func (c *Cluster) review(ctx context.Context, r *Record, full bool) (*Review, er
 		return nil, err
 	}
 
+	if err := c.reviewScanned(ctx, v, r, saved); err != nil {
+		return nil, err
+	}
+
 	if v.quick = len(v.Notices); !full {
 		return v, nil
 	}
@@ -178,7 +182,12 @@ func (c *Cluster) reviewTools(ctx context.Context, v *Review, saved map[string]*
 		return false
 	}
 	if uses(lockKind) {
-		if err := c.lockReadable(ctx); err != nil {
+		if err := c.readable(ctx, lockGVR, lockBindGVR); err != nil {
+			return err
+		}
+	}
+	if uses("MutatingPolicy") {
+		if err := c.readable(ctx, mutatingGVR); err != nil {
 			return err
 		}
 	}
@@ -322,7 +331,7 @@ func (c *Cluster) reviewPolicies(ctx context.Context, v *Review, r *Record, ws [
 			report("The policy " + o.GetName() + " was changed: " + few(changes))
 			continue
 		}
-		if k := o.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" {
+		if k := o.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" || k == "MutatingPolicy" {
 			loaded[o.GetName()], _, _ = unstructured.NestedString(o.Object, "spec", "failurePolicy")
 		}
 	}
@@ -468,7 +477,8 @@ func describer(ws []Workload) func(o *unstructured.Unstructured) (string, bool) 
 		if title == "" {
 			title = name
 		}
-		if k := o.GetKind(); k == lockBindKind {
+		if k := o.GetKind(); name == waitPolicy || name == guardPolicy { // one of a kind, so its own title says it
+		} else if k == lockBindKind {
 			title += " (switches on Kubernetes' own copy)"
 		} else if k == lockKind {
 			title += " (Kubernetes' own copy)"

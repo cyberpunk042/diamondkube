@@ -99,15 +99,15 @@ func (c *Cluster) alsoBreaks(ctx context.Context, ns string, spec map[string]any
 // locked says how many of our rules Kubernetes itself follows.
 func locked(ps []*unstructured.Unstructured) int {
 	return len(slices.DeleteFunc(slices.Clone(ps), func(o *unstructured.Unstructured) bool {
-		return o.GetKind() != lockBindKind || strings.HasSuffix(o.GetName(), "-debug")
+		return o.GetKind() != lockBindKind || strings.HasSuffix(o.GetName(), "-debug") || o.GetName() == guardPolicy
 	}))
 }
 
-// lockReadable says what to do when an account may not read Kubernetes' own policies. Without this, they'd seem gone.
-func (c *Cluster) lockReadable(ctx context.Context) error {
-	for _, gvr := range []schema.GroupVersionResource{lockGVR, lockBindGVR} {
+// readable says what to do when an account from before may not read a kind of policy. Without this, they'd seem gone.
+func (c *Cluster) readable(ctx context.Context, kinds ...schema.GroupVersionResource) error {
+	for _, gvr := range kinds {
 		if _, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
-			return fmt.Errorf("read the rules that Kubernetes itself follows. If this is an account for the check or the watcher, give it its permissions again: %w", err)
+			return fmt.Errorf("read %s. If this is an account for the check or the watcher, give it its permissions again: %w", gvr.Resource, err)
 		}
 	}
 	return nil

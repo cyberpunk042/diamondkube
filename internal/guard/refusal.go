@@ -61,7 +61,7 @@ var podLevelChecks = []struct{ text, rule, title, fix string }{
 // ruleByID finds a rule, also one that only exists with some choices. It's nil if there is none.
 func ruleByID(id string) *Rule {
 	c := Choices{}
-	for _, l := range [][]Rule{Rules, {exploitedImages(c, nil), signedImages(c, ImageFacts{}), knownImages(c, ImageFacts{})}} {
+	for _, l := range [][]Rule{Rules, {exploitedImages(c, nil), scannedImages(nil, nil), signedImages(c, ImageFacts{}), knownImages(c, ImageFacts{})}} {
 		for i := range l {
 			if l[i].ID == id {
 				return &l[i]

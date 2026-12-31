@@ -36,7 +36,7 @@ const (
 
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "TracingPolicyNamespaced": tracingGVR, "NetworkPolicy": networkGVR,
-	"ImageValidatingPolicy": imagePolicyGVR, "GeneratingPolicy": generatingGVR, lockKind: lockGVR, lockBindKind: lockBindGVR,
+	"ImageValidatingPolicy": imagePolicyGVR, "MutatingPolicy": mutatingGVR, "GeneratingPolicy": generatingGVR, lockKind: lockGVR, lockBindKind: lockBindGVR,
 	"GlobalNetworkPolicy": calicoGVR, "StagedGlobalNetworkPolicy": calicoStagedGVR, "StagedKubernetesNetworkPolicy": stagedGVR,
 	"CiliumNetworkPolicy": ciliumGVR, "CiliumClusterwideNetworkPolicy": ciliumWideGVR,
 	"HTTPRoute": routeGVR, "Ingress": ingressGVR,
@@ -102,6 +102,8 @@ type Choices struct {
 	// Exploited says what happens to images that attackers know how to break into: Off, Later or
 	// Now. Empty means Off.
 	Exploited string `json:"exploited,omitempty"`
+	// ScanFirst says whether a new image waits until it was scanned: Off or On. Empty means Off.
+	ScanFirst string `json:"scanFirst,omitempty"`
 	// Lock says whether Kubernetes itself follows the rules too, so that they hold when Kyverno is
 	// switched off: Off or On. Empty means Off.
 	Lock string `json:"lock,omitempty"`
@@ -126,6 +128,9 @@ func (c Choices) Validate() error {
 	}
 	if !slices.Contains([]string{"", NetworkOff, NetworkCloud, NetworkSeparate, NetworkDeny, NetworkApp}, c.Network) {
 		return fmt.Errorf("unknown network protection %q", c.Network)
+	}
+	if !slices.Contains([]string{"", ScanFirstOff, ScanFirstOn}, c.ScanFirst) {
+		return fmt.Errorf("unknown answer for new images %q", c.ScanFirst)
 	}
 	if !slices.Contains([]string{"", MeshOff, MeshEncrypt, MeshLimit, MeshApp}, c.Mesh) {
 		return fmt.Errorf("unknown service identity %q", c.Mesh)
@@ -259,6 +264,7 @@ type Plan struct {
 	policies []*unstructured.Unstructured
 	places   []string // known places for images
 	refused  []refusedImage
+	scanned  []scannedImage
 	// audit[rule] lists namespaces where the rule only reports
 	audit map[string][]string
 }
@@ -298,10 +304,18 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if c.Exploited == ExploitedOff {
 		c.Exploited = ""
 	}
+	if c.ScanFirst == ScanFirstOff {
+		c.ScanFirst = ""
+	}
 	p := &Plan{Choices: c, Rules: append(RulesFor(c.Profile), imageRules(c, f.Images)...), Guards: Guards, Results: []WorkloadResult{}, refused: f.Refused, places: f.Images.Places, audit: map[string][]string{}}
 
 	if c.refusesExploited() {
 		p.Rules = append(p.Rules, exploitedImages(c, f.Refused))
+	}
+
+	if c.scansFirst() {
+		p.scanned = f.Scanned
+		p.Rules = append(p.Rules, scannedImages(f.Scanned, scanSpaces(ws)))
 	}
 
 	if len(c.Sandboxes) > 0 {
@@ -314,8 +328,15 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	for _, r := range p.Rules {
 		for i, w := range ws {
 			var ok bool
+			if slices.Contains(r.skip, w.Namespace) {
+				continue
+			}
 			if r.check != nil {
-				why := r.check(w.Full())
+				pod := w.Full()
+				if r.own {
+					pod = w.Pod
+				}
+				why := r.check(pod)
 				ok, details[fmt.Sprint(i, r.ID)] = why == "", why
 			} else if ok, err = r.Passes(w.Full()); err != nil {
 				return nil, fmt.Errorf("%s/%s: %w", w.Namespace, w.Name, err)
@@ -367,12 +388,15 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 		}
 		sort.Strings(p.audit[r.ID])
 		for _, o := range policiesFor(r, c, p.audit[r.ID]) {
-			if (r.check == nil || r.ID == exploitedRule) && !strings.HasSuffix(o.GetName(), "-debug") {
+			if (r.check == nil || r.ID == exploitedRule || r.ID == scannedRule) && !strings.HasSuffix(o.GetName(), "-debug") {
 				if err := exempt(o, r.ID, p.Exceptions); err != nil {
 					return nil, err
 				}
 			}
 			p.policies = append(p.policies, o)
+			if r.ID == scannedRule && blocks(o) {
+				p.policies = append(p.policies, gatePolicies(o, p.Exceptions)...)
+			}
 		}
 	}
 	if c.Lock == LockOn {
@@ -519,9 +543,9 @@ func (p *Plan) Denies(rule, ns string) bool {
 // namespaces in audit.
 func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured {
 	if c.Strictness == AuditOnly {
-		return []*unstructured.Unstructured{policy(r, c, "", "Audit", "NotIn", systemNamespaces)}
+		return []*unstructured.Unstructured{policy(r, c, "", "Audit", "NotIn", withSkipped(r))}
 	}
-	skip := append(slices.Clone(systemNamespaces), audit...)
+	skip := append(withSkipped(r), audit...)
 	sort.Strings(skip)
 	out := []*unstructured.Unstructured{policy(r, c, "", "Deny", "NotIn", slices.Compact(skip))}
 	if r.debug {
@@ -531,6 +555,13 @@ func policiesFor(r Rule, c Choices, audit []string) []*unstructured.Unstructured
 		out = append(out, policy(r, c, "-report", "Audit", "In", audit))
 	}
 	return out
+}
+
+// withSkipped are the namespaces where a rule never holds.
+func withSkipped(r Rule) []string {
+	out := slices.Concat(systemNamespaces, r.skip)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // policy writes one Kyverno policy for a rule, for the namespaces that it holds in.

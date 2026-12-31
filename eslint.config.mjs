@@ -34,7 +34,7 @@ const shared = {
   IMAGE_RULES: 'readonly', exceptions: 'readonly', askException: 'readonly',
   allowed: 'readonly', replan: 'readonly', fixFor: 'readonly', FIX: 'readonly',
   fixLine: 'readonly', fixBar: 'readonly', patchView: 'readonly', shortDay: 'readonly',
-  waits: 'readonly', blockedNow: 'readonly', status: 'readonly', preview: 'readonly',
+  waits: 'readonly', blockedNow: 'readonly', blockedLater: 'readonly', status: 'readonly', preview: 'readonly',
   apply: 'readonly', OUTCOME: 'readonly', prove: 'readonly', proveRuntime: 'readonly',
   proveNetwork: 'readonly', byApp: 'readonly', tally: 'readonly', finish: 'readonly',
   keepIt: 'readonly', command: 'readonly', watchIt: 'readonly', wish: 'readonly',
@@ -79,6 +79,9 @@ const shared = {
   // paths.js
   pathsView: 'readonly',
   RIGHTS_ACTIONS: 'readonly', readLog: 'readonly',
+  // scan.js
+  SCAN_FIRST: 'readonly', noWait: 'readonly', scanQuestion: 'readonly', scanNotice: 'readonly',
+  onlyScan: 'readonly', waitCount: 'readonly', waitText: 'readonly',
   // runs.js
   RUN_STATE: 'readonly', runsAsking: 'writable', RUN_ACTIONS: 'readonly',
   runsFor: 'readonly', askRuns: 'readonly', runsPanel: 'readonly',

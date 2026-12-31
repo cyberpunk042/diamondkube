@@ -98,7 +98,7 @@ The shop's four apps are in there, next to the tools of this cluster. Step 2 che
 | Who may apps talk to? | **App by app** | The strictest: [each app gets a rule of its own](network.md#app-by-app) |
 | Must services prove who they are? | **Only known callers** | Only if you have [Istio](identity.md) |
 
-The other questions are about [signed images](signatures.md) and [vulnerabilities](vulnerabilities.md). Leave them as they are for now.
+The other questions are about [signed images](signatures.md), [vulnerabilities](vulnerabilities.md), and whether [a new image waits for its scan](vulnerabilities.md#scan-first-start-later). Leave them as they are for now.
 
 ## 5. Preview, and fix the weak apps
 

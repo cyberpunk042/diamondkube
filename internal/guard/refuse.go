@@ -216,10 +216,7 @@ func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.
 	if err != nil {
 		return err
 	}
-	ns, err := c.kube.CoreV1().Namespaces().Get(ctx, WatcherSpace, metav1.GetOptions{})
-	if err == nil && ns.Labels[managedByLabel] != managedBy {
-		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", WatcherSpace)
-	} else if err != nil && !apierrors.IsNotFound(err) {
+	if err := c.ownSpace(ctx); err != nil {
 		return err
 	}
 	parts, err := refusedListParts()
@@ -235,6 +232,18 @@ func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.
 		}
 	}
 	return nil
+}
+
+// ownSpace returns an error if somebody else made a namespace with our name.
+func (c *Cluster) ownSpace(ctx context.Context) error {
+	ns, err := c.kube.CoreV1().Namespaces().Get(ctx, WatcherSpace, metav1.GetOptions{})
+	if err == nil && ns.Labels[managedByLabel] != managedBy {
+		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", WatcherSpace)
+	}
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // refusedListParts returns the namespace and the config map of the list, without its lines.

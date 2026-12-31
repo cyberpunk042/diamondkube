@@ -86,7 +86,7 @@ func TestDemoCluster(t *testing.T) {
 func TestSetup(t *testing.T) {
 	t.Parallel()
 	g, ctx := connect(t)
-	ch := guard.Choices{Profile: guard.Production, Strictness: guard.Progressive, Runtime: guard.RuntimeBlock, Network: guard.NetworkSeparate}
+	ch := guard.Choices{Profile: guard.Production, Strictness: guard.Progressive, Runtime: guard.RuntimeBlock, Network: guard.NetworkSeparate, ScanFirst: guard.ScanFirstOn, Lock: guard.LockOn}
 	ws, err := g.Workloads(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -71,13 +71,14 @@ After saving your setup in step 7, choose Slack, email or Prometheus. **Send a t
 | Protection stopped working, or works again | Within about a minute |
 | An attack was blocked | Within about half a minute, if you have KubeArmor or Tetragon |
 | One of your apps has a vulnerability that attackers use, or no longer has it | Within 15 minutes after your scanner found out, if you have [a scanner](vulnerabilities.md) |
+| New images can't start, although they [wait for a scan](vulnerabilities.md#scan-first-start-later) | Within about a minute |
 | It can't check your cluster any more | After three failed checks in a row |
 | Everything else: new apps that nothing covers, what it couldn't check, and how often each attack was tried | Once a day, in one summary |
 
 - **One message per problem, not per event.** A thousand blocked shells are one message, and a count in the daily summary. A problem that keeps coming back goes quiet after three messages, until it has been fine for a day.
 - **No alarm about yourself.** While the wizard changes your rules or runs its test attacks, the watcher waits. Afterwards it compares with your new rules.
 - **No secrets in messages.** They name the app and the program, never a full command line, because that can contain a password.
-- **It can only read.** It has [the same rights as the check](check-access.yaml), and can write only its own notes and the [list of refused images](vulnerabilities.md#refusing-those-images). It can't read Secrets through Kubernetes. Its own one is handed to it as files.
+- **It can only read.** It has [the same rights as the check](check-access.yaml), and can write only its own notes and the [list of refused images](vulnerabilities.md#refusing-those-images). There's one exception, which you turn on yourself: if [new images wait for their scan](vulnerabilities.md#scan-first-start-later), it also writes the list of scanned images, and lets waiting pods start. A policy makes sure that it can't change anything else in a pod. It can't read Secrets through Kubernetes. Its own one is handed to it as files.
 - **Your own rules apply to it too.** With "Only known places", its image is let in, but only tied to its exact content. Run the wizard once more after starting it, and its namespace gets your network limits as well.
 - **The address and key stay in a Kubernetes Secret,** and never go into your saved setup or the export.
 

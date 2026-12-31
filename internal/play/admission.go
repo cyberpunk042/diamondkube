@@ -1,9 +1,12 @@
 package play
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,7 +14,10 @@ import (
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
+	"github.com/google/cel-go/common/types/traits"
+	"github.com/google/cel-go/ext"
 	"google.golang.org/protobuf/types/known/structpb"
+	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -26,6 +32,7 @@ const (
 	spaced     = "policies.kyverno.io/namespacedvalidatingpolicies"
 	signatures = "policies.kyverno.io/imagevalidatingpolicies"
 	generators = "policies.kyverno.io/generatingpolicies"
+	changers   = "policies.kyverno.io/mutatingpolicies"
 	locks      = "admissionregistration.k8s.io/validatingadmissionpolicies"
 	bindings   = "admissionregistration.k8s.io/validatingadmissionpolicybindings"
 )
@@ -63,7 +70,7 @@ func (c *Cluster) admit(a asked, o, old object) error {
 			if c.excepted(p, now, a.ns) {
 				continue
 			}
-			why, err := c.judge(p, now, before, a.ns, id == signatures)
+			why, err := c.judge(p, now, before, a, id == signatures)
 			if err != nil {
 				if text(p, "spec", "failurePolicy") == "Ignore" {
 					continue
@@ -87,6 +94,89 @@ func (c *Cluster) admit(a asked, o, old object) error {
 	return nil
 }
 
+// JSONPatch is one change that a policy makes to a new object, as Kubernetes names it.
+type JSONPatch struct {
+	Op    string          `cel:"op" json:"op"`
+	Path  string          `cel:"path" json:"path"`
+	Value *structpb.Value `cel:"value" json:"value"`
+}
+
+// mutate lets Kyverno's policies change a new object, before anyone judges it.
+func (c *Cluster) mutate(a asked, o object) error {
+	space := c.objects["/namespaces"]["/"+a.ns]
+	for _, p := range c.all(changers) {
+		if !covers(p, a, false) || space != nil && !picks(at(p, "spec", "matchConstraints", "namespaceSelector"), words(at(space, "metadata", "labels"))) || c.excepted(p, o, a.ns) {
+			continue
+		}
+		vars := map[string]any{}
+		in := map[string]any{"object": o, "oldObject": nil, "variables": vars}
+		change := func() error {
+			for _, v := range list(at(p, "spec", "variables")) {
+				x, err := c.eval(text(v, "expression"), in)
+				if err != nil {
+					return err
+				}
+				vars[text(v, "name")] = x
+			}
+			for _, m := range list(at(p, "spec", "mutations")) {
+				v, err := c.eval(text(m, "jsonPatch", "expression"), in)
+				if err != nil {
+					return err
+				}
+				l, ok := v.(traits.Lister)
+				if !ok {
+					return errors.New("the changes aren't a list")
+				}
+				var steps []object
+				for it := l.Iterator(); it.HasNext() == types.True; {
+					x, err := it.Next().ConvertToNative(reflect.TypeFor[JSONPatch]())
+					if err != nil {
+						return err
+					}
+					s := x.(JSONPatch)
+					steps = append(steps, object{"op": s.Op, "path": s.Path, "value": s.Value.AsInterface()})
+				}
+				if err := patch(o, steps); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := change(); err != nil && text(p, "spec", "failurePolicy") != "Ignore" {
+			return apierrors.NewBadRequest(fmt.Sprintf("admission webhook \"mpol.mutate.kyverno.svc-fail\" denied the request: Policy %s error: %v", text(p, "metadata", "name"), err))
+		}
+	}
+	return nil
+}
+
+// patch changes an object in place.
+func patch(o object, steps []object) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	p, err := jsonpatch.DecodePatch(b)
+	if err != nil {
+		return err
+	}
+	if b, err = json.Marshal(o); err != nil {
+		return err
+	}
+	if b, err = p.Apply(b); err != nil {
+		return err
+	}
+	next, err := read(b)
+	if err != nil {
+		return err
+	}
+	clear(o)
+	maps.Copy(o, next)
+	return nil
+}
+
 // lock asks the policies that Kubernetes itself follows. Each only works through a binding that says so.
 func (c *Cluster) lock(a asked, o, old, space object) error {
 	for _, b := range c.all(bindings) {
@@ -96,7 +186,7 @@ func (c *Cluster) lock(a asked, o, old, space object) error {
 			space != nil && !picks(at(p, "spec", "matchConstraints", "namespaceSelector"), words(at(space, "metadata", "labels"))) {
 			continue
 		}
-		why, err := c.judge(p, o, old, a.ns, false)
+		why, err := c.judge(p, o, old, a, false)
 		if err != nil && text(p, "spec", "failurePolicy") != "Ignore" {
 			why = err.Error()
 		}
@@ -192,8 +282,8 @@ func podLevel(a asked, o, space object) error {
 }
 
 // judge runs a policy's own expressions on an object. It returns the policy's message if one says no.
-func (c *Cluster) judge(p, o, old object, ns string, signed bool) (string, error) {
-	in := map[string]any{"object": o, "oldObject": nil, "variables": map[string]any{}, "request": map[string]any{"namespace": ns, "name": text(o, "metadata", "name"), "operation": "CREATE"}}
+func (c *Cluster) judge(p, o, old object, a asked, signed bool) (string, error) {
+	in := map[string]any{"object": o, "oldObject": nil, "variables": map[string]any{}, "request": map[string]any{"namespace": a.ns, "name": text(o, "metadata", "name"), "operation": "CREATE", "userInfo": map[string]any{"username": cmp.Or(a.who, "demo")}}}
 	if old != nil {
 		in["oldObject"] = old
 		in["request"].(map[string]any)["operation"] = "UPDATE"
@@ -296,7 +386,7 @@ func (c *Cluster) generate(a asked, o object) {
 // rules is the language that policies are written in, with the few helpers of Kyverno that ours use.
 func (c *Cluster) rules() (*cel.Env, error) {
 	str, dyn := cel.StringType, cel.DynType
-	return rewrite.Language(cel.Variable("ref", str),
+	return rewrite.Language(cel.Variable("ref", str), cel.Container("play"), ext.NativeTypes(reflect.TypeFor[JSONPatch](), ext.ParseStructTags(true)),
 		cel.Function("time.now", cel.Overload("time_now", nil, cel.TimestampType, cel.FunctionBinding(func(...ref.Val) ref.Val {
 			return types.Timestamp{Time: c.now()}
 		}))),
@@ -357,7 +447,7 @@ func plain(v ref.Val) any {
 // inForce keeps the settings with which the API server sends pods to Kyverno, as Kyverno does.
 func (c *Cluster) inForce() {
 	byName := map[string][]string{}
-	for _, x := range [][2]string{{policies, "vpol"}, {spaced, "nvpol"}, {signatures, "ivpol"}, {generators, "gpol"}} {
+	for _, x := range [][2]string{{policies, "vpol"}, {spaced, "nvpol"}, {signatures, "ivpol"}, {generators, "gpol"}, {changers, "mpol"}} {
 		for _, p := range c.all(x[0]) {
 			on := text(p, "spec", "failurePolicy")
 			if on == "" {
@@ -367,21 +457,31 @@ func (c *Cluster) inForce() {
 			set(p, true, "status", "conditionStatus", "ready")
 		}
 	}
-	hooks := []any{}
+	hooks, changes := []any{}, []any{}
 	for _, k := range sorted(byName) {
 		how, on, _ := strings.Cut(k, "/")
-		hooks = append(hooks, object{
-			"name": how + ".validate.kyverno.svc-" + strings.ToLower(on), "failurePolicy": on, "sideEffects": "NoneOnDryRun", "admissionReviewVersions": []any{"v1"},
+		does, to := ".validate", &hooks
+		if how == "mpol" {
+			does, to = ".mutate", &changes
+		}
+		*to = append(*to, object{
+			"name": how + does + ".kyverno.svc-" + strings.ToLower(on), "failurePolicy": on, "sideEffects": "NoneOnDryRun", "admissionReviewVersions": []any{"v1"},
 			"rules":        []any{object{"apiGroups": []any{""}, "apiVersions": []any{"v1"}, "operations": []any{"CREATE", "UPDATE"}, "resources": []any{"pods", "pods/ephemeralcontainers"}}},
 			"clientConfig": object{"service": object{"name": "kyverno-svc", "namespace": "kyverno", "port": int64(443), "path": "/" + how + "/" + strings.ToLower(on) + "/" + strings.Join(byName[k], "/")}},
 		})
 	}
-	id, key := "admissionregistration.k8s.io/validatingwebhookconfigurations", "/kyverno-resource-validating-webhook-cfg"
+	c.hooks("Validating", "validat", hooks)
+	c.hooks("Mutating", "mutat", changes)
+}
+
+// hooks keeps one of the two lists.
+func (c *Cluster) hooks(which, does string, l []any) {
+	id, key := "admissionregistration.k8s.io/"+strings.ToLower(which)+"webhookconfigurations", "/kyverno-resource-"+does+"ing-webhook-cfg"
 	if old := c.objects[id][key]; old != nil {
-		old["webhooks"] = hooks
+		old["webhooks"] = l
 		return
 	}
 	i := slices.IndexFunc(builtIn, func(k kind) bool { return k.id() == id })
-	c.keep(builtIn[i], object{"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingWebhookConfiguration",
-		"metadata": object{"name": key[1:], "labels": object{"webhook.kyverno.io/managed-by": "kyverno"}}, "webhooks": hooks})
+	c.keep(builtIn[i], object{"apiVersion": "admissionregistration.k8s.io/v1", "kind": which + "WebhookConfiguration",
+		"metadata": object{"name": key[1:], "labels": object{"webhook.kyverno.io/managed-by": "kyverno"}}, "webhooks": l})
 }

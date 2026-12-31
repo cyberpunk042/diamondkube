@@ -83,7 +83,13 @@ async function main() {
   await p.click('[data-do=pick]:has-text("catalog")');
   ok('the preview says from which day', /Would be blocked from \d+ \w+/.test(await text()) && /Blocks from/.test(await text()) && /CVE-2023-44487/.test(await text()), await text());
   await shot('preview-later');
-  await step(3); await p.check('input[name=exploited][value=Now]'); await next(); await p.click('[data-do=pick]:has-text("catalog")');
+  await step(3); await p.check('input[name=exploited][value=Now]');
+  // Only Trivy Operator can also scan an image before it starts.
+  const first = v.scanner === 'Trivy Operator';
+  ok('new images can wait for their scan, if the scanner can do that', await p.isEnabled('input[name=scanFirst][value=On]') === first, await text());
+  if (first) await p.check('input[name=scanFirst][value=On]');
+  await next(); await p.click('[data-do=pick]:has-text("catalog")');
+  ok('the preview says what that needs', /start that too: without it, new images don’t start at all/.test(await text()) === first, await text());
   ok('at once is at once', await p.evaluate(() => state.plan.results.find(r => r.name === 'catalog').blocked) && !/Blocks from/.test(await text()), await text());
   await p.click('[data-do=fixes]'); await idle();
   const newer = catalog.images[0].newer.image;
@@ -92,6 +98,7 @@ async function main() {
   await next(); await p.click('[data-do=apply]'); await idle(); await next();
   await p.click('[data-do=prove]'); await idle();
   ok('the test attack is stopped', await p.evaluate(() => state.proof.find(x => x.rule === 'no-exploited-images')?.outcome) === 'blocked', await text());
+  if (first) ok('and so is an image that nobody has scanned', await p.evaluate(() => state.proof.find(x => x.rule === 'scanned-images')?.outcome) === 'blocked', await text());
   kc('delete pod -n catalog -l app=catalog');
   let events = '';
   for (let i = 0; i < 20 && !/attackers know how to break into/.test(events); i++) { events = kc('get events -n catalog -o jsonpath={.items[*].message}'); await sleep(1); }
@@ -110,8 +117,13 @@ async function main() {
   ok('so does applying the export', !done.startsWith('FAILED') && /nginx:1\.25\.1-alpine/.test(after), done + after);
 
   kc(`set image -n catalog deployment/catalog web=${newer}`);
-  const rolled = kc('rollout status -n catalog deployment/catalog --timeout=120s');
-  ok('the newer image starts', /successfully rolled out/.test(rolled), rolled);
+  if (first) {
+    let gates = '';
+    for (let i = 0; i < 20 && !gates.includes('diamondkube.io/scan'); i++) { gates = kc('get pods -n catalog -l app=catalog -o jsonpath={.items[*].spec.schedulingGates[*].name}'); await sleep(1); }
+    ok('it waits for its scan first', gates.includes('diamondkube.io/scan'), gates);
+  }
+  const rolled = kc('rollout status -n catalog deployment/catalog --timeout=400s');
+  ok('the newer image starts', /successfully rolled out/.test(rolled), rolled + kc('get pods -n catalog -o yaml') + kc('logs -n diamondkube deployment/diamondkube-watcher --tail=20'));
   for (let i = 0; i < 100; i++) { v = await holes(); if (v.apps.find(a => a.name === 'catalog').scanned) break; await sleep(3); }
   const now = v.apps.find(a => a.name === 'catalog');
   ok('the scanner agrees that it’s better', now.scanned && now.exploited === 0, JSON.stringify(now));
@@ -121,11 +133,15 @@ async function main() {
   ok('and said each thing once', got.filter(m => m.includes('Attackers can use')).length === 1 && !got.some(m => m.includes('stopped working')), all());
   const later = kc('get configmap -n diamondkube diamondkube-exploited -o jsonpath={.data.refused}');
   ok('the old image stays refused', /nginx:1\.25\.1-alpine/.test(later), later);
-  await p.evaluate(() => go(0)); await idle(); await p.click('li [data-do=facet][data-i=vulnerabilities]'); await shot('done');
+  await p.evaluate(() => go(0)); await idle(); await p.click('li [data-do=facet][data-i=vulnerabilities]');
+  if (first) ok('the facet says that new images wait', /A new image waits until it was scanned/.test(await text()), await text());
+  await shot('done');
 
   await p.click('.btn-main[data-do=step]'); await idle(); await p.click('[data-do=remove]'); await idle();
   const left = kc('get deployments,configmaps -n diamondkube -l app.kubernetes.io/managed-by=diamondkube -o name') + kc('get validatingpolicies -l app.kubernetes.io/managed-by=diamondkube -o name');
   ok('removing takes the list and the watcher too', left === '', left);
+  const gone = kc('get configmaps -n diamondkube -l diamondkube.io/list=scanned -o name') + kc('get clusterroles,clusterrolebindings -o name').split('\n').filter(n => n.includes('diamondkube-release')).join() + kc('get mutatingpolicies.policies.kyverno.io -l app.kubernetes.io/managed-by=diamondkube -o name');
+  ok('and what let new images wait', gone === '', gone);
   ok('the browser reported no errors', errors.length === 0, errors.join('\n'));
   await browser.close(); slack.close();
   console.log(failed ? `\n${failed} checks failed` : '\nEvery check passed');

@@ -28,6 +28,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`userns_test.go`](../../internal/guard/userns_test.go) | Which nodes can give a pod users of its own, and which apps can't have them |
 | [`runs_test.go`](../../internal/guard/runs_test.go) | What several looks into one job add up to, and that a changed job is a new one |
 | [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, and which version comes next. It also makes the command that CI installs the scanner with |
+| [`gate_test.go`](../../internal/guard/gate_test.go) | On the pretend cluster, a new image waits, is scanned and starts. Only the watcher can let it go, and Undo lets everything go. The list never gets too big for a config map |
 | [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 
 ### The network
@@ -72,7 +73,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
 | [`verdict_test.go`](../../internal/guard/verdict_test.go) | How Calico, Cilium, Istio and Linkerd decide, one example for each of their habits |
-| [`reach_speed_test.go`](../../internal/guard/reach_speed_test.go) | Asking about every pair of apps stays fast |
+| [`reach_speed_test.go`](../../internal/guard/reach_speed_test.go) | Asking about every pair of apps stays fast. It runs without Go's race detector, which makes everything many times slower |
 | [`paths_test.go`](../../internal/guard/paths_test.go) | The way with the fewest holes wins, a password makes the next step easy, and each cut counts the right ones |
 | [`cloud_test.go`](../../internal/guard/cloud_test.go) | What a policy of AWS allows on everything of a kind, who may take a role, the files of three clouds, keys that never end, and that Amazon's agent stays reachable |
 | [`ai_test.go`](../../internal/guard/ai_test.go) | Which apps have AI in them, which model servers have a login, when the three dangerous things come together, and that the rule and the preview agree on what a sandbox is |
@@ -122,6 +123,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | File | What it makes sure of |
 |---|---|
 | [`inside_test.go`](../../internal/play/inside_test.go) | Network rules let through what Kubernetes says they should, down to ranges of ports and exceptions. Programs in a pod behave as in their image |
+| [`admission_test.go`](../../internal/play/admission_test.go) | Kyverno may change a new pod, a pod with a gate gets no node, and a policy knows who asks |
 | [`commands_test.go`](../../internal/play/commands_test.go) | The commands that a visitor can run do what Helm and `kubectl` would, and no others work |
 | [`legacy_test.go`](../../internal/play/legacy_test.go) | The demo's old policies are found, tried, replaced and taken out again |
 | [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
@@ -164,6 +166,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`argo_cluster_test.go`](../../internal/guard/argo_cluster_test.go) | Argo CD, closed, must go on deploying from a real Git server, and then keep our own rules in the cluster |
 | [`runtime_cluster_test.go`](../../internal/guard/runtime_cluster_test.go) | The guards with a real KubeArmor or Tetragon, and what happens when Tetragon has no room for more policies |
 | [`images_cluster_test.go`](../../internal/guard/images_cluster_test.go) | Images that are signed, unsigned, or signed by a stranger. A job that already runs must be able to finish |
+| [`gate_cluster_test.go`](../../internal/guard/gate_cluster_test.go) | Kubernetes itself stops everyone but the watcher from letting a pod go, and stops the watcher from changing more. With a real scanner, a new image waits, is scanned and starts, also one that a tool adds to the pod |
 | [`vuln_cluster_test.go`](../../internal/guard/vuln_cluster_test.go) | A real scanner looks at an old image, and Kyverno refuses it |
 | [`exceptions_cluster_test.go`](../../internal/guard/exceptions_cluster_test.go) | What the makers of tools like Longhorn publish, on a cluster that refuses everything else |
 | [`watcher_cluster_test.go`](../../internal/guard/watcher_cluster_test.go) | A real API server accepts every part of the watcher, also a second time, and settings that you don't use any more are gone |

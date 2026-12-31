@@ -1,5 +1,6 @@
 # The watcher: it checks your cluster by itself, and tells you what it finds.
-# It can read, but not change anything other than its own notes and the list of exploited images.
+# It can read, but not change anything other than its own notes and the list of exploited images. If new images wait for
+# their scan, gate.yaml adds what that needs.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -32,7 +33,7 @@ rules:
     resources: [networkpolicies, ingresses, ingressclasses]
     verbs: [get, list]
   - apiGroups: [policies.kyverno.io]
-    resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
+    resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, mutatingpolicies, policyexceptions]
     verbs: [get, list]
   - apiGroups: [admissionregistration.k8s.io] # the rules that Kubernetes itself follows
     resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]

@@ -27,8 +27,8 @@ jobs:
         with:
           args: --timeout 10m ./...
           version: v2.16.0
-      # Coverage floors: measured 2026-12-31 (root 14.6%, guard 47.8%, web 52.8%,
-      # play 74.7%, alert 84.6%, assist 88.6%, traffic 88.8%). Ratchets, not
+      # Coverage floors: measured 2026-12-31 (root 18.2%, guard 57.1%, web 53.9%,
+      # play 78.4%, alert 84.6%, assist 88.6%, traffic 88.8%). Ratchets, not
       # targets: a drop below means a test was lost. cmd/demo and
       # internal/traffic/hubble are excluded: generated or browser-only code.
       # The guard floor measures the non-cluster build only: behaviours that
@@ -52,12 +52,15 @@ jobs:
             echo "$pkg coverage $got% (floor $floor%)"
           }
           check 'github.com/cyberpunk042/diamondkube/main.go' 15.0
-          check 'github.com/cyberpunk042/diamondkube/internal/guard/' 46.0
+          check 'github.com/cyberpunk042/diamondkube/internal/guard/' 56.0
           check 'github.com/cyberpunk042/diamondkube/internal/web/' 52.0
-          check 'github.com/cyberpunk042/diamondkube/internal/play/' 74.0
+          check 'github.com/cyberpunk042/diamondkube/internal/play/' 77.0
           check 'github.com/cyberpunk042/diamondkube/internal/alert/' 84.0
           check 'github.com/cyberpunk042/diamondkube/internal/assist/' 89.0
           check 'github.com/cyberpunk042/diamondkube/internal/traffic/' 88.0
+      # The race detector makes everything many times slower, so the test of the speed runs without it
+      - name: Attack paths of a large company, in little time
+        run: go test -count=1 -v -run 'TestReachIsFast$' ./internal/guard
       # cosign's library needs an old PGP package with no fixed version
       # (GO-2026-5932); it is whitelisted by id only. The 2026-12-30 bump to
       # cosign v3.1.7 made govulncheck report no vulnerabilities at all, so
@@ -959,7 +962,7 @@ jobs:
   # A real scanner, an old image with holes that attackers use, and a cluster that refuses it
   vulnerabilities:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -987,6 +990,8 @@ jobs:
           kubectl rollout status -n catalog deployment/catalog --timeout=3m
       - name: Refuse what attackers know
         run: DIAMONDKUBE_TEST_SCANNER='Trivy Operator' DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 15m -v -run 'TestExploited$|TestScansGoOn' ./internal/guard/
+      - name: Let new images wait for their scan
+        run: DIAMONDKUBE_TEST_SCANNER='Trivy Operator' DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 14m -v -run 'TestScanFirstOnTheCluster' ./internal/guard/
       - name: Build the watcher's image
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .

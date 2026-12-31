@@ -64,7 +64,7 @@ const DIAGRAMS = process.argv[3] === 'example' ? EXAMPLE : {
     k.box(44, 306, 252, 62, 'Check', 'is it all still there?', 'cyan');
     k.lines(170, 402, ['One program. It leaves nothing in', 'your cluster but the policies.'], { size: 12.5, color: k.c.soft, anchor: 'middle' });
     k.area(520, 20, 420, 300, 'Your cluster');
-    [['Kyverno', 'what may start'], ['KubeArmor, Tetragon', 'what it may do'], ['Network rules', 'who may connect'], ['Istio', 'who is calling'], ['Your scanner', 'known holes'], ['The watcher', 'optional, only reads']]
+    [['Kyverno', 'what may start'], ['KubeArmor, Tetragon', 'what it may do'], ['Network rules', 'who may connect'], ['Istio', 'who is calling'], ['Your scanner', 'known holes'], ['The watcher', 'optional, tells you']]
       .forEach(([t, s], i) => k.box(542 + (i % 2) * 194, 60 + Math.floor(i / 2) * 82, 182, 66, t, s, i === 5 ? 'amber' : 'green'));
     k.arrow([[520, 100], [320, 100]], { label: 'reads' });
     k.arrow([[320, 257], [520, 257]], { color: 'cyan', label: 'writes policies,', at: [420, 231] });

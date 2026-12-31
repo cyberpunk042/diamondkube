@@ -45,6 +45,8 @@ spec:
         image: "%[3]s"
         command: [sh, -c, "mkdir /tmp/w; echo hello > /tmp/w/index.html; httpd -p 9000 -h /tmp/w; exec httpd -f -p 8080 -h /tmp/w"]
         ports: [{name: web, containerPort: 8080}, {name: more, containerPort: 9000}]
+---
+{apiVersion: v1, kind: Service, metadata: {name: %[2]s, namespace: %[1]s}, spec: {selector: {app: %[2]s}, ports: [{name: web, port: 8080}, {name: more, port: 9000}]}}
 `
 
 // verdictRules are tried one after the other. Each is one set of rules, for a cluster that knows the first kind in it.
@@ -145,14 +147,24 @@ func TestVerdictsOnTheCluster(t *testing.T) {
 	}
 	t.Cleanup(func() { kubectl(t, "", "delete", "namespace", "said-front", "said-back", "said-other", "--wait=false") })
 	kubectl(t, all, "apply", "-f", "-")
-	pods := map[string]*corev1.Pod{}
-	for _, a := range apps {
+	pods, addresses := map[string]*corev1.Pod{}, map[string]string{}
+	find := func(a [2]string) {
+		t.Helper()
 		kubectl(t, "", "rollout", "status", "-n", a[0], "deployment/"+a[1], "--timeout=120s")
 		l, err := c.kube.CoreV1().Pods(a[0]).List(ctx, metav1.ListOptions{LabelSelector: "app=" + a[1], FieldSelector: "status.phase=Running"})
 		if err != nil || len(l.Items) == 0 {
 			t.Fatal(a, err)
 		}
 		pods[a[0]+"/Deployment/"+a[1]] = &l.Items[0]
+	}
+	for _, a := range apps {
+		find(a)
+		// Apps call each other through a Service. Istio's sidecar also only encrypts those calls.
+		s, err := c.kube.CoreV1().Services(a[0]).Get(ctx, a[1], metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		addresses[a[0]+"/Deployment/"+a[1]] = s.Spec.ClusterIP
 	}
 
 	open, closed := 0, 0
@@ -162,6 +174,15 @@ func TestVerdictsOnTheCluster(t *testing.T) {
 		}
 		if x.rules != "" {
 			kubectl(t, x.rules, "apply", "-f", "-")
+		}
+		if x.rules != "" && x.needs.Resource == "" && strings.Contains(label, "ambient") {
+			// Without sidecars, Istio keeps its tunnel to a pod for five minutes, and a network rule only stops new ones.
+			for _, a := range apps[2:] {
+				kubectl(t, "", "rollout", "restart", "-n", a[0], "deployment/"+a[1])
+				kubectl(t, "", "rollout", "status", "-n", a[0], "deployment/"+a[1], "--timeout=120s")
+				kubectl(t, "", "wait", "-n", a[0], "--for=delete", "pod/"+pods[a[0]+"/Deployment/"+a[1]].Name, "--timeout=60s")
+				find(a)
+			}
 		}
 		rs, err := c.Reaches(ctx)
 		if err != nil {
@@ -187,7 +208,7 @@ func TestVerdictsOnTheCluster(t *testing.T) {
 						return a.Namespace+"/"+a.Kind+"/"+a.Name == to && opens(a.Ports, port)
 					})
 					wg.Go(func() {
-						real := asksFor(ctx, c, pod, pods[to].Status.PodIP, port, says)
+						real := asksFor(ctx, c, pod, addresses[to], port, says)
 						mu.Lock()
 						defer mu.Unlock()
 						if says {
