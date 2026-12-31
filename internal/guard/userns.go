@@ -40,6 +40,8 @@ func ownUsers(nodes []corev1.Node) string {
 		}
 		some = true
 		switch {
+		case strings.HasPrefix(n.Spec.ProviderID, "kind://"): // tried with 1.37 and 1.38, which both say that they can
+			return fmt.Sprintf("the node %s is a container of kind, where such a pod doesn't start", n.Name)
 		case !atLeast(i.KubeletVersion, 1, 33):
 			return fmt.Sprintf("the node %s needs Kubernetes 1.33 or later for it", n.Name)
 		case !atLeast(i.KernelVersion, 6, 3):

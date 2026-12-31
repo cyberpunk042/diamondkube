@@ -19,6 +19,8 @@ func TestOwnUsers(t *testing.T) {
 	}
 	good, windows := node("v1.33.0", "6.3.0", true), node("v1.30.0", "10.0.20348", false)
 	windows.Status.NodeInfo.OperatingSystem = "windows"
+	kind := good
+	kind.Spec.ProviderID = "kind://docker/x/x-control-plane"
 	for _, x := range []struct {
 		nodes []corev1.Node
 		why   string // must say this, or "" if they can
@@ -28,6 +30,7 @@ func TestOwnUsers(t *testing.T) {
 		{[]corev1.Node{good, node("v1.34.1", "5.15.0-1021-azure", true)}, "Linux 6.3"},
 		{[]corev1.Node{good, node("v1.34.1", "something", true)}, "Linux 6.3"},
 		{[]corev1.Node{good, node("v1.34.1", "6.12.0", false)}, "runs its containers"},
+		{[]corev1.Node{kind}, "container of kind"},
 		{[]corev1.Node{windows}, "no Linux node"},
 		{nil, "no Linux node"},
 	} {

@@ -36,7 +36,15 @@ func TestFixes(t *testing.T) {
 		image = publicLatest
 	}
 	kubectl(t, apps, "apply", "-f", "-")
-	t.Cleanup(func() { kubectl(t, "", "delete", "namespace", "fix-me") })
+	t.Cleanup(func() {
+		if t.Failed() { // only the events say why a pod didn't start
+			es, _ := c.kube.CoreV1().Events("fix-me").List(ctx, metav1.ListOptions{})
+			for _, e := range es.Items {
+				t.Logf("%s %s: %s", e.InvolvedObject.Name, e.Reason, e.Message)
+			}
+		}
+		kubectl(t, "", "delete", "namespace", "fix-me")
+	})
 	kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/web", "--timeout=45s")
 	kubectl(t, "", "rollout", "status", "-n", "fix-me", "deployment/stuck", "--timeout=45s")
 

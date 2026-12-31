@@ -202,6 +202,7 @@ jobs:
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
       - name: Test against the cluster
         run: |
+          set -o pipefail # or a failed test would pass
           DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 20m -v ./internal/guard/ | tee "$RUNNER_TEMP/log"
           grep -q 'tries map\[dynamic:containers' "$RUNNER_TEMP/log"
       - name: Walk through it in a browser
@@ -533,6 +534,11 @@ jobs:
           kubectl rollout status -n payments deployment/checkout-api --timeout=2m
           kubectl rollout status -n batch statefulset/legacy-worker --timeout=2m
           kubectl rollout status -n frontend deployment/storefront --timeout=2m
+      - name: Fix weak apps, and give one users of its own
+        run: |
+          set -o pipefail
+          DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -timeout 10m -run 'TestFixes$' ./internal/guard/ | tee fixes.txt
+          grep -q 'root inside is user' fixes.txt # kind can't do that, and this machine can
       - name: Test runtime protection
         run: DIAMONDKUBE_TEST_RUNTIME=Tetragon DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -v -timeout 15m -run 'TestRuntime|TestTetragon' ./internal/guard/
       - name: Close the namespaces of K3s, Kyverno and Tetragon, and restart everything in them
@@ -856,6 +862,7 @@ jobs:
         run: demo/old-policies.sh
       - name: Replace them
         run: |
+          set -o pipefail
           DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run TestRetiredOnTheCluster ./internal/guard/ | tee result.txt
           grep -q '^--- PASS: TestRetiredOnTheCluster' result.txt # and not skipped
       - name: Show what went wrong
