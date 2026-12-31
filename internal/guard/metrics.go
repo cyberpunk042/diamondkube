@@ -49,6 +49,28 @@ func (w *Watcher) measure() {
 			fmt.Fprintf(b, "diamondkube_attack_last_timestamp_seconds{app=%s,attack=%s,stopped=\"%t\"} %d\n", label(x.Where), label(x.What), x.Stopped, at(x.Last))
 		}
 	}
+	about("diamondkube_refused_connection_last_timestamp_seconds", "When a connection of this app was last refused.")
+	for _, from := range slices.Sorted(maps.Keys(n.Callers)) {
+		if c := n.Callers[from]; !c.Quiet {
+			fmt.Fprintf(b, "diamondkube_refused_connection_last_timestamp_seconds{app=%s} %d\n", label(from), at(c.Last))
+		}
+	}
+	about("diamondkube_refused_places", "Places that refused this app lately. An app that looks around has many.")
+	for _, from := range slices.Sorted(maps.Keys(n.Callers)) {
+		if c := n.Callers[from]; !c.Quiet {
+			fmt.Fprintf(b, "diamondkube_refused_places{app=%s} %d\n", label(from), len(c.Doors))
+		}
+	}
+	about("diamondkube_refused_pod_last_timestamp_seconds", "When a pod was last refused. Kind is app, dangerous or other.")
+	for _, id := range slices.Sorted(maps.Keys(n.Turned)) {
+		x, kind := n.Turned[id], "other"
+		if x.App {
+			kind = "app"
+		} else if risky(x.Why) {
+			kind = "dangerous"
+		}
+		fmt.Fprintf(b, "diamondkube_refused_pod_last_timestamp_seconds{what=%s,id=%s,kind=%s} %d\n", label(x.What), label(id), label(kind), at(x.Last))
+	}
 	s := b.String()
 	w.page.Store(&s)
 	w.turned.Store(time.Now().Unix())

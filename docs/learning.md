@@ -50,7 +50,7 @@ Something that didn't happen while it listened isn't in the list. So it tells yo
 
 **You decide.** Nothing opens by itself, because an attacker who's already inside also makes connections. Allow what you recognise, and look into what surprises you.
 
-**After you close everything, keep it on.** It then also lists what your rules refuse. That's either an app that you forgot, or someone who shouldn't be there.
+**After you close everything, keep it on.** It then also lists what your rules refuse. That's either an app that you forgot, or someone who shouldn't be there. [The watcher](watching.md#refused-connections) can tell you about those by itself, without the learner.
 
 It also works the other way: "In your settings, but not heard" lists connections that stay open because a setting mentions them, though nobody uses them.
 

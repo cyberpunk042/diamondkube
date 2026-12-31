@@ -93,7 +93,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `istio` | 20 and 14 | Once in ambient mode and once with sidecars: only encrypted calls from known callers, with Istio's own namespace closed as well |
 | `egress` | 6 | One website for one app, through Istio's gateway |
 | `visitors` | 5 to 8 | Six runs: Traefik, Envoy Gateway, Contour, Kong, and Istio's gateway in both modes. Visitors get in, and nobody gets around the gateway |
-| `learn` | 7 and 9 | Learns from real traffic, once with Cilium in the cluster, and once with Calico from this computer |
+| `learn` | 12 and 14 | Learns from real traffic, once with Cilium in the cluster, and once with Calico from this computer. The watcher then has to tell about a refused stranger, once |
 
 ### Next to other tools
 
@@ -176,7 +176,7 @@ The test is the same for all six. At first, nobody gets in. Then one name leads 
 
 | Variant | Who listens | What's different |
 |---|---|---|
-| `learn (cilium)` | A small program in the cluster, which reads from Cilium's Hubble | It hears the *names* of places outside the cluster, and that they're refused later. The job also stops the learner, keeps what it learned, and then makes it forget |
+| `learn (cilium)` | A small program in the cluster, which reads from Cilium's Hubble | It hears the *names* of places outside the cluster, and that they're refused later. The watcher in the cluster must hear Cilium too. The job also stops the learner, keeps what it learned, and then makes it forget |
 | `learn (calico)` | DiamondKube on this computer, which reads from Calico's Whisker | Calico only says *that* an app connects outside, and not where. The page must say so, instead of guessing |
 
 Both must hear a connection that no setting mentions, and a job that only runs for a second. They must also say which job hasn't run yet, and which app they heard nothing of.

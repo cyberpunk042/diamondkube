@@ -21,7 +21,10 @@ import (
 
 // Hubble listens to Cilium, through Hubble Relay. The relay collects the flows of every node, so we
 // need no rights in Kubernetes for this.
-type Hubble struct{ Address string }
+type Hubble struct {
+	Address string
+	Refused bool // only ask for what a rule refused
+}
 
 // Name of the network.
 func (Hubble) Name() string { return "Cilium" }
@@ -47,8 +50,11 @@ func (h Hubble) Listen(ctx context.Context, since time.Time, tell func(Report)) 
 		return relayError(h.Address, err)
 	}
 	proto := []string{"tcp", "udp"}
-	q := &hubble.GetFlowsRequest{Follow: true, Since: timestamppb.New(since),
-		Whitelist: []*hubble.FlowFilter{{Verdict: []int32{forwarded}, Reply: []bool{false}, Protocol: proto}, {Verdict: []int32{dropped}, Protocol: proto}},
+	want := []*hubble.FlowFilter{{Verdict: []int32{dropped}, Protocol: proto}}
+	if !h.Refused {
+		want = append(want, &hubble.FlowFilter{Verdict: []int32{forwarded}, Reply: []bool{false}, Protocol: proto})
+	}
+	q := &hubble.GetFlowsRequest{Follow: true, Since: timestamppb.New(since), Whitelist: want,
 		// Only what we read. That's about a tenth of a flow.
 		FieldMask: &fieldmaskpb.FieldMask{Paths: []string{"time", "verdict", "drop_reason_desc", "IP.source", "IP.destination", "l4",
 			"source.namespace", "source.labels", "source.pod_name", "source.workloads",

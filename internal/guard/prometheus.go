@@ -177,6 +177,14 @@ func alertRules(p picker, sends bool) *unstructured.Unstructured {
 				"It was stopped. If it wasn't you, treat the app as broken into."),
 			rule("DiamondKubeExploited", "max by (vulnerability) (diamondkube_exploited_apps) > 0", "", "critical", "{{ $labels.vulnerability }} is known to be exploited, and {{ $value }} of your apps have it",
 				"Update their images. To see which, and to what: open diamondkube, then the facet Vulnerabilities."),
+			rule("DiamondKubeCannotStart", `time() - max by (what) (diamondkube_refused_pod_last_timestamp_seconds{kind="app"}) < 900`, "", "warning", "{{ $labels.what }} can't start new pods",
+				"Its old pods keep running, if there are any. To see why: open diamondkube, then Ask, Why was it refused?"),
+			rule("DiamondKubeDangerousPod", `time() - max by (what) (diamondkube_refused_pod_last_timestamp_seconds{kind="dangerous"}) < 900`, "", "critical", "Someone tried to start {{ $labels.what }}, which could take over its node",
+				"It didn't start. If it wasn't you or a colleague, find out whose account it was."),
+			rule("DiamondKubeConnectionRefused", "time() - max by (app) (diamondkube_refused_connection_last_timestamp_seconds) < 900", "", "warning", "{{ $labels.app }} was refused a connection",
+				"If it needs it, allow it in step 4 of the wizard. If not, look at the app: someone inside it may be looking for a way on."),
+			rule("DiamondKubeLooksAround", fmt.Sprintf("max by (app) (diamondkube_refused_places) >= %d", manyDoors), "", "critical", "{{ $labels.app }} looks around",
+				"Many different places refused it. An ordinary app knows where it wants to go. Treat it as broken into."),
 			rule("DiamondKubeCannotCheck", `max(diamondkube_problems{level="unsure"}) > 0`, "30m", "warning", "DiamondKube can't check everything", "To see what: diamondkube check"))
 	}
 	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}})

@@ -195,6 +195,43 @@ func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstruc
 	}
 }
 
+// listensTo tells the watcher where Hubble Relay is. Without one, nothing changes.
+func listensTo(parts []*unstructured.Unstructured, relay string) error {
+	for _, o := range parts {
+		if o.GetKind() != "Deployment" || relay == "" {
+			continue
+		}
+		l, _, _ := unstructured.NestedSlice(o.Object, "spec", "template", "spec", "containers")
+		ct := l[0].(map[string]any)
+		ct["env"] = append(list(ct["env"]), map[string]any{"name": RelayVariable, "value": relay})
+		if err := unstructured.SetNestedSlice(o.Object, l, "spec", "template", "spec", "containers"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deaf says why the watcher in the cluster hears of no refused connection.
+func (c *Cluster) deaf(ctx context.Context, d *appsv1.Deployment) (string, error) {
+	for _, ct := range d.Spec.Template.Spec.Containers {
+		if slices.ContainsFunc(ct.Env, func(e corev1.EnvVar) bool { return e.Name == RelayVariable }) {
+			return "Hubble Relay doesn't answer the watcher. Its network limits may miss that connection: run the wizard once more.", nil
+		}
+	}
+	e, err := c.ear(ctx)
+	switch {
+	case err != nil:
+		return "", err
+	case e.address() != "":
+		return "Hubble Relay is there now. Update the watcher, so that it listens to it.", nil
+	case e.network == "Cilium":
+		return e.why, nil
+	case e.network == "Calico":
+		return "Calico lets no program in the cluster see them. The watcher can hear them on your computer: diamondkube watch", nil
+	}
+	return "Your network doesn't report them. Cilium with Hubble Relay does, and so do Istio without sidecars and Linkerd.", nil
+}
+
 // mark adds our label. Without it, we never touch an object again.
 func mark(o *unstructured.Unstructured) {
 	l := o.GetLabels()
@@ -243,6 +280,13 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 	}
 	parts, err := watcherParts(image, c.Context, w)
 	if err != nil {
+		return err
+	}
+	e, err := c.ear(ctx)
+	if err != nil {
+		return err
+	}
+	if err := listensTo(parts, e.address()); err != nil {
 		return err
 	}
 	core := c.kube.CoreV1()
@@ -620,13 +664,20 @@ func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) 
 			cluster = v
 		}
 	}
+	relay := ""
 	for _, e := range ct.Env {
-		if e.Name == "TZ" {
+		switch e.Name {
+		case "TZ":
 			w.Zone = e.Value
+		case RelayVariable:
+			relay = e.Value
 		}
 	}
 	parts, err := watcherParts(ct.Image, cluster, w)
 	if err != nil {
+		return nil, err
+	}
+	if err := listensTo(parts, relay); err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
@@ -695,6 +746,8 @@ type WatcherState struct {
 	Broken    int       `json:"broken"`
 	Failing   bool      `json:"failing"`
 	Problem   string    `json:"problem,omitempty"` // why it doesn't run
+	Ears      []string  `json:"ears"`              // what tells it about refused connections
+	Deaf      string    `json:"deaf,omitempty"`    // why nothing does
 	Prom      PromState `json:"prometheus"`
 }
 
@@ -713,7 +766,7 @@ func startedAt(d *appsv1.Deployment) (at time.Time) {
 
 // WatcherState reads how the watcher is doing.
 func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
-	s := &WatcherState{Through: []string{}}
+	s := &WatcherState{Through: []string{}, Ears: []string{}}
 	var err error
 	if s.Prom, err = c.prometheus(ctx); err != nil {
 		return nil, err
@@ -739,6 +792,12 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 	s.Told = !n.Summary.IsZero() && len(n.Waiting) == 0
 	s.Running = d.Status.ReadyReplicas > 0 && time.Since(n.Checked) < 15*time.Minute
 	s.Scanned = n.Scanned
+	s.Ears = append(s.Ears, n.Ears...)
+	if len(s.Ears) == 0 {
+		if s.Deaf, err = c.deaf(ctx, d); err != nil {
+			return nil, err
+		}
+	}
 	s.Starting = !s.Running && startedAt(d).After(time.Now().Add(-firstCheck))
 	if d.Status.ReadyReplicas > 0 && !s.Running && !s.Starting {
 		s.Problem = "It runs, but none of its checks has worked yet, or not lately."

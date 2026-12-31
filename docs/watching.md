@@ -71,16 +71,45 @@ After saving your setup in step 7, choose Slack, email or Prometheus. **Send a t
 | Protection stopped working, or works again | Within about a minute |
 | An attack was blocked | Within about half a minute, if you have KubeArmor or Tetragon |
 | One of your apps has a vulnerability that attackers use, or no longer has it | Within 15 minutes after your scanner found out, if you have [a scanner](vulnerabilities.md) |
+| An app can't start new pods any more, because a rule, a quota or anything else refuses them | Within about 5 minutes |
+| Someone tried to start a pod that could take over its node | Within about 5 minutes, or 15 if Kubernetes itself refused it |
+| An app was refused a connection, or looks around for one | [Within about 2 minutes](#refused-connections), if your network reports it |
 | New images can't start, although they [wait for a scan](vulnerabilities.md#scan-first-start-later) | Within about a minute |
 | It can't check your cluster any more | After three failed checks in a row |
-| Everything else: new apps that nothing covers, what it couldn't check, and how often each attack was tried | Once a day, in one summary |
+| Everything else: new apps that nothing covers, what it couldn't check, other pods that were refused, and how often each attack or connection was tried | Once a day, in one summary |
 
 - **One message per problem, not per event.** A thousand blocked shells are one message, and a count in the daily summary. A problem that keeps coming back goes quiet after three messages, until it has been fine for a day.
 - **No alarm about yourself.** While the wizard changes your rules or runs its test attacks, the watcher waits. Afterwards it compares with your new rules.
 - **No secrets in messages.** They name the app and the program, never a full command line, because that can contain a password.
-- **It can only read.** It has [the same rights as the check](check-access.yaml), and can write only its own notes and the [list of refused images](vulnerabilities.md#refusing-those-images). There's one exception, which you turn on yourself: if [new images wait for their scan](vulnerabilities.md#scan-first-start-later), it also writes the list of scanned images, and lets waiting pods start. A policy makes sure that it can't change anything else in a pod. It can't read Secrets through Kubernetes. Its own one is handed to it as files.
+- **It can only read.** It has [the same rights as the check](check-access.yaml), also for the cluster's events and Kubernetes' own numbers, and can write only its own notes and the [list of refused images](vulnerabilities.md#refusing-those-images). There's one exception, which you turn on yourself: if [new images wait for their scan](vulnerabilities.md#scan-first-start-later), it also writes the list of scanned images, and lets waiting pods start. A policy makes sure that it can't change anything else in a pod. It can't read Secrets through Kubernetes. Its own one is handed to it as files.
 - **Your own rules apply to it too.** With "Only known places", its image is let in, but only tied to its exact content. Run the wizard once more after starting it, and its namespace gets your network limits as well.
 - **The address and key stay in a Kubernetes Secret,** and never go into your saved setup or the export.
+
+### Refused connections
+
+A closed network refuses in silence. That's either an app that you forgot, or someone inside an app who looks for a way on. So the watcher tells you:
+
+```text
+Refused on production: connections of 2 apps
+
+- checkout-api in payments may not reach mail.example.com, port 587
+   Cilium refused it.
+- storefront in frontend looks around
+   It was refused at 10 different places or more: cache in data, port 6379, ledger in books, port 7070, …
+```
+
+- **Each pair of apps is told once,** and all of an hour come together. After ten places, one app isn't told place by place any more: it *looks around*. An ordinary app knows where it wants to go.
+- **Visitors from outside and nodes are only counted,** in the daily summary.
+
+Who can report this depends on what you run. Step 7 shows what the watcher hears from.
+
+| You have | Who reports it | What to know |
+|---|---|---|
+| Cilium with [Hubble Relay](learning.md#what-you-need) | Cilium | Right away. If you turn the relay on later, update the watcher once |
+| Istio without sidecars | Istio's proxy on each node | What Istio's own rules refuse. Within a minute |
+| Linkerd | Its proxy next to each app | What Linkerd's own rules refuse. Within 15 minutes, for up to 300 pods |
+| Calico with Whisker | Calico, but not to a program in your cluster | Run [the watcher on your computer](#without-putting-it-in-the-cluster) |
+| Another network, or Istio with sidecars | Nobody | The rules work all the same. You just don't hear of it |
 
 ### With Slack
 

@@ -22,7 +22,9 @@ import (
 )
 
 func emptyNotes() *Notes {
-	return &Notes{Problems: map[string]*trouble{}, Attacks: map[string]*attack{}}
+	n := &Notes{}
+	n.fill()
+	return n
 }
 
 func gone(names ...string) *Review {

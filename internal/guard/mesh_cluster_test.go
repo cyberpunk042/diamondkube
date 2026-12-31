@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -283,8 +284,12 @@ func TestIstioOnTheCluster(t *testing.T) {
 	if asks("mesh-plain", "old", ledger(), "9001") {
 		t.Error("the door is open on a port that nobody needs")
 	}
+	began := time.Now()
 	if asks("mesh-other", "other", "checkout-api.payments", "8080") {
 		t.Error("a stranger in the mesh called checkout-api")
+	}
+	if mode != "sidecar" { // sidecars keep it to themselves
+		refusedBy(t, c, ctx, began, readOnly(t, c).ztunnelRefused, "other in mesh-other", "checkout-api in payments, port 8080")
 	}
 	if !asks("payments", "mesh-nosy", "checkout-api.payments", "8080") {
 		t.Error("an app of the same namespace may still call checkout-api here")

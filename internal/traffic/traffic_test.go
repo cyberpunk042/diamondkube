@@ -198,7 +198,7 @@ func TestHubble(t *testing.T) {
 		return errors.New("it stops")
 	})
 	var got []Report
-	err := Hubble{at}.Listen(t.Context(), day, func(r Report) { got = append(got, r) })
+	err := Hubble{Address: at}.Listen(t.Context(), day, func(r Report) { got = append(got, r) })
 	if err == nil || !strings.Contains(err.Error(), "it stops") {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@
 const { chromium } = require('playwright-core');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 const root = path.join(__dirname, '..'), shots = path.join(root, 'shots', 'learn'), away = process.env.OUTSIDE || '1.1.1.1', mesh = !!process.env.MESH;
@@ -130,6 +131,26 @@ async function main() {
   if (!calico) ok('it hears that the place outside is refused now', s.places.some(o => o.site === away + ':443' && o.refused), JSON.stringify(s.places));
   ok('and still nothing that isn’t there', s.places.every(o => o.app.endsWith('/writer') || !o.app.startsWith('books/')), JSON.stringify(s.places));
   await shot('03-refused');
+
+  // The watcher tells about the stranger too: on this computer with everything else, and in the cluster with Cilium.
+  await step(5); await next(); await next(); await click('keep');
+  const told = [];
+  const slack = http.createServer((q, r) => { let b = ''; q.on('data', d => { b += d; }); q.on('end', () => { told.push(JSON.parse(b).text); r.end('ok'); }); });
+  await new Promise(done => slack.listen(0, '127.0.0.1', done));
+  const watcher = spawn(path.join(root, 'diamondkube'), ['watch', '-name', 'test', '-file', path.join(shots, 'diamondkube.yaml'), '-notes', path.join(shots, 'watch.json')],
+    { stdio: 'inherit', env: { ...process.env, DIAMONDKUBE_SLACK_WEBHOOK: `http://127.0.0.1:${slack.address().port}/` } });
+  process.on('exit', () => watcher.kill());
+  const about = () => told.find(m => m.includes('Refused on test: connections') && m.includes(`${stranger} in books may not reach ledger in books, port 7070`));
+  for (const end = Date.now() + 420e3; !about() && Date.now() < end; await sleep(5)) kc(`exec -n books deployment/${stranger} -- nc -z -w 2 ledger 7070`);
+  ok('the watcher tells who was refused where', !!about(), JSON.stringify(told));
+  ok('and only once', told.filter(m => m.includes(`${stranger} in books`)).length === 1 && !told.some(m => m.includes('writer in books may not reach ledger')), JSON.stringify(told));
+  watcher.kill(); slack.close();
+  if (!calico) {
+    await p.click('input[name=alert-via][value=slack]'); await p.fill('input[name=alert-slack]', 'http://nobody.books.svc/'); await click('watch');
+    for (const end = Date.now() + 240e3; Date.now() < end && !(await p.evaluate(() => state.watcher.ears.length)); await sleep(5)) { await p.evaluate(() => loadWatcher().then(render)); }
+    ok('in the cluster, it hears from Cilium what’s refused', /It hears of refused connections from Cilium/.test(await text()), await text() + kc('logs -n diamondkube deployment/diamondkube-watcher --tail=20'));
+    await click('watchStop'); await step(4);
+  }
 
   if (!calico) {
     await click('learnStop');

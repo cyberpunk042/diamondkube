@@ -100,7 +100,7 @@ const testShared = {
   go: 'readonly', render: 'readonly', chip: 'readonly',
   ask: 'readonly', denies: 'readonly', live: 'readonly', isDoor: 'readonly',
   sameWay: 'readonly', ANYONE: 'readonly', OUTSIDE: 'readonly', appOf: 'readonly',
-  sameLink: 'readonly', isAllowed: 'readonly', sitesAt: 'readonly', loadLearned: 'readonly',
+  sameLink: 'readonly', isAllowed: 'readonly', sitesAt: 'readonly', loadLearned: 'readonly', loadWatcher: 'readonly',
   learn: 'readonly', answers: 'readonly', TABS: 'readonly', heading: 'readonly',
   tile: 'readonly', LEVELS: 'readonly', CHIP: 'readonly', color: 'readonly',
   MARK: 'readonly', rights: 'readonly', linkable: 'readonly', siteButton: 'readonly',

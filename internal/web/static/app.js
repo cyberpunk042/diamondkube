@@ -579,12 +579,13 @@ function watchIt() {
       : ['text-emerald-300', `The watcher checks every minute, and tells you through ${through.join(' and ')}.`];
     return box(`<p role="status" class="text-sm ${say[0]} mt-2 break-words">${esc(say[1])}</p>
       ${w.running ? `<p class="text-xs text-slate-400 mt-1">Last check: ${esc(new Date(w.checked).toLocaleTimeString())}. ${w.broken ? count(w.broken, 'protection isn’t', 'protections aren’t') + ' working.' : 'All your rules are in place.'} ${p.loaded && p.routed ? 'If it stops, Prometheus tells you.' : 'If it stops, its daily summary doesn’t come.'}</p>` : ''}
+      ${w.running ? `<p class="text-xs text-slate-400 mt-1">${w.ears.length ? `It hears of refused connections from ${esc(w.ears.join(' and '))}.` : `It doesn’t hear of refused connections. ${esc(w.deaf)}`}</p>` : ''}
       ${fine ? '' : '<pre class="mt-2 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap">kubectl logs -n diamondkube deployment/diamondkube-watcher</pre>'}
       <div class="flex flex-wrap gap-3 mt-3"><button data-do="watchLook" class="btn-soft !py-1.5">Look again</button><button data-do="watchChange" class="btn-soft !py-1.5">Change it</button><button data-do="watchStop" class="btn-soft !py-1.5">Remove it</button></div>`);
   }
   const field = (name, label, more = '') => `<label class="block text-xs text-slate-400">${label}<input name="alert-${name}" value="${esc(a[name])}" autocomplete="off" spellcheck="false" ${more} class="mt-1 w-full p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label>`;
   const way = (value, title) => `<label class="flex items-center gap-2 text-sm cursor-pointer"><input type="radio" name="alert-via" value="${value}" ${a.via === value ? 'checked' : ''} class="accent-cyan-400 w-4 h-4">${title}</label>`;
-  return box(`<p class="text-sm text-slate-400 mt-1 max-w-xl">A small program in your cluster runs the check every minute. It tells you at once when protection stops working or an attack is blocked, and sends one summary a day. It can read, but it can’t change your apps or rules.</p>
+  return box(`<p class="text-sm text-slate-400 mt-1 max-w-xl">A small program in your cluster runs the check every minute. It tells you at once when protection stops working, an attack is blocked or a new pod is refused, and sends one summary a day. It can read, but it can’t change your apps or rules.</p>
     <div class="flex flex-wrap gap-x-6 gap-y-2 mt-4">${way('slack', 'Slack')}${way('email', 'Email, with Resend')}${p.found ? way('prometheus', 'Only Prometheus') : ''}</div>
     <div class="grid md:grid-cols-2 gap-3 mt-3">
       ${a.via === 'slack' ? `<div class="md:col-span-2">${field('slack', 'Webhook address. In Slack, make an app with an incoming webhook for one channel.', 'type="password" placeholder="https://hooks.slack.com/services/…"')}</div>` : ''}

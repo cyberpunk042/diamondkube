@@ -123,6 +123,35 @@ The watcher itself, and mostly the question *when to say something*. `Run()` che
 - Our own test attacks are kept apart, so that step 6 doesn't alarm your colleagues.
 - Messages are noted before they're sent. `stuck()` only counts those that have waited for more than a minute.
 
+### hear.go
+
+[`internal/guard/hear.go`](../../internal/guard/hear.go)
+
+Who can say that a connection was refused? `HearInside()` finds Hubble Relay for the watcher in the cluster. `HearOutside()` does the same for one on your computer, where Calico works too. The meshes don't report anything, so `ztunnelRefused()` and `linkerdRefused()` read the logs of their proxies.
+
+**Good to know**
+
+- `readZtunnel()` and `readLinkerd()` read lines that were written for people. A new version of a mesh could word them differently, and then we'd hear nothing. So CI has a stranger refused by the real thing each time.
+- `lines()` never keeps a whole log. A mesh writes a line for each connection.
+- After 5000 reports between two looks, the rest is dropped. They would only count up.
+
+### denied.go
+
+[`internal/guard/denied.go`](../../internal/guard/denied.go)
+
+What to say about a refused connection. `phonebook()` finds the apps behind the addresses, `knocked()` counts, and `callers()` writes one message an hour at most. After ten places, an app isn't told place by place any more: it looks around.
+
+### turned.go
+
+[`internal/guard/turned.go`](../../internal/guard/turned.go)
+
+What to say about pods that weren't allowed to start. `turnedAway()` takes them from [`refusal.go`](policies.md#refusalgo), which also answers "Why was it refused?" in the wizard.
+
+**Good to know**
+
+- What Kubernetes itself refuses leaves no trace but a number. `lockCounts()` reads that from the API server. With several servers, each counts for itself, and each answer comes from another one. So `since()` remembers them apart, by the moment that they started.
+- An app that tries again and again raises the same number. So `counted()` only speaks up if no app is known to do that.
+
 ### watcher.go
 
 [`internal/guard/watcher.go`](../../internal/guard/watcher.go)

@@ -23,7 +23,7 @@
 | **[Ask](docs/ask.md)** | What could an attacker reach from this app? How would an attack go on, and what cuts it off? Why was my app refused? What may apps do? It needs no AI for this, but you can add a language model |
 | **[The wizard](docs/how-it-works.md#the-wizards-seven-steps)** | Turns a few answers into policies. Shows which apps would be blocked and [writes the fixes](docs/apps.md#fixing-the-weak-apps). Applies, watches your apps, and puts everything back if one breaks. Then attacks it to prove that it works |
 | **[Open a connection](docs/network.md#open-a-connection)** | Between any two apps, in and out of the mesh, for visitors, or to a website. One click opens it, one click closes it |
-| **[The check and the watcher](docs/watching.md)** | Tell you when protection is gone or an attack was blocked, through Slack, email or Prometheus |
+| **[The check and the watcher](docs/watching.md)** | Tell you when protection is gone, an attack was blocked, or an app was refused a connection or can't start, through Slack, email or Prometheus |
 | **[Report for an auditor](docs/reports.md)** | What your cluster really refuses, next to the CIS Benchmark and two NIST standards |
 | **[All your clusters](docs/clusters.md)** | Side by side, the weakest first. Take a setup from one to the next, and see where they differ |
 | **[Export](docs/git.md)** | Everything as files for your infrastructure repository, also for Argo CD |

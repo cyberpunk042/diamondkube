@@ -469,14 +469,14 @@ func watch(args []string) error {
 	if err != nil {
 		return err
 	}
-	w := &guard.Watcher{Cluster: c, Name: *title, Tell: tell, Daily: at, Tested: c.Tested,
+	w := &guard.Watcher{Cluster: c, Name: *title, Tell: tell, Daily: at, Tested: c.Tested, Hear: c.HearOutside,
 		Log:  func(s string) { fmt.Println(time.Now().Format(time.RFC3339), s) },
 		Load: func(context.Context) (*guard.Record, error) { return guard.LoadRecord(o.file) }, Keep: guard.NotesFile(*notes)}
 	if w.Name == "" {
 		w.Name = c.Context
 	}
 	if *inside {
-		w.Load, w.Keep, w.Refresh = c.Setup, c.NotesInCluster(), true
+		w.Load, w.Keep, w.Refresh, w.Hear = c.Setup, c.NotesInCluster(), true, guard.HearInside
 	} else if _, err := guard.LoadRecord(o.file); err != nil {
 		return err
 	}

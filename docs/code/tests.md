@@ -84,6 +84,8 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`review_test.go`](../../internal/guard/review_test.go) | A loose rule next to ours is found, and a damaged file is refused |
 | [`export_test.go`](../../internal/guard/export_test.go) | The same setup gives the same files, and no name can lead out of the folder |
 | [`zip_test.go`](../../internal/guard/zip_test.go) | A download that you unpacked counts as an earlier export, and only scripts can be run |
+| [`denied_test.go`](../../internal/guard/denied_test.go) | Lines of the meshes' proxies, one message for each new pair, one for someone who tries every door, and names for both sides |
+| [`turned_test.go`](../../internal/guard/turned_test.go) | An app that can't start is news, and an ordinary mistake isn't. The numbers of several API servers don't mix |
 | [`watch_test.go`](../../internal/guard/watch_test.go) | One message for one problem, and the exact rights of the watcher |
 | [`apply_test.go`](../../internal/guard/apply_test.go) | A webhook with no failure behaviour, and a malformed watcher manifest, are errors, never panics. And the watcher is never left without its secret |
 | [`install_test.go`](../../internal/guard/install_test.go) | The Kyverno install command CI runs is pinned to the chart we tested |
@@ -182,6 +184,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`report_cluster_test.go`](../../internal/guard/report_cluster_test.go) | The report before and after the rules |
 | [`review_cluster_test.go`](../../internal/guard/review_cluster_test.go) | Weakens policies in several ways. The check must find each one, also with an account that may only read |
 | [`export_cluster_test.go`](../../internal/guard/export_cluster_test.go) | Removes everything, and brings it back from the exported files alone |
+| [`denied_cluster_test.go`](../../internal/guard/denied_cluster_test.go) | With only the watcher's rights: a refused app is found by name, and Kubernetes counts what it refused itself |
 | [`watch_cluster_test.go`](../../internal/guard/watch_cluster_test.go) | A deleted rule and a blocked shell each give exactly one message, also after a restart |
 | [`nodes_cluster_test.go`](../../internal/guard/nodes_cluster_test.go) | Stops nodes with Docker while apps call each other and attacks go on. No door opens, and no app stops |
 | [`nirmata_cluster_test.go`](../../internal/guard/nirmata_cluster_test.go) | Step 2 recognises a Nirmata Service Agent by its Remediator kind, and stays quiet without one |

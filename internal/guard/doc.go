@@ -89,6 +89,7 @@
 //
 //   - record.go, review.go: the saved setup, and the check
 //   - watch.go, watcher.go: the check that never sleeps, and putting it into the cluster
+//   - hear.go, denied.go, turned.go: who reports refused connections, and what the watcher says about those and refused pods
 //   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them
 //   - export.go: everything as files for Git
 //   - zip.go: the same files, packed for a download

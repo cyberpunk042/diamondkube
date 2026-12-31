@@ -28,6 +28,7 @@ type Refusal struct {
 	Name      string    `json:"name"`
 	At        time.Time `json:"at"`
 	Now       bool      `json:"now"` // it still can't start
+	App       bool      `json:"app"` // the app is there, and its pods were refused. Otherwise someone tried to make it
 	By        string    `json:"by"`  // who refused it
 	Reasons   []Reason  `json:"reasons"`
 	// Said is the cluster's own text. Anyone who can write a policy can put words in it.
@@ -139,7 +140,7 @@ func WhyRefused(said string) (by string, out []Reason) {
 // its notes for a while, usually an hour, so older ones are gone.
 func (c *Cluster) Refusals(ctx context.Context) ([]Refusal, error) {
 	all := map[string]*Refusal{}
-	note := func(ns, kind, name, said string, at time.Time, now bool) {
+	note := func(ns, kind, name, said string, at time.Time, app, now bool) {
 		if strings.HasPrefix(ns, testPrefix) || strings.HasPrefix(name, testPrefix) {
 			return // our own test attacks
 		}
@@ -155,7 +156,7 @@ func (c *Cluster) Refusals(ctx context.Context) ([]Refusal, error) {
 		} else if at.After(old.At) {
 			old.At, old.By, old.Said = at, by, cut(said, 700)
 		}
-		old.Now = old.Now || now
+		old.Now, old.App = old.Now || now, old.App || app
 		for _, r := range why { // an app that breaks several rules gets a message for each
 			if !slices.Contains(old.Reasons, r) {
 				old.Reasons = append(old.Reasons, r)
@@ -182,7 +183,7 @@ func (c *Cluster) Refusals(ctx context.Context) ([]Refusal, error) {
 		for _, x := range d.Status.Conditions {
 			if x.Type == "ReplicaFailure" && x.Status == corev1.ConditionTrue {
 				stuck[d.Namespace+"/"+d.Name] = true
-				note(d.Namespace, "Deployment", d.Name, x.Message, x.LastUpdateTime.Time, true)
+				note(d.Namespace, "Deployment", d.Name, x.Message, x.LastUpdateTime.Time, true, true)
 			}
 		}
 	}
@@ -238,7 +239,7 @@ func (c *Cluster) Refusals(ctx context.Context) ([]Refusal, error) {
 	if err := events("FailedCreate", func(e corev1.Event, at time.Time) {
 		ns := e.InvolvedObject.Namespace
 		kind, name := app(ns, e.InvolvedObject.Kind, e.InvolvedObject.Name)
-		note(ns, kind, name, e.Message, at, kind == "Deployment" && stuck[ns+"/"+name])
+		note(ns, kind, name, e.Message, at, true, kind == "Deployment" && stuck[ns+"/"+name])
 	}); err != nil {
 		return nil, err
 	}
@@ -246,7 +247,7 @@ func (c *Cluster) Refusals(ctx context.Context) ([]Refusal, error) {
 	if err := events("PolicyViolation", func(e corev1.Event, at time.Time) {
 		if m := blockedEvent.FindStringSubmatch(e.Message); m != nil && m[1] != "Policy" {
 			kind, name := app(m[2], m[1], m[3])
-			note(m[2], kind, name, "Policy "+e.InvolvedObject.Name+" failed: denied the request: "+e.Message, at, false)
+			note(m[2], kind, name, "Policy "+e.InvolvedObject.Name+" failed: denied the request: "+e.Message, at, false, false)
 		}
 	}); err != nil {
 		return nil, err

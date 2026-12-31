@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	mail "github.com/cyberpunk042/diamondkube/internal/alert"
+	"github.com/cyberpunk042/diamondkube/internal/traffic"
 )
 
 // The watcher runs the check by itself and tells people what it finds. It keeps notes, so that one
@@ -78,6 +79,39 @@ type Notes struct {
 	Problems map[string]*trouble `json:"problems"`
 	Attacks  map[string]*attack  `json:"attacks"`
 	Waiting  []mail.Message      `json:"waiting,omitempty"`
+
+	// Refused connections, by the app that asked, and when we last told about them. Ears are what reports them.
+	Callers map[string]*caller `json:"callers,omitempty"`
+	Called  time.Time          `json:"called,omitzero"`
+	Ears    []string           `json:"ears,omitempty"`
+	// What couldn't start, and what Kubernetes itself counted: by rule, and how far each API server's counters were.
+	Turned  map[string]*turned        `json:"turned,omitempty"`
+	Locked  map[string]int            `json:"locked,omitempty"`
+	Servers map[string]map[string]int `json:"servers,omitempty"`
+	Counted time.Time                 `json:"counted,omitzero"`
+	Warned  time.Time                 `json:"warned,omitzero"`
+}
+
+// fill makes the maps that aren't there yet, also in notes of an older version.
+func (n *Notes) fill() {
+	if n.Problems == nil {
+		n.Problems = map[string]*trouble{}
+	}
+	if n.Attacks == nil {
+		n.Attacks = map[string]*attack{}
+	}
+	if n.Callers == nil {
+		n.Callers = map[string]*caller{}
+	}
+	if n.Turned == nil {
+		n.Turned = map[string]*turned{}
+	}
+	if n.Locked == nil {
+		n.Locked = map[string]int{}
+	}
+	if n.Servers == nil {
+		n.Servers = map[string]map[string]int{}
+	}
 }
 
 // say puts a message in the queue. If too many wait, the oldest go.
@@ -287,6 +321,8 @@ func (n *Notes) summarize(now time.Time, cluster string, hello bool) {
 			delete(n.Attacks, id)
 		}
 	}
+	items = append(items, n.refusedPods(now)...)
+	items = append(items, n.refusedCalls(now)...)
 	add(Unsure, "Couldn't check: ")
 	add(Warning, "")
 	title := "Still protected: " + cluster
@@ -333,6 +369,8 @@ type Watcher struct {
 	Log     func(string)
 	// Tested tells when DiamondKube last ran its own test attacks, if it can know.
 	Tested func(context.Context) (from, to time.Time)
+	// Hear finds what reports refused connections. It may return nothing. Without it, only the proxies of a mesh count.
+	Hear func(context.Context) (traffic.Source, error)
 
 	// How often. Zero means the usual.
 	Quick, Full, Read, Settle time.Duration
@@ -342,6 +380,9 @@ type Watcher struct {
 	waits  map[string]*wait       // by sender
 	stored string
 	saved  time.Time
+	heard  knocks
+	reads  map[string]time.Time   // when each kind of proxy was last read
+	said   map[string]bool        // what the log says only once
 	page   atomic.Pointer[string] // its metrics
 	turned atomic.Int64           // when it last came round
 }
@@ -364,11 +405,20 @@ type Keeper interface {
 // Run watches. It only returns an error that waiting won't solve.
 func (w *Watcher) Run(ctx context.Context) error {
 	w.Quick, w.Full, w.Read, w.Settle = cmp.Or(w.Quick, time.Minute), cmp.Or(w.Full, 15*time.Minute), cmp.Or(w.Read, 20*time.Second), cmp.Or(w.Settle, 15*time.Second)
-	w.lines, w.waits = map[[32]byte]time.Time{}, map[string]*wait{}
+	w.lines, w.waits, w.reads, w.said = map[[32]byte]time.Time{}, map[string]*wait{}, map[string]time.Time{}, map[string]bool{}
 	if err := w.open(ctx); err != nil {
 		return err
 	}
-	var quick, full, read time.Time
+	if w.Hear != nil {
+		listening, end := context.WithCancel(ctx)
+		done := make(chan struct{})
+		defer func() { end(); <-done }()
+		go func() {
+			defer close(done)
+			w.hear(listening)
+		}()
+	}
+	var quick, full, read, refused time.Time
 	for {
 		now := time.Now()
 		if now.Sub(quick) >= w.Quick {
@@ -376,6 +426,13 @@ func (w *Watcher) Run(ctx context.Context) error {
 			err := w.check(ctx, all)
 			if errors.Is(err, ErrOtherCluster) {
 				return err
+			}
+			if !errors.Is(err, ErrChanging) {
+				w.denied(ctx, all)
+				if all || now.Sub(refused) >= w.Full/3 { // this reads more than the quick check does
+					w.refused(ctx, all)
+					refused = now
+				}
 			}
 			if quick = now; all && err == nil {
 				full = now
@@ -386,6 +443,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 			w.release(ctx)
 			read = now
 		}
+		w.notes.callers(time.Now(), w.Name)
 		if n := w.notes; n.Summary.IsZero() {
 			if !n.Checked.IsZero() || n.Failed >= maxFailed {
 				n.summarize(time.Now(), w.Name, true)
@@ -422,12 +480,7 @@ func (w *Watcher) open(ctx context.Context) error {
 	if n.Started.IsZero() {
 		n.Started, n.Alerts = now, now
 	}
-	if n.Problems == nil {
-		n.Problems = map[string]*trouble{}
-	}
-	if n.Attacks == nil {
-		n.Attacks = map[string]*attack{}
-	}
+	n.fill()
 	n.Through = nil
 	for _, s := range w.Tell {
 		n.Through = append(n.Through, s.Name())
@@ -562,7 +615,7 @@ func (n *Notes) stuck(now time.Time) (count int) {
 // save writes the notes when something in them matters, and otherwise only now and then.
 func (w *Watcher) save(ctx context.Context) error {
 	n := *w.notes
-	n.Checked, n.Alerts = time.Time{}, time.Time{}
+	n.Checked, n.Alerts, n.Counted = time.Time{}, time.Time{}, time.Time{}
 	b, err := json.Marshal(n)
 	if err != nil {
 		return err

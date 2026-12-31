@@ -87,6 +87,14 @@ func (c *Cluster) ear(ctx context.Context) (*ear, error) {
 	return &ear{why: "This needs a network that reports its connections: Cilium with Hubble Relay, or Calico 3.30 or later with Whisker."}, nil
 }
 
+// address is where a program in the cluster can listen, or "" if there's no such place.
+func (e *ear) address() string {
+	if e.network != "Cilium" || e.service == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s.%s.svc:%d", e.service.Name, e.service.Namespace, e.service.Spec.Ports[0].Port)
+}
+
 // Listen finds what reports the cluster's connections, for this computer.
 func (c *Cluster) Listen(ctx context.Context) (traffic.Source, error) {
 	e, err := c.ear(ctx)
@@ -99,7 +107,7 @@ func (c *Cluster) Listen(ctx context.Context) (traffic.Source, error) {
 		}
 		return nil, errors.New(e.why)
 	}
-	return &forwarded{c, e.service, e.network}, nil
+	return &forwarded{c, e.service, e.network, false}, nil
 }
 
 // forwarded reaches the network's reports through Kubernetes itself, with the person's own rights. A
@@ -108,6 +116,7 @@ type forwarded struct {
 	c       *Cluster
 	service *corev1.Service
 	network string
+	refused bool // only what was refused
 }
 
 // Name of the network.
@@ -121,7 +130,7 @@ func (f *forwarded) Listen(ctx context.Context, since time.Time, tell func(traff
 	}
 	defer end()
 	if f.network == "Cilium" {
-		return traffic.Hubble{Address: at}.Listen(ctx, since, tell)
+		return traffic.Hubble{Address: at, Refused: f.refused}.Listen(ctx, since, tell)
 	}
 	scheme := "http://"
 	if f.service.Spec.Ports[0].Port == 8443 {
@@ -227,14 +236,14 @@ func (c *Cluster) StartLearning(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if e.network != "Cilium" || e.service == nil {
+	if e.address() == "" {
 		return errors.New(cmp.Or(e.why, "with Calico, learning runs on your computer. Start it with: diamondkube learn"))
 	}
 	image, err := watcherRef(ctx)
 	if err != nil {
 		return err
 	}
-	parts, err := learnerParts(image, fmt.Sprintf("%s.%s.svc:%d", e.service.Name, e.service.Namespace, e.service.Spec.Ports[0].Port))
+	parts, err := learnerParts(image, e.address())
 	if err != nil {
 		return err
 	}

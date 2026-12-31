@@ -117,7 +117,10 @@ The first part says what DiamondKube does to stay safe. The second says what it 
 
 - The check compares settings, so it can't tell who changed something. The watcher looks once a minute, and doesn't notice a change that was undone in between.
 - Slack and Resend were tested with stand-ins that answer like them, not with real accounts.
-- The watcher only sees attacks that KubeArmor or Tetragon reports. What a network rule or Kyverno refused doesn't give a message.
+- The watcher only sees attacks inside apps that KubeArmor or Tetragon reports.
+- [Refused connections](watching.md#refused-connections) only give a message if something reports them: Cilium with Hubble Relay, Istio without sidecars, Linkerd, or Calico for a watcher on your computer. In a very busy mesh, some can be missed. If a pod is gone before the watcher looks, its refusals are only counted.
+- Kubernetes keeps its notes about refused pods for an hour. After [the second lock](production.md#the-second-lock) refused a pod that someone made by hand, it only counts it, by rule. So the watcher can say that it happened, and not who or where. An audit log can.
+- Whoever may start pods can name one like our test pods. Its refused connections then only show up in the daily summary.
 - A watcher that you run outside the cluster can't tell DiamondKube's own test attacks from real ones, so testing gives a message.
 - Someone who is cluster admin can stop the watcher, or change what it compares with. Prometheus notices the first, but not the second. The file in your Git repository is the copy to trust.
 - Alert rules only install by themselves with the Prometheus Operator. For another Prometheus, the export has them as plain files.
