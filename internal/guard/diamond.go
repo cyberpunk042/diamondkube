@@ -720,6 +720,10 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 		f.Next = &Step{Text: "Wait for the first scans, or see why they're missing. Often it's a registry that needs a password.", Command: "kubectl logs -n trivy-system deployment/trivy-operator"}
 		if s.scanner == kubescape {
 			f.Next.Command = "kubectl logs -n kubescape deployment/kubevuln"
+		} else if lost, err := v.c.scansLost(ctx); err != nil {
+			return err
+		} else if lost {
+			f.Next = &Step{Text: "No scan is running, and Trivy Operator doesn't repeat one that failed. Start it again, and it scans what's missing. If an app is still missing after that, look at its log. Often it's a registry that needs a password.", Command: scanAgain}
 		}
 		return nil
 	}

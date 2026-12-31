@@ -2,6 +2,10 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- **Fixed: an app could stay "Not scanned yet" for good.** Trivy Operator tries each app once. If that scan fails, it doesn't try again, and doesn't always say so. DiamondKube told you to wait or to read the log, which didn't help. Now it notices that no scan is running, and shows the command that starts the missing ones again. The check says it too, for a new image that waits for its scan.
+
 ## v0.4.0
 
 31 December 2026. See how an attack would go on, and stop it even when Kyverno is off.

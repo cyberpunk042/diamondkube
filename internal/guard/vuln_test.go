@@ -20,9 +20,11 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/yaml"
 )
@@ -418,5 +420,33 @@ func TestScannerCommand(t *testing.T) {
 	t.Parallel()
 	for l := range strings.Lines(installScanner().Command) {
 		t.Log("COMMAND " + strings.TrimSpace(l))
+	}
+}
+
+// Trivy Operator forgets an app whose scan failed. Waiting only helps while a scan runs, or just after a start.
+func TestScansLost(t *testing.T) {
+	t.Parallel()
+	operator := func(ago time.Duration, ready int32) *appsv1.Deployment {
+		return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "trivy-operator", Namespace: "trivy-system"}, Status: appsv1.DeploymentStatus{ReadyReplicas: ready,
+			Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, LastUpdateTime: metav1.NewTime(time.Now().Add(-ago))}}}}
+	}
+	job := func(name string) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "trivy-system"}}
+	}
+	for name, x := range map[string]struct {
+		has  []runtime.Object
+		lost bool
+	}{
+		"no operator there":     {nil, false},
+		"it just started":       {[]runtime.Object{operator(time.Minute, 1)}, false},
+		"it doesn't run":        {[]runtime.Object{operator(time.Hour, 0)}, false},
+		"a scan runs":           {[]runtime.Object{operator(time.Hour, 1), job("scan-vulnerabilityreport-1")}, false},
+		"nothing runs":          {[]runtime.Object{operator(time.Hour, 1)}, true},
+		"only another job runs": {[]runtime.Object{operator(time.Hour, 1), job("cleanup")}, true},
+	} {
+		c := &Cluster{kube: kubefake.NewClientset(x.has...)}
+		if lost, err := c.scansLost(t.Context()); err != nil || lost != x.lost {
+			t.Errorf("%s: %v, %v", name, lost, err)
+		}
 	}
 }
