@@ -65,6 +65,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`diamond_tools_test.go`](../../internal/guard/diamond_tools_test.go) | Tools aren't judged like your own apps, for example for a missing signature |
 | [`ready_test.go`](../../internal/guard/ready_test.go) | Address ranges, Kyverno's memory, and the way from old rules to new ones, where a closed namespace stays closed |
 | [`fleet_test.go`](../../internal/guard/fleet_test.go) | The weakest cluster comes first, and one that's gone doesn't stop the rest |
+| [`legacy_test.go`](../../internal/guard/legacy_test.go) | Which versions of Kyverno still run old policies, which of those should block, and that a warning is told once |
 | [`move_test.go`](../../internal/guard/move_test.go) | A setup from another cluster opens nothing for what isn't here, and every kind of answer is on the list |
 | [`reach_test.go`](../../internal/guard/reach_test.go) | What network rules let through, which permissions are dangerous, and messages of refusals from a real cluster |
 | [`rights_test.go`](../../internal/guard/rights_test.go) | An audit log becomes a smaller role, and nothing else of it is kept |
@@ -98,6 +99,13 @@ They show how to call the main functions. Go runs them as tests and compares wha
 | [`traffic/example_test.go`](../../internal/traffic/example_test.go) | A thousand connections become one line |
 | [`alert/example_test.go`](../../internal/alert/example_test.go) | A message whose text an attacker chose |
 
+## Old Kyverno policies
+
+| File | What it makes sure of |
+|---|---|
+| [`rewrite_test.go`](../../internal/rewrite/rewrite_test.go) | Small old policies, one for each way to write one, refuse the pods they should. What can't be carried over gives a reason. No path, however broken, stops the program |
+| [`corpus_test.go`](../../internal/rewrite/corpus_test.go) | Hundreds of policies that Kyverno publishes, judged by the last version that runs the old kind and one that only runs the new. It has the build tag `corpus`, and [`corpus.sh`](../../internal/rewrite/corpus.sh) starts it |
+
 ## The pretend cluster
 
 [The browser demo](demo.md) has a cluster that's only pretend. If it behaved better than a real one, the demo would lie. So there are two answers to that. These tests check single parts:
@@ -106,6 +114,7 @@ They show how to call the main functions. Go runs them as tests and compares wha
 |---|---|
 | [`inside_test.go`](../../internal/play/inside_test.go) | Network rules let through what Kubernetes says they should, down to ranges of ports and exceptions. Programs in a pod behave as in their image |
 | [`commands_test.go`](../../internal/play/commands_test.go) | The commands that a visitor can run do what Helm and `kubectl` would, and no others work |
+| [`legacy_test.go`](../../internal/play/legacy_test.go) | The demo's old policies are found, tried, replaced and taken out again |
 | [`play_test.go`](../../internal/play/play_test.go) | The demo starts with something to find, every attack is stopped after the wizard, and Undo leaves nothing behind |
 | [`continue_test.go`](../../internal/play/continue_test.go) | A negative or unreadable `continue` page is clamped or refused, never a panic |
 | [`origin_test.go`](../../internal/play/origin_test.go) | The `exec` WebSocket only opens for a page from this computer |
@@ -132,6 +141,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`calico_cluster_test.go`](../../internal/guard/calico_cluster_test.go) | A real Calico: first a trial that refuses nothing, then the real rules |
 | [`cilium_cluster_test.go`](../../internal/guard/cilium_cluster_test.go) | A real Cilium: websites by name, and Kubernetes by what it is |
 | [`linkerd_cluster_test.go`](../../internal/guard/linkerd_cluster_test.go) | A real Linkerd: the same attacks, a database that speaks first, and a port that nobody mentions |
+| [`legacy_cluster_test.go`](../../internal/guard/legacy_cluster_test.go) | After a real upgrade nothing runs the old policies. The new ones then refuse the same pods and Deployments, and let in what an exception lets in |
 | [`move_cluster_test.go`](../../internal/guard/move_cluster_test.go) | A setup from another cluster, with another name for one namespace, leads to a plan that this one accepts |
 | [`undo_cluster_test.go`](../../internal/guard/undo_cluster_test.go) | Undo puts every rule back, even if someone deleted one of the namespaces since |
 | [`infra_cluster_test.go`](../../internal/guard/infra_cluster_test.go) | Real databases lose a copy behind closed doors, and their operators make a new one |

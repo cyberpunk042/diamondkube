@@ -6,6 +6,7 @@ Everything around the core. These packages are small on purpose, and each one ca
 
 - [The program](#the-program)
 - [internal/web](#internalweb): the local server and the page
+- [internal/rewrite](#internalrewrite): old Kyverno policies in the new language
 - [internal/traffic](#internaltraffic): learning from real connections
 - [internal/assist](#internalassist): a language model that can't do harm
 - [internal/alert](#internalalert): Slack and email
@@ -114,6 +115,12 @@ All your clusters side by side, on the home screen.
 
 The panel in step 1 for a setup from another cluster. Each change asks the program again, so the page itself decides nothing.
 
+### static/retired.js
+
+[`internal/web/static/retired.js`](../../internal/web/static/retired.js)
+
+The part of step 2 about old Kyverno policies: each rule with its new policy, what that would refuse, and the buttons to put them in, take them out or download them.
+
 ### static/runs.js
 
 [`internal/web/static/runs.js`](../../internal/web/static/runs.js)
@@ -149,6 +156,96 @@ The licence of Inter, which has to go along with it.
 [`internal/web/static/jetbrains-mono-LICENSE.txt`](../../internal/web/static/jetbrains-mono-LICENSE.txt)
 
 The licence of JetBrains Mono.
+
+## internal/rewrite
+
+Turns policies of Kyverno's first kind into its new one. It needs no cluster. [The guide](../old-policies.md) says what it's for.
+
+```mermaid
+flowchart LR
+  O[An old rule] --> M[match.go<br>what is it about?]
+  M --> C[condition.go, call.go<br>compare.go<br>when does it apply?]
+  C --> P[pattern.go, value.go<br>what must hold?]
+  P --> R[rewrite.go<br>a new policy]
+  M & C & P -. "can't be exact" .-> W[a reason]
+```
+
+### rewrite.go
+
+[`internal/rewrite/rewrite.go`](../../internal/rewrite/rewrite.go)
+
+`Policy()` takes an old policy, and gives a `Rule` for each of its rules: new policies, or a reason why not. `validate()` is the way through one rule. `wrap()` puts the result into whole objects, one for each action that the old rule had somewhere.
+
+**Good to know**
+
+- Every rule becomes a policy of its own. Kyverno only covers Deployments and the like by itself if a policy is about pods and nothing else.
+- `withDebug()` adds one for containers from `kubectl debug`, which the old kind looked at by itself.
+
+### match.go
+
+[`internal/rewrite/match.go`](../../internal/rewrite/match.go)
+
+Which objects a rule is about. The old kind names a kind, such as `Deployment`, and the new one a resource, such as `deployments` in `apps/v1`. A `Lookup` answers for kinds that aren't in the table `known`.
+
+### pattern.go
+
+[`internal/rewrite/pattern.go`](../../internal/rewrite/pattern.go)
+
+Old patterns with their anchors: `(name)`, `=(name)`, `X(name)`, `^(name)` and `<(name)`. Each says something else about a field that's missing, and that's where most of the work is.
+
+### value.go
+
+[`internal/rewrite/value.go`](../../internal/rewrite/value.go)
+
+What a text in a pattern means: stars, ranges, amounts such as `<=4Gi`, and several of them with `|` and `&`. A `place` is a field together with what's known about it. Is it sure to be there, or does the expression have to ask first?
+
+### path.go
+
+[`internal/rewrite/path.go`](../../internal/rewrite/path.go)
+
+Reads JMESPath, the language between `{{` and `}}`. It has a limit on how deep things may be nested, because a policy can come from anyone.
+
+### condition.go
+
+[`internal/rewrite/condition.go`](../../internal/rewrite/condition.go)
+
+Writes such a path in CEL. A path can give one value or a list, and it gives "nothing" where CEL would stop with an error. `found` keeps track of both.
+
+### call.go
+
+[`internal/rewrite/call.go`](../../internal/rewrite/call.go)
+
+The functions of JMESPath, such as `length` and `to_string`. One that isn't there makes the whole rule "not rewritten".
+
+### compare.go
+
+[`internal/rewrite/compare.go`](../../internal/rewrite/compare.go)
+
+Conditions with their operators, such as `AnyNotIn`. `GreaterThan` compares numbers, amounts and durations, whichever fits both sides.
+
+### exception.go
+
+[`internal/rewrite/exception.go`](../../internal/rewrite/exception.go)
+
+`Exception()` does the same for a `PolicyException`. It has to know the new names of the policies, so it comes after them.
+
+### language.go
+
+[`internal/rewrite/language.go`](../../internal/rewrite/language.go)
+
+CEL with the additions of Kyverno that we use, such as amounts. A `Trial` runs new policies on objects without a cluster. The pretend cluster of the demo uses the same language.
+
+### corpus.sh
+
+[`internal/rewrite/corpus.sh`](../../internal/rewrite/corpus.sh)
+
+Downloads Kyverno's own policies and two versions of its program, checks all three, and starts [the comparison](tests.md#old-kyverno-policies). It takes about a minute.
+
+### doc.go
+
+[`internal/rewrite/doc.go`](../../internal/rewrite/doc.go)
+
+How the three old ways to say something become one expression, and the rule for this package: it never guesses.
 
 ## internal/traffic
 

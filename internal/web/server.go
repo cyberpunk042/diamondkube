@@ -106,6 +106,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/save", s.api(s.save))
 	mux.HandleFunc("POST /api/open", s.api(s.open))
 	mux.HandleFunc("POST /api/move", s.api(s.move))
+	mux.HandleFunc("GET /api/retired", s.api(func(r *http.Request) (any, error) { return s.cluster.Retired(r.Context()) }))
+	mux.HandleFunc("POST /api/retired", s.slow(s.retired))
 	mux.HandleFunc("POST /api/export", s.slow(s.export))
 	mux.HandleFunc("POST /api/export-zip", s.slow(s.exportZip))
 	mux.HandleFunc("POST /api/fixes-zip", s.slow(func(*http.Request) (any, error) { return zipped(guard.ZipFixes(FixesFolder, s.fixes)) }))
@@ -547,6 +549,22 @@ func (s *Server) open(r *http.Request) (any, error) {
 		return map[string]any{"moved": moved}, nil
 	}
 	return map[string]any{"answers": record.Answers}, nil
+}
+
+// retired replaces old policies of Kyverno with new ones, or takes the new ones out again.
+func (s *Server) retired(r *http.Request) (any, error) {
+	var in struct {
+		IDs    []string `json:"ids"`
+		Report bool     `json:"report"`
+		Undo   bool     `json:"undo"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Undo {
+		return s.cluster.Unreplace(r.Context(), in.IDs)
+	}
+	return s.cluster.Replace(r.Context(), in.IDs, in.Report)
 }
 
 // move looks at the opened setup again, after someone said what a namespace is called here, or what to leave out.

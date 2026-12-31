@@ -32,6 +32,7 @@ const state = {
   runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
+  retired: null, // policies of Kyverno's old kind, see retired.js
   file: null, savedTo: '', zipped: '', fixesZip: '', exported: null, // the file with your setup, and your downloads
   watcher: null, alerts: { via: 'slack', slack: '', key: '', from: '', to: '', daily: '08:00', tested: '', change: false }, // who to tell. The secrets are only kept until they're sent
   signer: 'key', // how images are signed: key or github
@@ -144,7 +145,7 @@ function check() {
   return heading('Is your cluster ready?', 'We checked what each tool needs before changing anything.', '<button data-do="recheck" class="btn-soft !py-2">Check again</button>')
     + `<div class="space-y-3">${state.checks.map(c => `<div class="panel p-4"><div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="font-semibold text-sm">${esc(c.title)}</h3>${chip(...look[c.status])}</div><p class="text-sm text-slate-400 mt-1">${esc(c.detail)}</p>
-      ${c.help ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c.help)}</pre>` : ''}</div>`).join('')}</div>`;
+      ${c.help ? `<pre class="mt-3 p-3 rounded-lg bg-obsidian-900 border border-slate-800 text-xs font-mono text-cyan-200 whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(c.help)}</pre>` : ''}</div>`).join('')}</div>${retiredView()}`;
 }
 
 // Step 3: your answers. What this cluster can't do is shown, but can't be picked.
@@ -653,7 +654,7 @@ const VIEWS = [connect, check, choose, preview, apply, prove, finish];
 const LOAD = {
   0: ['Looking at every side of your cluster…', async () => { [state.diamond, state.contexts] = await Promise.all([call('diamond', null, 'GET'), call('contexts', null, 'GET').catch(() => null)]); state.facet = state.diamond.first || state.diamond.facets[0].id; }],
   1: ['Reading your cluster…', async () => { state.overview = await call('overview', null, 'GET'); if (!state.file) await useSaved(); }],
-  2: ['Checking…', async () => { state.checks = await call('check', null, 'GET'); }],
+  2: ['Checking…', async () => { [state.checks] = await Promise.all([call('check', null, 'GET'), loadRetired()]); }],
   4: ['Testing every app against the rules…', () => Promise.all([loadPlan(), loadLearned()])],
   7: ['Looking for the watcher…', loadWatcher],
 };
@@ -739,7 +740,7 @@ const ACTIONS = {
   ...LEARN_ACTIONS,
   ...RIGHTS_ACTIONS,
   ...FLEET_ACTIONS,
-  ...MOVE_ACTIONS,
+  ...MOVE_ACTIONS, ...RETIRED_ACTIONS,
   ...RUN_ACTIONS,
   home: () => { state.holes = null; state.asks = false; go(0); },
   holes: () => { scrollTo(0, 0); run('Reading what your scanner found…', async () => { state.holes = await call('vulnerabilities', null, 'GET'); }); },
@@ -889,6 +890,7 @@ document.addEventListener('change', e => {
   if (!name || name === 'site' || name === 'range') return;
   if (name === 'rights-log') return readLog(e.target.files);
   if (name.startsWith('move-')) return moveChanged(e.target);
+  if (name === 'retired-pick') return retiredChanged(e.target.dataset.key, checked);
   if (name === 'setup') return openSetup(e.target.files[0]);
   if (name.startsWith('link-')) {
     live[name.slice(5)] = value.trim();

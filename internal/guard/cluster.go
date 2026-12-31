@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -35,6 +36,24 @@ type Cluster struct {
 	seen []refusedImage // since the program started. A scanner forgets an image once nobody uses it
 }
 
+// warnings passes on what the cluster says about our requests, each thing once. That a kind of Kyverno's is old
+// isn't worth saying: we read those on purpose, and step 2 explains it.
+type warnings struct {
+	mu   sync.Mutex
+	told map[string]bool
+}
+
+// HandleWarningHeader is how client-go gives us one.
+func (w *warnings) HandleWarningHeader(code int, _, text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if code != 299 || text == "" || w.told[text] || strings.HasPrefix(text, "kyverno.io/") && strings.Contains(text, "deprecated") {
+		return
+	}
+	w.told[text] = true
+	fmt.Fprintln(os.Stderr, "Your cluster says:", text)
+}
+
 // Connect uses the normal kubeconfig rules. Empty arguments mean the defaults.
 func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
@@ -45,6 +64,7 @@ func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 		return nil, fmt.Errorf("read kubeconfig: %w", err)
 	}
 	cfg.Dial = dial
+	cfg.WarningHandler = &warnings{told: map[string]bool{}}
 	cfg.UserAgent, cfg.QPS, cfg.Burst = managedBy, 100, 200
 	if kubeContext == "" {
 		raw, err := cc.RawConfig()
@@ -508,6 +528,9 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 		out = append(out, CheckItem{Title: "Kyverno", Status: "fail", Detail: "Installed, but not running yet."})
 	default:
 		out = append(out, CheckItem{Title: "Kyverno", Status: "pass", Detail: "Version " + k.Version + " is running."})
+	}
+	if x := c.legacyCheck(ctx, k); x.Title != "" {
+		out = append(out, x)
 	}
 
 	sign := CheckItem{Title: "Image checks (optional)", Status: "pass", Detail: "Kyverno can check where images come from and who signed them. For that, it must be able to reach your registry."}

@@ -47,6 +47,17 @@ Several clusters side by side, the weakest first. `Fleet()` runs the diamond on 
 
 **Good to know:** `Contexts()` only reads your kubeconfig. No cluster is contacted before you ask for it.
 
+### legacy.go
+
+[`internal/guard/legacy.go`](../../internal/guard/legacy.go)
+
+Policies of Kyverno's first kind, which version 1.20 keeps but doesn't run. `Retired()` reads them, lets [`internal/rewrite`](packages.md#internalrewrite) write the new ones, and tries each on what's in the cluster. `Replace()` puts them in, and `Unreplace()` takes them out again. Neither touches an object without our label, or an old policy.
+
+**Good to know**
+
+- `oldPolicies()` counts a policy as replaced only if every rule has a new one here, and one that blocked has one that blocks. So a rule that needs a person keeps the gap open until its old policy is deleted.
+- `kinds()` asks the cluster what it calls each kind, so rules about custom objects work too.
+
 ### move.go
 
 [`internal/guard/move.go`](../../internal/guard/move.go)

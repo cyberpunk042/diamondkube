@@ -21,6 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/util/retry"
+
+	"github.com/cyberpunk042/diamondkube/internal/rewrite"
 )
 
 // ErrChanged means the cluster no longer matches the preview.
@@ -419,15 +421,24 @@ func (c *Cluster) put(ctx context.Context, o *unstructured.Unstructured) error {
 	})
 }
 
+// anyFailure stands for whatever a policy says about a Kyverno that doesn't answer.
+const anyFailure = "*"
+
 // waitReady waits until Kyverno uses these policies: it says so, and the cluster sends new pods to it.
 func (c *Cluster) waitReady(ctx context.Context, ps []*unstructured.Unstructured) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	want := map[string]string{} // policy name to its failurePolicy
 	for _, p := range ps {
+		if on, set, _ := unstructured.NestedBool(p.Object, "spec", "evaluation", "admission", "enabled"); set && !on {
+			continue // it only looks at what's there, so no pod is sent to it
+		}
 		// For the policies about running apps, see waitKept.
-		if k := p.GetKind(); k == "ValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" {
+		if k := p.GetKind(); k == "ValidatingPolicy" || k == "NamespacedValidatingPolicy" || k == "ImageValidatingPolicy" || k == "GeneratingPolicy" {
 			want[p.GetName()], _, _ = unstructured.NestedString(p.Object, "spec", "failurePolicy")
+			if k == "NamespacedValidatingPolicy" {
+				want[p.GetName()] = anyFailure // another namespace can have one with this name
+			}
 		}
 	}
 	for {
@@ -463,16 +474,15 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		return "", nil
 	}
 	ready := map[string]bool{}
-	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR, generatingGVR} {
-		if !c.serves(gvr) {
-			continue
-		}
-		l, err := c.dyn.Resource(gvr).List(ctx, metav1.ListOptions{LabelSelector: managedByLabel + "=" + managedBy})
-		if err != nil {
+	for _, gvr := range []schema.GroupVersionResource{policyGVR, newGVR("NamespacedValidatingPolicy"), imagePolicyGVR, generatingGVR} {
+		if _, err := c.each(ctx, gvr, func(o unstructured.Unstructured) {
+			if ours(&o) || o.GetLabels()[rewrite.Label] != "" {
+				yes, _, _ := unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
+				before, seen := ready[o.GetName()]
+				ready[o.GetName()] = yes && (before || !seen)
+			}
+		}); err != nil {
 			return "", err
-		}
-		for _, o := range l.Items {
-			ready[o.GetName()], _, _ = unstructured.NestedBool(o.Object, "status", "conditionStatus", "ready")
 		}
 	}
 	hooks, err := c.kube.AdmissionregistrationV1().ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
@@ -485,7 +495,7 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		for _, h := range hooks.Items {
 			for _, w := range h.Webhooks {
 				at := hookPath(w.ClientConfig)
-				if !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
+				if !strings.HasPrefix(at, "/vpol/") && !strings.HasPrefix(at, "/nvpol/") && !strings.HasPrefix(at, "/ivpol/") && !strings.HasPrefix(at, "/gpol/") {
 					continue
 				}
 				// A webhook with no FailurePolicy (the field is optional) has no
@@ -505,6 +515,9 @@ func (c *Cluster) notLoaded(ctx context.Context, want map[string]string) (string
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if want[name] == anyFailure && ready[name] && (forbidden || len(inForce[name]) > 0) {
+			continue
+		}
 		if !ready[name] || (!forbidden && (len(inForce[name]) != 1 || (want[name] != "" && !inForce[name][want[name]]))) {
 			return name, nil
 		}

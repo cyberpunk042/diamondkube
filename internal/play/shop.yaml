@@ -298,3 +298,42 @@ report:
   registry: {server: docker.io}
   artifact: {repository: library/redis, tag: "8.4.0"}
   vulnerabilities: []
+---
+# Three policies from before the last upgrade of Kyverno. It doesn't run this kind any more, and says nothing.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: disallow-latest-tag}
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: require-image-tag
+      match: {any: [{resources: {kinds: [Pod]}}]}
+      validate:
+        message: "Give every image a tag."
+        pattern: {spec: {containers: [{image: "*:*"}]}}
+    - name: validate-image-tag
+      match: {any: [{resources: {kinds: [Pod]}}]}
+      validate:
+        message: "Use a fixed tag, not latest."
+        pattern: {spec: {containers: [{image: "!*:latest"}]}}
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: limit-memory}
+spec:
+  validationFailureAction: Audit
+  rules:
+    - name: at-most-4gi
+      match: {any: [{resources: {kinds: [Pod]}}]}
+      validate:
+        message: "Set a memory limit of at most 4Gi."
+        pattern: {spec: {containers: [{resources: {limits: {memory: "<=4Gi"}}}]}}
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: add-team-label}
+spec:
+  rules:
+    - name: add-team
+      match: {any: [{resources: {kinds: [Namespace]}}]}
+      mutate: {patchStrategicMerge: {metadata: {labels: {"+(team)": "nobody"}}}}

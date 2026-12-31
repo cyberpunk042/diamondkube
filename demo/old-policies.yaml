@@ -1,0 +1,48 @@
+# Policies of the kind that Kyverno ran until version 1.19, for demo/old-policies.sh.
+apiVersion: v1
+kind: Namespace
+metadata: {name: old-shop}
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: disallow-latest-tag}
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: fixed-tag
+      match: {any: [{resources: {kinds: [Pod]}}]}
+      exclude: {any: [{resources: {namespaces: [kube-system, kyverno]}}]}
+      validate:
+        message: "Use a fixed tag, not latest."
+        pattern: {spec: {containers: [{image: "!*:latest"}]}}
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata: {name: add-team-label}
+spec:
+  rules:
+    - name: add-team
+      match: {any: [{resources: {kinds: [Namespace]}}]}
+      mutate: {patchStrategicMerge: {metadata: {labels: {"+(team)": "nobody"}}}}
+---
+apiVersion: kyverno.io/v1
+kind: Policy
+metadata: {name: no-debug-shell, namespace: old-shop}
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: no-root
+      match: {any: [{resources: {kinds: [Pod]}}]}
+      validate:
+        message: "Don't run as root."
+        pattern:
+          spec:
+            "=(ephemeralContainers)": [{securityContext: {runAsNonRoot: true}}]
+            containers: [{securityContext: {runAsNonRoot: true}}]
+---
+apiVersion: kyverno.io/v2
+kind: PolicyException
+metadata: {name: old-tool, namespace: kyverno}
+spec:
+  exceptions: [{policyName: disallow-latest-tag, ruleNames: [fixed-tag]}]
+  match: {any: [{resources: {kinds: [Pod], namespaces: [old-shop], names: ["old-tool*"]}}]}

@@ -24,7 +24,7 @@ flowchart LR
   P --> N[node-tools]
   P --> D[demo]
   P --> S[systems]
-  P --> C[21 jobs with<br>clusters of their own]
+  P --> C[22 jobs with<br>clusters of their own]
   U & N & D & S & C --> Q{All of them green?}
   Q -->|no| X[Nothing is published]
   Q -->|yes, and it's main| I[publish<br>image, signature] --> G[pages<br>the browser demo]
@@ -110,6 +110,7 @@ In the last two, a test opens a shell on purpose. DiamondKube would remember tha
 | `ask` | 2 | Compares permissions with a real audit log, finds out whether secrets are encrypted, and lets a hostile stand-in for a language model answer |
 | `nodes` | 11 and 14 | Stops nodes, upgrades and adds some, while apps call each other and attacks go on. Once with kind's own network and once with Calico |
 | `size` | 7 | 2,000 apps on 200 pretend nodes. It fails if something takes much longer than it should |
+| `old-policies` | 6 | Compares old Kyverno policies with their new ones in both versions of Kyverno. Then it upgrades Kyverno from 1.19 to 1.20 in a cluster that has some, sees that nothing blocks any more, and lets DiamondKube replace them |
 | `clusters` | 3 | Three clusters: a weak one, a better one, and one that's switched off. The weakest must come first, and the dead one may not hold up the rest |
 
 ## Jobs with several variants
@@ -224,6 +225,7 @@ To find what a red job was doing, look for its test in this table. [The page abo
 | `ask` | `TestKyvernoCommand`, `TestRightsOnTheCluster`, `TestAtRestOnTheCluster` | `e2e-ask` |
 | `nodes` | `TestKyvernoCommand`, `TestNodesComeAndGo` | |
 | `size` | `TestKyvernoCommand`, `TestSize` | |
+| `old-policies` | `TestCorpus`, `TestBothVersions`, `TestRetiredOnTheCluster` | |
 | `clusters` | `TestKyvernoCommand`, None: it runs `diamondkube clusters`, and checks the answer | |
 
 A name stands for every test that starts with it. `e2e` goes through the whole wizard, and the others through one part of the page. They're in [the folder `ui`](repository.md#clicking-through-it).

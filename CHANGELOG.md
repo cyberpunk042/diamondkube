@@ -2,6 +2,12 @@
 
 What changed for people who use DiamondKube, the newest version first. The numbers follow [Semantic Versioning](https://semver.org). Before version 1, a change in the second number can mean that you have to do something. Then it says so here.
 
+## Next
+
+- **[Old Kyverno policies, brought back to life](docs/old-policies.md).** Kyverno 1.20 keeps policies of its first kind, but doesn't run them any more. Step 2 finds yours, writes the new policy for each rule, tries it on your apps, and puts it in when you say so. A new one refuses exactly what the old one refused, or you get the reason why there's none. We compared 334 published rules in both versions of Kyverno, without a difference.
+- What your cluster warns about is shown once in the terminal, and not at every request.
+- The accounts for the nightly check and the watcher may now also read Kyverno's old kinds of policy. Apply `docs/check-access.yaml` again if you use it.
+
 ## v0.3.0
 
 30 December 2026. Move a setup to another cluster, and safer inside.

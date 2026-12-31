@@ -103,6 +103,18 @@ async function main() {
   await p.click('[data-do=step][data-i="1"]'); await idle();
   const setup = spawnSync('unzip', ['-p', infra, 'diamondkube-infra/diamondkube.yaml']).stdout;
   await p.reload(); await p.waitForFunction(() => state.diamond && !state.busy, null, { timeout: 120000 }); await p.click('.btn-main[data-do=step]'); await idle();
+  // Three policies from before Kyverno's upgrade, which it doesn't run any more.
+  await next(); const old = () => p.innerText('#retired');
+  ok('it finds old policies that do nothing', /don’t do anything any more/.test(await old()) && /We rewrote 3 rules of yours, and 1 needs your own hand/.test(await old()) && /doesn't run any more/.test(await text()), await text());
+  ok('it tried the new ones on your apps', /It would report .*legacy-worker/.test(await old()) && /All of them follow it/.test(await old()) && /MutatingPolicy/.test(await old()), await old());
+  await p.locator('#retired summary').nth(1).click(); await p.locator('#retired').screenshot({ path: `${shots}/demo-retired.png`, style: 'header{visibility:hidden}' }); // the picture in docs/old-policies.md
+  await p.uncheck('[name=retired-pick][data-key="ClusterPolicy/limit-memory/at-most-4gi"]');
+  const got = p.waitForEvent('download'); await p.click('[data-do=retiredSave]'); const file = fs.readFileSync(await (await got).path(), 'utf8');
+  ok('you can download the ones you picked', file.match(/^kind: ValidatingPolicy$/gm).length === 2 && !/4Gi/.test(file), file);
+  await click('retiredBlock');
+  ok('the new ones take over', (await old()).match(/^On$/gm)?.length === 2 && /Not here yet/.test(await old()) && !(await p.evaluate(() => state.error)), await old());
+  await click('retiredUndo'); ok('and they go again', !/^On$/m.test(await old()), await old());
+  await p.click('[data-do=step][data-i="1"]'); await idle();
   await p.setInputFiles('[name=setup]', { name: 'notes.yaml', mimeType: 'text/yaml', buffer: Buffer.from('a: 1\n') }); await idle();
   ok('it refuses a file that isn’t a setup', /isn't a saved setup/.test(await p.evaluate(() => state.error)), await p.evaluate(() => state.error));
   await p.setInputFiles('[name=setup]', { name: 'diamondkube.yaml', mimeType: 'text/yaml', buffer: setup }); await idle();

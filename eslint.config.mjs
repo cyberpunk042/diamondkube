@@ -69,6 +69,9 @@ const shared = {
   // move.js
   MOVE_ACTIONS: 'readonly', startMove: 'readonly', lookAgain: 'readonly',
   moveChanged: 'readonly', moveView: 'readonly',
+  // retired.js
+  RETIRED_ACTIONS: 'readonly', loadRetired: 'readonly',
+  retiredChanged: 'readonly', retiredView: 'readonly',
   // rights.js
   rights: 'writable', accountName: 'readonly', rightsView: 'readonly',
   RIGHTS_ACTIONS: 'readonly', readLog: 'readonly',

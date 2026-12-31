@@ -11,17 +11,19 @@ import (
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
-	"github.com/google/cel-go/ext"
 	"google.golang.org/protobuf/types/known/structpb"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	psa "k8s.io/pod-security-admission/api"
 	pss "k8s.io/pod-security-admission/policy"
+
+	"github.com/cyberpunk042/diamondkube/internal/rewrite"
 )
 
 const (
 	policies   = "policies.kyverno.io/validatingpolicies"
+	spaced     = "policies.kyverno.io/namespacedvalidatingpolicies"
 	signatures = "policies.kyverno.io/imagevalidatingpolicies"
 	generators = "policies.kyverno.io/generatingpolicies"
 )
@@ -35,10 +37,13 @@ func (c *Cluster) admit(a asked, o, old object) error {
 			return err
 		}
 	}
-	for _, id := range []string{policies, signatures} {
+	for _, id := range []string{policies, spaced, signatures} {
 		var no []string // everything that's wrong, in one answer, as Kyverno gives it
 		hook := ""
 		for _, p := range c.all(id) {
+			if own := text(p, "metadata", "namespace"); own != "" && own != a.ns {
+				continue
+			}
 			now, before := o, old
 			if inside := podIn(o, a); inside != nil && covers(p, asked{kind: kindNamed("Pod")}, old != nil) {
 				if now = inside; old != nil { // Kyverno also checks what will start pods
@@ -67,7 +72,7 @@ func (c *Cluster) admit(a asked, o, old object) error {
 				if a.Kind != "Pod" && !a.dry { // for those, the controller notes it on the app
 					c.noteBlocked(p, a, o, why)
 				}
-				hook = map[bool]string{false: "vpol", true: "ivpol"}[id == signatures] + ".validate.kyverno.svc-" + strings.ToLower(text(p, "spec", "failurePolicy"))
+				hook = map[string]string{policies: "vpol", spaced: "nvpol", signatures: "ivpol"}[id] + ".validate.kyverno.svc-" + strings.ToLower(text(p, "spec", "failurePolicy"))
 			}
 		}
 		if len(no) > 0 {
@@ -113,6 +118,14 @@ func podIn(o object, a asked) object {
 		return nil
 	}
 	p, _ := at(o, path...).(object)
+	if p == nil {
+		return nil
+	}
+	// Kyverno puts the path of the template into the policy, except for the name and the namespace.
+	p = clone(p)
+	set(p, a.Kind, "kind")
+	set(p, text(o, "metadata", "name"), "metadata", "name")
+	set(p, a.ns, "metadata", "namespace")
 	return p
 }
 
@@ -154,9 +167,10 @@ func podLevel(a asked, o, space object) error {
 
 // judge runs a policy's own expressions on an object. It returns the policy's message if one says no.
 func (c *Cluster) judge(p, o, old object, ns string, signed bool) (string, error) {
-	in := map[string]any{"object": o, "oldObject": nil, "variables": map[string]any{}, "request": map[string]any{"namespace": ns}}
+	in := map[string]any{"object": o, "oldObject": nil, "variables": map[string]any{}, "request": map[string]any{"namespace": ns, "name": text(o, "metadata", "name"), "operation": "CREATE"}}
 	if old != nil {
 		in["oldObject"] = old
+		in["request"].(map[string]any)["operation"] = "UPDATE"
 	}
 	yes := func(expression string) (bool, error) {
 		v, err := c.eval(expression, in)
@@ -256,8 +270,7 @@ func (c *Cluster) generate(a asked, o object) {
 // rules is the language that policies are written in, with the few helpers of Kyverno that ours use.
 func (c *Cluster) rules() (*cel.Env, error) {
 	str, dyn := cel.StringType, cel.DynType
-	return cel.NewEnv(cel.OptionalTypes(), ext.Strings(), ext.Lists(),
-		cel.Variable("object", dyn), cel.Variable("oldObject", dyn), cel.Variable("request", dyn), cel.Variable("variables", cel.MapType(str, dyn)), cel.Variable("ref", str),
+	return rewrite.Language(cel.Variable("ref", str),
 		cel.Function("time.now", cel.Overload("time_now", nil, cel.TimestampType, cel.FunctionBinding(func(...ref.Val) ref.Val {
 			return types.Timestamp{Time: c.now()}
 		}))),
@@ -318,7 +331,7 @@ func plain(v ref.Val) any {
 // inForce keeps the settings with which the API server sends pods to Kyverno, as Kyverno does.
 func (c *Cluster) inForce() {
 	byName := map[string][]string{}
-	for _, x := range [][2]string{{policies, "vpol"}, {signatures, "ivpol"}, {generators, "gpol"}} {
+	for _, x := range [][2]string{{policies, "vpol"}, {spaced, "nvpol"}, {signatures, "ivpol"}, {generators, "gpol"}} {
 		for _, p := range c.all(x[0]) {
 			on := text(p, "spec", "failurePolicy")
 			if on == "" {

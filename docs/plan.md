@@ -54,6 +54,7 @@ The request, word for word, and where this plan answers it.
 | "we can also support cilium/tetragon? (similar to kubearmor), something like tetragon require configurations too if I am not wrong" | Yes, and it does need them. [KubeArmor or Tetragon?](apps.md#kubearmor-or-tetragon), leap 11 |
 | "you can do a sweep too to see we are not missing important variants support" | [The tools it knows](tools.md), leap 11 |
 | "we will also need to start writting code docs so that the go modules are understandable and the work that is happening too" | [Inside the code](code.md), leap 11 |
+| "what else can we add to Diamondkube now ? give me a good list of suggestions", then "all of it please" | All fourteen, one after another. [The leaps](#the-leaps), leap 15 |
 
 ## The diamond
 
@@ -392,6 +393,7 @@ Each leap is useful by itself, is tested on real clusters, and shows up in [the 
 | **12. Linkerd** | Say who may call whom on clusters with Linkerd, at the same three levels as with Istio | On a real Linkerd, callers without an identity or permission are refused at each level, and a database that speaks first keeps working. **Done,** see [With Linkerd](identity.md#with-linkerd) |
 | **13. Infrastructure** | See every database, queue and tool in one list, also those outside the cluster, with who uses it. Treat each by what it is and where it runs | Real PostgreSQL, RabbitMQ and Kafka, each run by its operator, are closed app by app, lose a copy, and get a new one. **Done,** see [Your infrastructure](infrastructure.md) |
 | **14. A demo in the browser** | Try all of it without a cluster, and without installing anything | The program itself runs in the page. Tests for real clusters pass on the pretend one, and nothing leaves the browser. **Done,** see [The demo](demo.md) |
+| **15. Everything on the list** | Fourteen more ideas, one after another. First: old Kyverno policies that a new version silently stopped running work again | Hundreds of published policies refuse the same before and after, judged by Kyverno itself, and so do some in a cluster that was really upgraded. **The first is done,** see [Old Kyverno policies](old-policies.md) |
 
 **Why this order?** Leap 1 is the frame that the others plug into. Leap 2 closes the largest gap. Leap 3 comes before 4, so that vulnerabilities have a way to reach you. The LLM comes after those, because it can only explain facts that the other leaps collect. Leap 6 makes a closed cluster easy to live with. Leap 7 makes it safe to close, and leap 8 proves that at a real size. Reports and several clusters build on what the others measure.
 

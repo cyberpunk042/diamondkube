@@ -21,7 +21,7 @@ jobs:
         with: {go-version-file: go.mod}
       - run: test -z "$(gofmt -l .)"
       - run: go mod tidy -diff && go mod verify
-      - run: go vet ./... && go vet -tags cluster ./...
+      - run: go vet ./... && go vet -tags cluster ./... && go vet -tags corpus ./internal/rewrite
       - name: Static analysis with golangci-lint
         uses: golangci/golangci-lint-action@8f25b365ccfb0031033010d663245469e2b1e7f7 # v10.0.0
         with:
@@ -81,7 +81,7 @@ jobs:
       - name: Shell scripts, no unchecked word splitting
         run: |
           if ! command -v shellcheck > /dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck; fi
-          shellcheck demo/*.sh release/*.sh cmd/demo/build.sh internal/guard/kev.sh
+          shellcheck demo/*.sh release/*.sh cmd/demo/build.sh internal/guard/kev.sh internal/rewrite/corpus.sh
           # Every downloaded manifest goes through a checksum first.
           ! grep -nE 'curl .*\|\s*(kubectl|tar)' demo/*.sh
       - name: The documentation's diagrams match their source, and its links work
@@ -778,6 +778,32 @@ jobs:
           kubectl get pods -A | grep -v "^team-" || true
           kubectl logs -n kyverno deployment/kyverno-admission-controller --tail=60 || true
 
+  # Kyverno's first kind of policy: rewritten, and compared in both versions. Then a real upgrade with some of them.
+  old-policies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - name: The new policies refuse what the old ones refused
+        run: internal/rewrite/corpus.sh "$RUNNER_TEMP/corpus"
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube, node_image: kindest/node:v1.37.0}
+      - name: Upgrade Kyverno with old policies in the cluster
+        run: demo/old-policies.sh
+      - name: Replace them
+        run: |
+          DIAMONDKUBE_TEST_KUBECONFIG="$HOME/.kube/config" go test -tags cluster -count=1 -timeout 10m -v -run TestRetiredOnTheCluster ./internal/guard/ | tee result.txt
+          grep -q '^--- PASS: TestRetiredOnTheCluster' result.txt # and not skipped
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl get clusterpolicies,policies.kyverno.io,validatingpolicies,namespacedvalidatingpolicies -A || true
+          kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
+
   # Three clusters in one view: one with nothing, one with the standard policies, and one that's gone.
   clusters:
     runs-on: ubuntu-24.04
@@ -965,7 +991,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, systems, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape]
+    needs: [unit, systems, demo, node-tools, kyverno, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

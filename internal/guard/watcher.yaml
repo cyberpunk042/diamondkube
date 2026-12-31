@@ -32,7 +32,10 @@ rules:
     resources: [networkpolicies, ingresses, ingressclasses]
     verbs: [get, list]
   - apiGroups: [policies.kyverno.io]
-    resources: [validatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
+    resources: [validatingpolicies, namespacedvalidatingpolicies, imagevalidatingpolicies, generatingpolicies, policyexceptions]
+    verbs: [get, list]
+  - apiGroups: [kyverno.io] # the old kinds, that Kyverno 1.20 stopped running
+    resources: [clusterpolicies, policies]
     verbs: [get, list]
   - apiGroups: [security.kubearmor.com]
     resources: [kubearmorpolicies]

@@ -371,6 +371,15 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	if err != nil {
 		return err
 	}
+	if old, err := v.c.oldPolicies(ctx); err != nil {
+		f.say(Info, "We couldn't read the old kinds of Kyverno policy, so there could be some that nothing runs.")
+	} else if old.left > 0 {
+		if yes, known := runsOld(k.Version); known && !yes {
+			f.say(Gap, "%s of a kind that this Kyverno doesn't run any more. %d should block. Step 2 replaces them.", plural(old.left, "policy is", "policies are"), old.leftBlocking)
+		} else {
+			f.say(Info, "%s of a kind that Kyverno 1.%d stops running. Step 2 replaces them.", plural(old.left, "policy is", "policies are"), retiredSince)
+		}
+	}
 	ours, own := map[string]bool{}, 0
 	rules := map[string]*unstructured.Unstructured{}
 	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {

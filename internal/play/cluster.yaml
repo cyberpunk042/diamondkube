@@ -134,6 +134,33 @@ spec:
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
+metadata: {name: policies.kyverno.io}
+spec:
+  group: kyverno.io
+  scope: Namespaced
+  names: {plural: policies, singular: policy, kind: Policy}
+  versions: [{name: v1, served: true, storage: true}]
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: clustercleanuppolicies.kyverno.io}
+spec:
+  group: kyverno.io
+  scope: Cluster
+  names: {plural: clustercleanuppolicies, singular: clustercleanuppolicy, kind: ClusterCleanupPolicy}
+  versions: [{name: v2, served: true, storage: true}]
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: namespacedvalidatingpolicies.policies.kyverno.io}
+spec:
+  group: policies.kyverno.io
+  scope: Namespaced
+  names: {plural: namespacedvalidatingpolicies, singular: namespacedvalidatingpolicy, kind: NamespacedValidatingPolicy}
+  versions: [{name: v1, served: true, storage: true}]
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
 metadata: {name: kubearmorpolicies.security.kubearmor.com}
 spec:
   group: security.kubearmor.com

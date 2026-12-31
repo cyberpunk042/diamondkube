@@ -39,6 +39,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`cilium.sh`](../../demo/cilium.sh) | Installs Cilium with Hubble Relay |
 | [`calico.sh`](../../demo/calico.sh) | Installs Calico with Goldmane and Whisker |
 | [`linkerd.sh`](../../demo/linkerd.sh) | Installs Linkerd, and puts the shop into the mesh |
+| [`old-policies.sh`](../../demo/old-policies.sh), [`old-policies.yaml`](../../demo/old-policies.yaml) | Installs Kyverno 1.19 with policies of the old kind, sees them block, upgrades to 1.20, and sees that nothing blocks any more |
 | [`databases.sh`](../../demo/databases.sh) | Runs PostgreSQL, RabbitMQ and Kafka, each by its operator, and an ordinary Redis, with an app that uses each one. RabbitMQ's operator needs cert-manager, so that comes along |
 | [`istio.sh`](../../demo/istio.sh) | Installs Istio in ambient or sidecar mode, and puts the shop into the mesh |
 | [`doors.sh`](../../demo/doors.sh) | Installs what lets visitors in: Traefik, Envoy Gateway, Contour, Kong, or a gateway of Istio |
@@ -207,7 +208,7 @@ The diagrams come from `ui/diagrams.js`, one for light and one for dark screens:
 | [`learning-light.svg`](../images/learning-light.svg), [`learning-dark.svg`](../images/learning-dark.svg) | Learning from real connections |
 | [`watching-light.svg`](../images/watching-light.svg), [`watching-dark.svg`](../images/watching-dark.svg) | The watcher, and who hears from it |
 
-[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). All other screenshots come from real clusters:
+[`demo.png`](../images/demo.png) comes from [the browser demo](../demo.md). `e2e-demo.js` leaves a new one in `shots/demo-cover.png`. The upper part of `shots/demo-download.png` is [`download.png`](../images/download.png), and the panel in `shots/demo-8-move.png` is [`move.png`](../images/move.png). `shots/demo-retired.png` is [`old-policies.png`](../images/old-policies.png). All other screenshots come from real clusters:
 
 | Screenshot | It shows |
 |---|---|
