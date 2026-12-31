@@ -55,6 +55,16 @@ const (
 	patience = 45 * time.Second // for one cluster. One that's switched off must not hold up the rest
 )
 
+// orphans counts the look goroutines that outlived their patience, because a sign-in helper
+// may never stop blocking. Capping them keeps a kubeconfig full of dead contexts from
+// leaking a goroutine (and its socket) per cluster, per run.
+//
+// A semaphore, not a counter: taking a slot is the check, so no two runs can both pass
+// a Load() just before the cap and spawn one helper too many.
+var orphans = make(chan struct{}, maxOrphans)
+
+const maxOrphans = 8
+
 // Fleet reads each of these clusters. It changes nothing. setup is your saved setup, if there is one.
 func Fleet(ctx context.Context, kubeconfig string, contexts []string, setup *Record) []Standing {
 	return fleet(ctx, contexts, func(ctx context.Context, name string) (*Standing, error) {
@@ -108,9 +118,21 @@ func fleet(ctx context.Context, contexts []string, look func(context.Context, st
 				s   *Standing
 				err error
 			}
-			// A sign-in helper may not listen when we stop waiting.
+			// A sign-in helper may not listen when we stop waiting. If all the slots are
+			// already held by stuck helpers, this cluster is skipped instead of adding
+			// another orphan. The helper's goroutine holds its slot until it ends, so a
+			// kubeconfig full of dead contexts can't leak one goroutine per cluster.
+			select {
+			case orphans <- struct{}{}:
+			default:
+				all[i] = Standing{Problem: fmt.Sprintf("Its sign-in helper is stuck, and %d are already stuck: skipped.", maxOrphans)}
+				all[i].Context = name
+				all[i].Sides = []Side{}
+				return
+			}
 			done := make(chan answer, 1)
 			go func() {
+				defer func() { <-orphans }()
 				s, err := look(ctx, name)
 				done <- answer{s, err}
 			}()
