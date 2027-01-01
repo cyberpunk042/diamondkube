@@ -87,7 +87,7 @@ func pick(sel, space *metav1.LabelSelector, own string, spaces map[string]map[st
 
 // monitoring works out what to add for Prometheus and Grafana. sends says whether the watcher sends
 // messages itself. Then Prometheus only guards the watcher, so nobody hears the same thing twice.
-func (c *Cluster) monitoring(ctx context.Context, sends bool) (*monitoring, error) {
+func (c *Cluster) monitoring(ctx context.Context, sends bool, brand ...string) (*monitoring, error) {
 	m := &monitoring{}
 	var all []unstructured.Unstructured
 	if _, err := c.each(ctx, prometheusGVR, func(o unstructured.Unstructured) { all = append(all, o) }); err != nil {
@@ -129,6 +129,11 @@ func (c *Cluster) monitoring(ctx context.Context, sends bool) (*monitoring, erro
 			return nil, err
 		}
 		m.parts = []*unstructured.Unstructured{serviceMonitor(target), alertRules(rules, sends), dash}
+		if len(brand) > 0 && brand[0] != "" && brand[0] != brandDefault {
+			for _, part := range m.parts {
+				renameBrand(part, brandDefault, brand[0])
+			}
+		}
 		return m, nil
 	}
 	return m, nil

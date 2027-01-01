@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -32,8 +33,34 @@ type Cluster struct {
 	dyn     dynamic.Interface
 	cfg     *rest.Config
 
-	mu   sync.Mutex
-	seen []refusedImage // since the program started. A scanner forgets an image once nobody uses it
+	mu    sync.Mutex
+	brand string         // what to call what we make, from the saved setup. Empty means the default.
+	seen  []refusedImage // since the program started. A scanner forgets an image once nobody uses it
+}
+
+// SetBrand tells the cluster what to call what it makes, from a saved setup. The mark never
+// changes; only the names do. Empty, or the default, leaves everything as it always was.
+func (c *Cluster) SetBrand(name string) {
+	if name == brandDefault {
+		name = ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.brand = name
+}
+
+// brandPrefix is the prefix the cluster's own names carry, or the default's.
+func (c *Cluster) brandPrefix() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return prefixOf(cmp.Or(c.brand, brandDefault))
+}
+
+// brandName is the brand the cluster's namespace and objects carry, or the default's.
+func (c *Cluster) brandName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cmp.Or(c.brand, brandDefault)
 }
 
 // warnings passes on what the cluster says about our requests, each thing once. That a kind of Kyverno's is old
