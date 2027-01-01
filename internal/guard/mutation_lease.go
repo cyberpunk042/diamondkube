@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	authv1 "k8s.io/api/authorization/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,6 +32,47 @@ type MutationLease struct {
 	version string
 }
 
+// mutationLeasePermissions checks both the ability to reserve the lock and the ability to
+// release it. Create cannot be restricted by resource name; Delete can. The review is
+// advisory about current access, not a guarantee that access will remain unchanged.
+func (c *Cluster) mutationLeasePermissions(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
+	defer cancel()
+	for _, verb := range []string{"create", "delete"} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		attr := &authv1.ResourceAttributes{
+			Namespace: mutationLeaseNamespace,
+			Verb:      verb,
+			Group:     "coordination.k8s.io",
+			Version:   "v1",
+			Resource:  "leases",
+		}
+		where := mutationLeaseNamespace
+		if verb == "delete" {
+			attr.Name = mutationLeaseName
+			where += "/" + mutationLeaseName
+		}
+		r, err := c.kube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+			Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: attr},
+		}, metav1.CreateOptions{})
+		if err != nil {
+			return fmt.Errorf("check mutation lease permission to %s leases in %s: %w", verb, where, err)
+		}
+		if r == nil {
+			return fmt.Errorf("mutation lease permission to %s leases in %s is unconfirmed: empty authorization response", verb, where)
+		}
+		if r.Status.EvaluationError != "" {
+			return fmt.Errorf("mutation lease permission to %s leases in %s is unconfirmed: %s", verb, where, r.Status.EvaluationError)
+		}
+		if !r.Status.Allowed || r.Status.Denied {
+			return fmt.Errorf("mutation lease permission to %s leases in %s was not granted", verb, where)
+		}
+	}
+	return ctx.Err()
+}
+
 // AcquireMutationLease attempts to create the cluster-wide mutation lock. There is no expiry or
 // automatic takeover: even an old lock may belong to a writer that can resume. The caller must
 // not begin mutations unless this returns a receipt without an error.
@@ -40,6 +82,9 @@ func (c *Cluster) AcquireMutationLease(ctx context.Context) (*MutationLease, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
 	defer cancel()
+	if err := c.mutationLeasePermissions(ctx); err != nil {
+		return nil, err
+	}
 	holder := rand.Text()
 	now := metav1.NewMicroTime(time.Now().UTC())
 	client := c.kube.CoordinationV1().Leases(mutationLeaseNamespace)

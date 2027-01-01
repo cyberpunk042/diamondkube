@@ -536,6 +536,12 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 		out = append(out, CheckItem{Title: "Your permissions", Status: "fail", Detail: "You are not allowed to: " + strings.Join(missing, ", ") + "."})
 	}
 
+	lock := CheckItem{Title: "Mutation lock permissions", Status: "pass", Detail: "You can acquire and release the cluster-wide mutation lock."}
+	if err := c.mutationLeasePermissions(ctx); err != nil {
+		lock.Status, lock.Detail = "fail", err.Error()
+	}
+	out = append(out, lock)
+
 	if s := c.scanner(); s != "" {
 		out = append(out, CheckItem{Title: "Vulnerability scanner (optional)", Status: "pass", Detail: s + " looks for known vulnerabilities in your images, and DiamondKube reads what it finds."})
 	} else {

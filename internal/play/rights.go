@@ -24,14 +24,14 @@ func (c *Cluster) mayNot(a asked, found bool, r *http.Request) error {
 	if a.sub != "" {
 		what += "/" + a.sub
 	}
-	if c.may(who, verb, a.Group, what, a.ns) {
+	if c.may(who, verb, a.Group, what, a.ns, a.name) {
 		return nil
 	}
 	return apierrors.NewForbidden(a.GroupResource(), a.name, fmt.Errorf("user %q cannot %s resource %q in API group %q", who, verb, what, a.Group))
 }
 
 // may tells whether an account has a permission, from the roles that it's bound to.
-func (c *Cluster) may(who, verb, group, resource, ns string) bool {
+func (c *Cluster) may(who, verb, group, resource, ns, name string) bool {
 	if who == "" {
 		return true
 	}
@@ -53,7 +53,10 @@ func (c *Cluster) may(who, verb, group, resource, ns string) bool {
 			return slices.Contains(l, any(s)) || slices.Contains(l, any("*"))
 		}
 		return slices.ContainsFunc(list(at(role, "rules")), func(r any) bool {
-			return has(at(r, "verbs"), verb) && has(at(r, "apiGroups"), group) && has(at(r, "resources"), resource)
+			names := list(at(r, "resourceNames"))
+			// A name-restricted rule cannot authorize a collection request or creation.
+			return (len(names) == 0 || verb != "create" && name != "" && slices.Contains(names, any(name))) &&
+				has(at(r, "verbs"), verb) && has(at(r, "apiGroups"), group) && has(at(r, "resources"), resource)
 		})
 	}
 	return slices.ContainsFunc(c.all(rbac+"clusterrolebindings"), func(b object) bool { return bound(b) && gives(b) }) ||

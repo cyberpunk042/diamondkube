@@ -14,10 +14,13 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/cyberpunk042/diamondkube/internal/play"
 )
@@ -478,5 +481,69 @@ func TestPretendMutationLeasePreconditions(t *testing.T) {
 	}
 	if _, err := client.Get(ctx, mutationLeaseName, metav1.GetOptions{}); err != nil {
 		t.Fatalf("lease was lost: %v", err)
+	}
+}
+
+// A narrowly scoped Role must grant the named delete, not arbitrary Lease deletion.
+// The pretend API uses the same name restriction for reviews and actual requests.
+func TestPretendMutationLeasePermissions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		createNames []string
+		deleteNames []string
+		allowed     bool
+	}{
+		{name: "exact delete", deleteNames: []string{mutationLeaseName}, allowed: true},
+		{name: "wrong delete name", deleteNames: []string{"another-lease"}},
+		{name: "name-restricted create", createNames: []string{mutationLeaseName}, deleteNames: []string{mutationLeaseName}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			admin, _ := pretend(t)
+			ctx := t.Context()
+			const user = "lease-writer"
+			role := &rbacv1.Role{
+				ObjectMeta: metav1.ObjectMeta{Name: user, Namespace: mutationLeaseNamespace},
+				Rules: []rbacv1.PolicyRule{
+					{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{"create"}, ResourceNames: tc.createNames},
+					{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{"delete"}, ResourceNames: tc.deleteNames},
+				},
+			}
+			if _, err := admin.kube.RbacV1().Roles(mutationLeaseNamespace).Create(ctx, role, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			binding := &rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: user, Namespace: mutationLeaseNamespace},
+				RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: user},
+				Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: "User", Name: user}},
+			}
+			if _, err := admin.kube.RbacV1().RoleBindings(mutationLeaseNamespace).Create(ctx, binding, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			cfg := rest.CopyConfig(admin.cfg)
+			cfg.Impersonate = rest.ImpersonationConfig{UserName: user}
+			kube, err := kubernetes.NewForConfig(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := &Cluster{kube: kube}
+			lease, err := c.AcquireMutationLease(ctx)
+			if tc.allowed {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := lease.Release(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := kube.CoordinationV1().Leases(mutationLeaseNamespace).Delete(ctx, "another-lease", metav1.DeleteOptions{}); !apierrors.IsForbidden(err) {
+					t.Fatalf("unrelated Lease deletion was not forbidden: %v", err)
+				}
+			} else if err == nil || lease != nil {
+				t.Fatalf("unconfirmed permission allowed acquisition: %v, %v", lease, err)
+			}
+			if _, err := admin.kube.CoordinationV1().Leases(mutationLeaseNamespace).Get(ctx, mutationLeaseName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("a Lease was left behind: %v", err)
+			}
+		})
 	}
 }
