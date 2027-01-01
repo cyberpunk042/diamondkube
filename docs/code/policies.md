@@ -71,6 +71,12 @@ Composes ordered `SecurityIntent` layers (organization → environment → clust
 
 Plans progressive fleet rollouts across `dev → staging → canary → production` via `EvaluateRollout()`. Unlocks the next stage only after every target in earlier stages has both succeeded and been verified, and halts all remaining targets immediately on any cluster failure.
 
+### evidence.go
+
+[`internal/guard/evidence.go`](../../internal/guard/evidence.go)
+
+Links one cycle's intent digest, reconciliation status, remediation plan digest, approval digest, mutation outcome, journal reference, exception evaluations, and effective assurance level into a tamper-evident SHA-256 `EvidenceBundle`. `SealEvidence()` validates and seals the record (optionally chaining `PreviousDigest`), and `Verify()` detects any modification.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
