@@ -214,7 +214,13 @@ func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emi
 	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
 		emit(Event{"info", "Putting the policies back…", 0})
-		if err := restoreAfterFailure(ctx, before, c.restore); err != nil {
+		if err := restoreAfterFailure(ctx, before, func(rollback context.Context, snap Snapshot) error {
+			// A slow apply followed by a full rollback can outlast the initial 25-minute pause.
+			if err := c.renewWatcherPause(rollback); err != nil {
+				emit(Event{"error", "Could not extend the watcher pause during rollback: " + err.Error(), 0})
+			}
+			return c.restore(rollback, snap)
+		}); err != nil {
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
 		return nil, nil, fmt.Errorf("%w. Policy rollback completed", cause)
