@@ -100,6 +100,7 @@ type MutationReleaseError struct {
 	Err       error
 }
 
+// Error describes whether the operation completed before the release failure.
 func (e *MutationReleaseError) Error() string {
 	if e.Completed {
 		return "mutation completed, but lease release failed: " + e.Err.Error()
@@ -107,16 +108,19 @@ func (e *MutationReleaseError) Error() string {
 	return "lease release failed after unsuccessful mutation: " + e.Err.Error()
 }
 
+// Unwrap preserves the original API error for errors.Is and errors.As.
 func (e *MutationReleaseError) Unwrap() error { return e.Err }
 
 // Mutation permits protected operations only during a WithMutation callback.
 type Mutation struct{ state *mutationState }
 
+// mutationState is shared by copies of a session and cleared before releasing the Lease.
 type mutationState struct {
 	mu      sync.Mutex
 	cluster *Cluster
 }
 
+// run serializes session operations and rejects calls after the session has expired.
 func (m *Mutation) run(do func(*Cluster) error) error {
 	if m == nil || m.state == nil {
 		return errors.New("mutation session is not active")

@@ -1061,6 +1061,7 @@ func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) erro
 	return c.WithMutation(ctx, func(m *Mutation) error { return m.PutBack(ctx, v, say) })
 }
 
+// putBack repairs policies and waits for readiness while the caller holds both mutation guards.
 func (c *Cluster) putBack(ctx context.Context, v *Review, say func(string)) error {
 	var done []*unstructured.Unstructured
 	for _, x := range v.Notices {

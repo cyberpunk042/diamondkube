@@ -137,6 +137,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	return
 }
 
+// apply executes the plan and recovers from failures while the caller holds both mutation guards.
 func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
