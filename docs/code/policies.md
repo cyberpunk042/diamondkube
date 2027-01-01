@@ -77,6 +77,12 @@ Plans progressive fleet rollouts across `dev → staging → canary → producti
 
 Links one cycle's intent digest, reconciliation status, remediation plan digest, approval digest, mutation outcome, journal reference, exception evaluations, and effective assurance level into a tamper-evident SHA-256 `EvidenceBundle`. `SealEvidence()` validates and seals the record (optionally chaining `PreviousDigest`), and `Verify()` detects any modification.
 
+### proposal.go
+
+[`internal/guard/proposal.go`](../../internal/guard/proposal.go)
+
+Gates untrusted structured `AIProposal` suggestions behind deterministic checks before they can reach a human reviewer. `ParseAIProposal()` rejects unknown fields and malformed evidence SHA-256 links; `EvaluateAIProposal()` rejects `controlled` auto-execution requests, enforces non-weakening `InheritIntent()` against the baseline, compiles against real cluster capabilities, and always sets `RequiresApproval: true`.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)

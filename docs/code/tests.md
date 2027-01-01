@@ -49,6 +49,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`intent_inherit_test.go`](../../internal/guard/intent_inherit_test.go) | Ordered `SecurityIntent` inheritance verifying omitted-field inheritance, monotonic strengthening, and rejection of weakening, autonomy escalation, mandatory-namespace exclusion, and scope widening |
 | [`rollout_test.go`](../../internal/guard/rollout_test.go) | Coordinated `dev → staging → canary → production` rollout gates, unverified-stage blocking, per-cluster failure isolation halting remaining targets, completion, and validation |
 | [`evidence_test.go`](../../internal/guard/evidence_test.go) | Tamper-evident `EvidenceBundle` sealing, hash-chaining via `PreviousDigest`, digest verification, and invalid field rejection |
+| [`proposal_test.go`](../../internal/guard/proposal_test.go) | Strict `AIProposal` parsing, rejection of prompt-injected weakening and `controlled` auto-execution requests, mandatory human approval flag, and capability compilation |
 | [`gate_test.go`](../../internal/guard/gate_test.go) | On the pretend cluster, a new image waits, is scanned and starts. Only the watcher can let it go, and Undo lets everything go. The list never gets too big for a config map |
 | [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 
