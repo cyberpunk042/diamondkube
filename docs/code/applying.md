@@ -7,7 +7,7 @@ These files of `internal/guard` change the cluster, prove that the change works,
 ```mermaid
 flowchart LR
   P[Plan] -->|the digest you saw| A[apply.go<br>Apply]
-  A -->|fails| B[Everything goes back]
+  A -->|fails| B[Recover previous state]
   A -->|works| R[record.go<br>the saved setup]
   A --> T[…_proof.go, runtime.go<br>real attacks]
   R --> V[review.go<br>compare]
@@ -21,7 +21,9 @@ flowchart LR
 
 [`internal/guard/apply.go`](../../internal/guard/apply.go)
 
-The only way in which policies get into a cluster. `Apply()` builds the plan again and compares its digest with the one that you saw. Then it goes step by step. If any step fails, `Restore()` puts back what was there.
+The only way in which policies get into a cluster. `Apply()` builds the plan again and compares its digest with the one that you saw. Then it goes step by step. If a policy change fails, `Restore()` attempts to put the previous policies back. Recovery errors are reported separately from the original error.
+
+The refused-image list is read live by admission policies. Apply remembers its previous managed data and attempts to restore it on every failure after the list write, including failures before policy changes begin. It restores only the exact version it wrote, with a separate 20-second recovery deadline. A newly created list or an unconfirmed write is retained and reported instead of being deleted. The scanned-image list, manual Undo of list contents, and process-crash recovery remain outside this recovery path.
 
 The hard part is the time in between. Rules arrive one by one, and each works at once. Replace them carelessly, and apps lose connections for some seconds, or a closed namespace is open for a moment. `passageFor()` plans the way from the old rules to the new ones:
 

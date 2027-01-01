@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 )
 
@@ -222,28 +223,121 @@ func withSeen(old, seen []refusedImage) []refusedImage {
 	return out
 }
 
-// saveRefused puts the list in the cluster, before the rule that reads it.
-func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration) error {
+// refusedListChange remembers the list before and after a write. A nil after means the write outcome is unconfirmed.
+type refusedListChange struct {
+	before *corev1.ConfigMap
+	after  *corev1.ConfigMap
+}
+
+// saveRefused puts the list in the cluster, before the rule that reads it, and returns recovery information.
+func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration) (*refusedListChange, error) {
 	data, err := listData(l, grace, time.Now())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := c.ownSpace(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	parts, err := refusedListParts()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := unstructured.SetNestedStringMap(parts[1].Object, data, "data"); err != nil {
-		return err
+	var wanted corev1.ConfigMap
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(parts[1].Object, &wanted); err != nil {
+		return nil, err
 	}
-	for _, o := range parts {
-		if err := c.write(ctx, o); err != nil {
-			return err
+	wanted.Data = data
+	if err := c.write(ctx, parts[0]); err != nil {
+		return nil, err
+	}
+	return c.writeRefused(ctx, &wanted)
+}
+
+// ownsRefusedList checks both ownership and the label the admission policy uses to find the list.
+func ownsRefusedList(m *corev1.ConfigMap) bool {
+	return m.Labels[managedByLabel] == managedBy && m.Labels[listLabel] == listName
+}
+
+// copyRefusedData changes only the three fields owned by this feature, including restoring absent keys.
+func copyRefusedData(to, from *corev1.ConfigMap) {
+	if to.Data == nil {
+		to.Data = map[string]string{}
+	}
+	for _, key := range []string{refusedKey, reasonsKey, updatedKey} {
+		if value, ok := from.Data[key]; ok {
+			to.Data[key] = value
+		} else {
+			delete(to.Data, key)
 		}
 	}
-	return nil
+}
+
+// writeRefused uses a resource-version-checked update rather than force-applying over another writer.
+func (c *Cluster) writeRefused(ctx context.Context, wanted *corev1.ConfigMap) (*refusedListChange, error) {
+	configMaps := c.kube.CoreV1().ConfigMaps(wanted.Namespace)
+	before, err := configMaps.Get(ctx, wanted.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		change := &refusedListChange{}
+		// Create, rather than apply, so a concurrent creation cannot be overwritten.
+		after, err := configMaps.Create(ctx, wanted, metav1.CreateOptions{FieldManager: managedBy})
+		if err == nil {
+			change.after = after
+		}
+		return change, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !ownsRefusedList(before) || before.UID == "" || before.ResourceVersion == "" {
+		return nil, fmt.Errorf("the list %s/%s cannot be identified as ours, so it was left alone", wanted.Namespace, wanted.Name)
+	}
+	change := &refusedListChange{before: before.DeepCopy()}
+	next := before.DeepCopy()
+	copyRefusedData(next, wanted)
+	after, err := configMaps.Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
+	if err == nil {
+		change.after = after
+	}
+	return change, err
+}
+
+// finishRefusedChange recovers a confirmed write on failure, without inheriting apply's cancellation.
+func (c *Cluster) finishRefusedChange(ctx context.Context, change *refusedListChange, cause error) error {
+	if change == nil || cause == nil {
+		return cause
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	if err := c.restoreRefusedChange(ctx, change); err != nil {
+		return errors.Join(cause, fmt.Errorf("refused-image list recovery incomplete: %w", err))
+	}
+	return cause
+}
+
+// restoreRefusedChange restores the old data only if the exact object we wrote is still current.
+// An unconfirmed write or a newly created list is deliberately left for an operator to inspect.
+func (c *Cluster) restoreRefusedChange(ctx context.Context, change *refusedListChange) error {
+	if change.after == nil {
+		return errors.New("the list write outcome is unconfirmed; no cleanup was attempted")
+	}
+	after := change.after
+	if change.before == nil {
+		return fmt.Errorf("the newly created list %s/%s was retained because active policies may read it", after.Namespace, after.Name)
+	}
+	configMaps := c.kube.CoreV1().ConfigMaps(after.Namespace)
+	current, err := configMaps.Get(ctx, after.Name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if after.UID != change.before.UID || after.ResourceVersion == "" ||
+		current.UID != after.UID || current.ResourceVersion != after.ResourceVersion || !ownsRefusedList(current) {
+		return fmt.Errorf("the list %s/%s changed after the write; newer state was left alone", after.Namespace, after.Name)
+	}
+	next := current.DeepCopy()
+	copyRefusedData(next, change.before)
+	// The API server checks resourceVersion again, including changes between the GET and UPDATE.
+	_, err = configMaps.Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
+	return err
 }
 
 // ownSpace returns an error if somebody else made a namespace with our name.

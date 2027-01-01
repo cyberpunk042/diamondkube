@@ -111,9 +111,9 @@ func key(o *unstructured.Unstructured) string {
 	return o.GetKind() + "/" + o.GetNamespace() + "/" + o.GetName()
 }
 
-// Apply applies exactly the previewed plan. If any step fails, it puts everything back.
+// Apply applies the previewed plan and attempts recovery if a change fails.
 // It returns what was there before, and a record of what is on now.
-func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (Snapshot, *Record, error) {
+func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -188,15 +188,22 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
-		emit(Event{"info", "Putting everything back…", 0})
+		emit(Event{"info", "Putting the policies back…", 0})
 		if err := restoreAfterFailure(ctx, before, c.Restore); err != nil {
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
-		return nil, nil, fmt.Errorf("%w. Everything was put back", cause)
+		return nil, nil, fmt.Errorf("%w. Policy rollback completed", cause)
 	}
 
+	// A live admission policy may already read this list. Recover it on every error
+	// after the write, including early returns before policy changes start.
+	var refusedChange *refusedListChange
+	defer func() {
+		applyErr = c.finishRefusedChange(ctx, refusedChange, applyErr)
+	}()
 	if p.Choices.refusesExploited() {
-		if err := c.saveRefused(ctx, p.refused, p.Choices.grace()); err != nil {
+		refusedChange, err = c.saveRefused(ctx, p.refused, p.Choices.grace())
+		if err != nil {
 			return nil, nil, fmt.Errorf("write the list of refused images: %w", err)
 		}
 		emit(Event{"info", fmt.Sprintf("Wrote the list of refused images. It has %s so far.", plural(len(p.refused), "image", "images")), 10})
