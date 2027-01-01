@@ -3,6 +3,8 @@ package guard
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -152,6 +155,140 @@ func TestRestoreAfterFailure(t *testing.T) {
 			}
 			if recovery == nil || recovery.Err() != context.Canceled {
 				t.Error("rollback did not release its context")
+			}
+		})
+	}
+}
+
+// A failed change must restore the active admission list only if no other actor changed it.
+func TestRefusedListRecovery(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"success", "early failure", "policy failure", "cancelled", "changed", "replaced", "conflict during restore", "restore failed", "unconfirmed write", "new list", "unowned"} {
+		t.Run(name, func(t *testing.T) {
+			old := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: WatcherSpace, Name: RefusedList, UID: "original", ResourceVersion: "1",
+					Labels: map[string]string{managedByLabel: managedBy, listLabel: listName},
+					Annotations: map[string]string{"other": "annotation"},
+				},
+				Data: map[string]string{refusedKey: "old refusal", reasonsKey: "old reasons", "other": "keep"},
+			}
+			if name == "unowned" {
+				delete(old.Labels, managedByLabel)
+			}
+			wanted := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: WatcherSpace, Name: RefusedList,
+					Labels: map[string]string{managedByLabel: managedBy, listLabel: listName},
+				},
+				Data: map[string]string{refusedKey: "new refusal", reasonsKey: "new reasons", updatedKey: "new time"},
+			}
+			objects := []runtime.Object{old}
+			if name == "new list" {
+				objects = nil
+			}
+			kube := kubefake.NewClientset(objects...)
+			c := &Cluster{kube: kube}
+			resource := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+			writes := 0
+			// The fake API does not advance resource versions. Model the API server's
+			// compare-and-swap and also simulate an error after a write was accepted.
+			kube.PrependReactor("update", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				next := a.(clienttesting.UpdateAction).GetObject().(*corev1.ConfigMap).DeepCopy()
+				obj, err := kube.Tracker().Get(resource, next.Namespace, next.Name)
+				if err != nil {
+					return true, nil, err
+				}
+				current := obj.(*corev1.ConfigMap)
+				if next.UID != current.UID || next.ResourceVersion != current.ResourceVersion {
+					return true, nil, errors.New("resource changed")
+				}
+				if writes == 1 && name == "restore failed" {
+					return true, nil, errors.New("restore refused")
+				}
+				if writes == 1 && name == "conflict during restore" {
+					current = current.DeepCopy()
+					current.ResourceVersion = "concurrent"
+					current.Data[refusedKey] = "new scanner evidence"
+					if err := kube.Tracker().Update(resource, current, current.Namespace); err != nil {
+						return true, nil, err
+					}
+					return true, nil, errors.New("resource changed")
+				}
+				writes++
+				next.ResourceVersion = fmt.Sprint(writes + 1)
+				if err := kube.Tracker().Update(resource, next, next.Namespace); err != nil {
+					return true, nil, err
+				}
+				if name == "unconfirmed write" {
+					return true, nil, errors.New("response lost")
+				}
+				return true, next, nil
+			})
+			change, err := c.writeRefused(t.Context(), wanted)
+			if name == "unowned" {
+				if err == nil || change != nil || writes != 0 {
+					t.Fatalf("unowned list was not refused: %v, %v, %d writes", change, err, writes)
+				}
+				return
+			}
+			if (err != nil) != (name == "unconfirmed write") || change == nil {
+				t.Fatalf("write: %v, change %v", err, change)
+			}
+			// A different writer may update or replace the object before recovery starts.
+			if name == "changed" || name == "replaced" {
+				obj, err := kube.Tracker().Get(resource, WatcherSpace, RefusedList)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next := obj.(*corev1.ConfigMap).DeepCopy()
+				next.Data[refusedKey] = "new scanner evidence"
+				if name == "changed" {
+					next.ResourceVersion = "concurrent"
+				} else {
+					next.UID = "replacement"
+				}
+				if err := kube.Tracker().Update(resource, next, WatcherSpace); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if name == "cancelled" {
+				cancel()
+			}
+			cause := errors.New("apply failed")
+			if name == "success" {
+				cause = nil
+			}
+			gotErr := c.finishRefusedChange(ctx, change, cause)
+			if !errors.Is(gotErr, cause) {
+				t.Fatalf("original failure was lost: %v", gotErr)
+			}
+			wantIncomplete := slices.Contains([]string{"changed", "replaced", "conflict during restore", "restore failed", "unconfirmed write", "new list"}, name)
+			if (gotErr != nil && strings.Contains(gotErr.Error(), "recovery incomplete")) != wantIncomplete {
+				t.Errorf("unexpected recovery result: %v", gotErr)
+			}
+			got, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), RefusedList, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "early failure", "policy failure", "cancelled":
+				if !maps.Equal(got.Data, old.Data) || !maps.Equal(got.Annotations, old.Annotations) || writes != 2 {
+					t.Errorf("previous data not restored: %v, %d writes", got.Data, writes)
+				}
+			case "changed", "replaced", "conflict during restore":
+				if got.Data[refusedKey] != "new scanner evidence" || writes != 1 {
+					t.Errorf("concurrent data overwritten: %v, %d writes", got.Data, writes)
+				}
+			default:
+				if got.Data[refusedKey] != wanted.Data[refusedKey] {
+					t.Errorf("new data not retained: %v", got.Data)
+				}
+			}
+			if name != "new list" && (got.Data["other"] != "keep" || got.Annotations["other"] != "annotation") {
+				t.Error("unrelated data or metadata was changed")
 			}
 		})
 	}

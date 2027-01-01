@@ -4,6 +4,7 @@ package guard
 
 import (
 	"context"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -156,7 +157,46 @@ spec: {type: NodePort, selector: {app: old-shop}, ports: [{port: 80}]}
 		t.Errorf("the test attack was %s", got)
 	}
 
+	// Changing the grace period changes live admission data before any policy changes.
+	// Cancel just after that write and verify that the old rule still enforces the old data.
+	listBefore, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, RefusedList, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ch.Exploited = ExploitedNow
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := c.Facts(ctx, ws, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedPlan, err := BuildPlan(ws, ch, facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	wrote := false
+	_, _, err = c.Apply(failedCtx, ch, failedPlan.Digest, func(e Event) {
+		if strings.HasPrefix(e.Message, "Wrote the list of refused images.") {
+			wrote = true
+			cancel()
+		}
+	})
+	if !wrote || err == nil {
+		t.Fatalf("failed apply did not reach the list write and then fail: %v", err)
+	}
+	listAfter, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, RefusedList, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(listBefore.Data, listAfter.Data) {
+		t.Fatal("failed apply changed the previously enforced refused-image list")
+	}
+	expect("after failed immediate enforcement", map[string]string{holedImage: "allowed", exploitedTest: "refused"})
+
 	_, r := on(ch)
 	expect("now", map[string]string{holedImage: "refused", "mirror.gcr.io/library/nginx@" + digest: "refused", "mirror.gcr.io/library/nginx:9@" + digest: "refused",
 		newer.Image: "allowed", "mirror.gcr.io/library/nginx:1.25.1": "allowed", exploitedTest: "refused"})
