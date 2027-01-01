@@ -547,3 +547,150 @@ func TestImageListBaselineDoesNotAffectDigest(t *testing.T) {
 		t.Fatal("list baseline changed the public plan")
 	}
 }
+
+// A real Restore holds the guard before its first API read. Other operations, even Apply, must
+// return without touching the clients; a distinct Cluster is free to change independently.
+func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
+	t.Parallel()
+	kube := kubefake.NewClientset()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	c := &Cluster{kube: kube, dyn: dyn}
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	failure := errors.New("stop after the first read")
+	dyn.PrependReactor("get", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
+		close(entered)
+		<-release
+		return true, nil, failure
+	})
+	result := make(chan error, 1)
+	go func() { result <- c.Restore(t.Context(), nil) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Restore did not reach its first read")
+	}
+	calls := []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"Apply", func(ctx context.Context) error {
+			_, _, err := c.Apply(ctx, Choices{}, "", func(Event) {})
+			return err
+		}},
+		{"Restore", func(ctx context.Context) error { return c.Restore(ctx, nil) }},
+		{"RemoveAll", c.RemoveAll},
+		{"PutBack", func(ctx context.Context) error { return c.PutBack(ctx, &Review{}, func(string) {}) }},
+	}
+	for _, call := range calls {
+		rejected := make(chan error, 1)
+		go func() { rejected <- call.run(t.Context()) }()
+		select {
+		case err := <-rejected:
+			if !errors.Is(err, ErrBusy) {
+				t.Errorf("%s: got %v, want ErrBusy", call.name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s waited instead of rejecting overlap", call.name)
+		}
+	}
+	otherDyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	otherDyn.PrependReactor("get", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, failure
+	})
+	other := &Cluster{dyn: otherDyn}
+	if err := other.Restore(t.Context(), nil); !errors.Is(err, failure) {
+		t.Errorf("other instance was blocked: %v", err)
+	}
+	close(release)
+	if err := <-result; !errors.Is(err, failure) {
+		t.Fatalf("first Restore: %v", err)
+	}
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 0 {
+		t.Error("rejected operations reached the cluster")
+	}
+	// Cancellation before acquisition must not touch the API or leave the lock held.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, call := range calls {
+		if err := call.run(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: got %v, want context.Canceled", call.name, err)
+		}
+	}
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 0 {
+		t.Error("cancelled operations reached the cluster")
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("guard not released after failure or cancellation: %v", err)
+	}
+	c.mutation.Unlock()
+}
+
+// RemoveAll must retain the guard while deleting both image lists, not only while restoring policies.
+func TestRemoveAllHoldsMutationGuardThroughCleanup(t *testing.T) {
+	t.Parallel()
+	kube := kubefake.NewClientset(
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: RefusedList}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: ScannedList}},
+	)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		networkGVR: "NetworkPolicyList",
+	})
+	c := &Cluster{kube: kube, dyn: dyn}
+	var deleted []string
+	kube.PrependReactor("delete", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		deleted = append(deleted, a.(clienttesting.DeleteAction).GetName())
+		if err := c.beginMutation(t.Context()); !errors.Is(err, ErrBusy) {
+			if err == nil {
+				c.mutation.Unlock()
+			}
+			t.Errorf("mutation guard not held during list cleanup: %v", err)
+		}
+		return false, nil, nil
+	})
+	if err := c.RemoveAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(deleted, []string{RefusedList, ScannedList}) {
+		t.Errorf("list cleanup incomplete: %v", deleted)
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("guard not released after successful RemoveAll: %v", err)
+	}
+	c.mutation.Unlock()
+}
+
+// Repair is itself a mutation and must retain the guard even when putting a policy back fails.
+func TestPutBackHoldsMutationGuard(t *testing.T) {
+	t.Parallel()
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	c := &Cluster{dyn: dyn}
+	failure := errors.New("repair failed")
+	dyn.PrependReactor("get", "networkpolicies", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if err := c.beginMutation(t.Context()); !errors.Is(err, ErrBusy) {
+			if err == nil {
+				c.mutation.Unlock()
+			}
+			t.Errorf("mutation guard not held during repair: %v", err)
+		}
+		return true, nil, failure
+	})
+	o := &unstructured.Unstructured{}
+	o.SetAPIVersion(networkGVR.GroupVersion().String())
+	o.SetKind("NetworkPolicy")
+	o.SetNamespace("catalog")
+	o.SetName("diamondkube-test")
+	if err := c.PutBack(t.Context(), &Review{Notices: []Notice{{policy: o}}}, func(string) {}); !errors.Is(err, failure) {
+		t.Fatalf("repair: %v", err)
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("guard not released after failed repair: %v", err)
+	}
+	c.mutation.Unlock()
+}

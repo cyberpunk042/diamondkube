@@ -33,6 +33,8 @@ type Cluster struct {
 	dyn     dynamic.Interface
 	cfg     *rest.Config
 
+	mutation sync.Mutex // one policy-changing operation at a time on this instance
+
 	mu    sync.Mutex
 	brand string         // what to call what we make, from the saved setup. Empty means the default.
 	seen  []refusedImage // since the program started. A scanner forgets an image once nobody uses it

@@ -146,6 +146,68 @@ func TestApplyRecoversBothImageLists(t *testing.T) {
 	}
 }
 
+// Cancellation after policy writes must still allow internal rollback while Apply owns the guard.
+func TestApplyMutationGuardDuringRollback(t *testing.T) {
+	t.Parallel()
+	c, _ := pretend(t)
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer stop()
+	initial, err := c.managed(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := Choices{Profile: Dev, Strictness: Enforce}
+	ws, err := c.Workloads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := c.Facts(ctx, ws, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := BuildPlan(ws, ch, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	wrote, rollingBack := false, false
+	_, _, err = c.Apply(applyCtx, ch, p.Digest, func(e Event) {
+		switch {
+		case strings.HasPrefix(e.Message, "Waiting for Kyverno to load the policies"):
+			m, err := c.managed(ctx)
+			if err != nil || len(m) <= len(initial) {
+				t.Fatalf("no policies were written: %v, %v", m, err)
+			}
+			wrote = true
+			if err := c.Restore(ctx, nil); !errors.Is(err, ErrBusy) {
+				t.Errorf("competing Restore was not rejected: %v", err)
+			}
+			cancel()
+		case strings.HasPrefix(e.Message, "Putting the policies back"):
+			rollingBack = true
+			if err := c.RemoveAll(ctx); !errors.Is(err, ErrBusy) {
+				t.Errorf("competing RemoveAll was not rejected during rollback: %v", err)
+			}
+		}
+	})
+	if !wrote || !rollingBack || err == nil || !strings.Contains(err.Error(), "Policy rollback completed") {
+		t.Fatalf("Apply did not roll back: wrote %v, rollback %v, error %v", wrote, rollingBack, err)
+	}
+	after, err := c.managed(ctx)
+	if err != nil || len(after) != len(initial) {
+		t.Fatalf("policy count changed after rollback: %v, %v", after, err)
+	}
+	for _, old := range initial {
+		if !slices.ContainsFunc(after, func(o *unstructured.Unstructured) bool { return key(o) == key(old) && asWanted(old, o) }) {
+			t.Errorf("policy %s not restored", key(old))
+		}
+	}
+	if err := c.Restore(ctx, nil); err != nil {
+		t.Fatalf("guard not released after cancelled Apply: %v", err)
+	}
+}
+
 // A new image waits, the scan comes, and only the watcher lets it go.
 func TestScanFirst(t *testing.T) {
 	t.Parallel()
