@@ -174,11 +174,58 @@ spec:
 	}
 }
 
+func TestGovernCLI(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	org := write("org.yaml", "apiVersion: diamondkube.io/v1alpha1\nkind: SecurityIntent\nmetadata: {name: org}\nspec:\n  protection: {admission: baseline, network: default-deny}\n")
+	env := write("env.yaml", "apiVersion: diamondkube.io/v1alpha1\nkind: SecurityIntent\nmetadata: {name: prod}\nspec:\n  protection: {admission: strict}\n")
+	weak := write("weak.yaml", "apiVersion: diamondkube.io/v1alpha1\nkind: SecurityIntent\nmetadata: {name: weak}\nspec:\n  protection: {network: \"off\"}\n")
+	if got := govern([]string{"-inherit", org + "," + env}); got != 0 {
+		t.Fatalf("inherit valid: got %d, want 0", got)
+	}
+	if got := govern([]string{"-inherit", org + "," + env, "-json"}); got != 0 {
+		t.Fatalf("inherit valid json: got %d, want 0", got)
+	}
+	if got := govern([]string{"-inherit", org + "," + weak}); got != 1 {
+		t.Fatalf("inherit weakening: got %d, want 1", got)
+	}
+
+	activeEx := write("ex-active.yaml", "apiVersion: diamondkube.io/v1alpha1\nkind: SecurityException\nmetadata: {name: ex1}\nspec:\n  workload: shop/api\n  control: non-root\n  justification: legacy\n  owner: shop\n  expiresAt: 2027-06-01T00:00:00Z\n  approvalRequired: true\n  approvedBy: lead\n")
+	unapprEx := write("ex-unappr.yaml", "apiVersion: diamondkube.io/v1alpha1\nkind: SecurityException\nmetadata: {name: ex2}\nspec:\n  workload: shop/api\n  control: non-root\n  justification: legacy\n  owner: shop\n  expiresAt: 2027-06-01T00:00:00Z\n  approvalRequired: true\n")
+	if got := govern([]string{"-exceptions", activeEx}); got != 0 {
+		t.Fatalf("active exception: got %d, want 0", got)
+	}
+	if got := govern([]string{"-exceptions", unapprEx, "-json"}); got != 1 {
+		t.Fatalf("unapproved exception: got %d, want 1", got)
+	}
+
+	ref := strings.Repeat("a", 64)
+	goodProp := write("prop.yaml", "version: 1\nsource: qwen\nrationale: harden\nevidenceRefs: ["+ref+"]\nproposedIntent:\n  apiVersion: diamondkube.io/v1alpha1\n  kind: SecurityIntent\n  metadata: {name: p}\n  spec:\n    protection: {admission: strict}\n")
+	weakProp := write("prop-weak.yaml", "version: 1\nsource: qwen\nrationale: disable\nevidenceRefs: ["+ref+"]\nproposedIntent:\n  apiVersion: diamondkube.io/v1alpha1\n  kind: SecurityIntent\n  metadata: {name: p}\n  spec:\n    protection: {network: \"off\"}\n")
+	if got := govern([]string{"-proposal", goodProp, "-baseline", org}); got != 0 {
+		t.Fatalf("good proposal: got %d, want 0", got)
+	}
+	if got := govern([]string{"-proposal", weakProp, "-baseline", org, "-json"}); got != 1 {
+		t.Fatalf("weakening proposal: got %d, want 1", got)
+	}
+	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"extra"}} {
+		if got := govern(bad); got != 2 {
+			t.Errorf("govern(%v): got %d, want 2", bad, got)
+		}
+	}
+}
+
 // The usage text, the unknown-command error, and the dispatch in main()
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "reconcile", "report", "version"}
+	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "reconcile", "govern", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)
