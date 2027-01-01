@@ -53,6 +53,12 @@ Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target c
 
 Defines first-class, owned, expiring `SecurityException` (`diamondkube.io/v1alpha1`) objects with strict YAML/JSON parsing and canonical SHA-256 digests. `EvaluateSecurityExceptions()` deterministically flags expired, expiring-soon (within 14 days), unapproved, overly broad (wildcards, missing expiry, or lifetime over 1 year), and invalid exceptions, marking only `active` and `expiring-soon` exceptions usable.
 
+### effective.go
+
+[`internal/guard/effective.go`](../../internal/guard/effective.go)
+
+Distinguishes `configured`, `operational`, `observed`, `verified`, and `unknown` protection for each security control. `EvaluateEffectiveSecurity()` never calls a control `verified` without a fresh passing proof and a ready provider, and downgrades any control whose live proof allowed a disallowed action to `unknown`.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
