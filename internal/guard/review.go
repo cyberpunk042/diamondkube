@@ -1058,6 +1058,10 @@ func few(s []string) string {
 
 // PutBack restores the saved policies that a review found missing or changed, and nothing else.
 func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) error {
+	if err := c.beginMutation(ctx); err != nil {
+		return err
+	}
+	defer c.mutation.Unlock()
 	var done []*unstructured.Unstructured
 	for _, x := range v.Notices {
 		if x.policy == nil {

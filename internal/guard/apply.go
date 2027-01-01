@@ -28,6 +28,21 @@ import (
 // ErrChanged means the cluster no longer matches the preview.
 var ErrChanged = errors.New("the cluster or your choices changed since the preview. Preview again before applying")
 
+// ErrBusy means another policy-changing operation is still running on this Cluster instance.
+var ErrBusy = errors.New("another cluster change is in progress; try again when it finishes")
+
+// beginMutation rejects a cancelled or overlapping operation before it can read or change cluster state.
+// The caller must defer mutation.Unlock after a successful acquisition.
+func (c *Cluster) beginMutation(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !c.mutation.TryLock() {
+		return ErrBusy
+	}
+	return nil
+}
+
 // Event is one line of progress.
 type Event struct {
 	Level   string `json:"level"` // info, ok or error
@@ -114,6 +129,10 @@ func key(o *unstructured.Unstructured) string {
 // Apply applies the previewed plan and attempts recovery if a change fails.
 // It returns what was there before, and a record of what is on now.
 func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
+	if err := c.beginMutation(ctx); err != nil {
+		return nil, nil, err
+	}
+	defer c.mutation.Unlock()
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -189,7 +208,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
 		emit(Event{"info", "Putting the policies back…", 0})
-		if err := restoreAfterFailure(ctx, before, c.Restore); err != nil {
+		if err := restoreAfterFailure(ctx, before, c.restore); err != nil {
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
 		return nil, nil, fmt.Errorf("%w. Policy rollback completed", cause)
@@ -716,6 +735,15 @@ func spaceGone(err error) bool {
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
 // A namespace that was deleted since then needs no rules, and mustn't keep the others from getting theirs.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
+	if err := c.beginMutation(ctx); err != nil {
+		return err
+	}
+	defer c.mutation.Unlock()
+	return c.restore(ctx, before)
+}
+
+// restore puts the policies back while the calling operation already holds the mutation guard.
+func (c *Cluster) restore(ctx context.Context, before Snapshot) error {
 	now, err := c.managed(ctx)
 	if err != nil {
 		return err
@@ -864,7 +892,11 @@ func asWanted(want, have *unstructured.Unstructured) bool {
 
 // RemoveAll takes away every policy, and the lists that they read.
 func (c *Cluster) RemoveAll(ctx context.Context) error {
-	if err := c.Restore(ctx, nil); err != nil {
+	if err := c.beginMutation(ctx); err != nil {
+		return err
+	}
+	defer c.mutation.Unlock()
+	if err := c.restore(ctx, nil); err != nil {
 		return err
 	}
 	return errors.Join(c.removeRefused(ctx), c.removeScanned(ctx))
