@@ -17,6 +17,12 @@ flowchart LR
 
 ## The plan
 
+### intent.go
+
+[`internal/guard/intent.go`](../../internal/guard/intent.go)
+
+Defines the versioned, provider-independent `SecurityIntent` (`diamondkube.io/v1alpha1`) declaration of what an organization wants to protect across admission, network, identity, runtime, supply chain, exceptions, and remediation mode. `ParseSecurityIntent()` decodes strictly (rejecting unknown fields), `Validate()` checks names, scopes and enums, `Normalize()` fills defaults and sorts/deduplicates namespace lists idempotently, and `Digest()` hashes the canonical JSON so semantically equivalent intents share one digest.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
