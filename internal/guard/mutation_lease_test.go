@@ -522,3 +522,106 @@ func TestMutationLeasePermissionCancellation(t *testing.T) {
 		t.Fatalf("cancelled review touched the Lease: %v", kube.Actions())
 	}
 }
+
+func TestInspectMutationLease(t *testing.T) {
+	t.Parallel()
+	assertReadOnly := func(t *testing.T, kube *kubefake.Clientset, want int) {
+		t.Helper()
+		actions := kube.Actions()
+		if len(actions) != want {
+			t.Fatalf("actions = %d (%v), want %d", len(actions), actions, want)
+		}
+		for _, a := range actions {
+			if !a.Matches("get", "leases") {
+				t.Fatalf("inspection issued non-read action: %v", a)
+			}
+		}
+	}
+
+	t.Run("absent", func(t *testing.T) {
+		kube := (&leaseTestAPI{}).client()
+		info, err := (&Cluster{kube: kube}).InspectMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Exists || info.Namespace != mutationLeaseNamespace || info.Name != mutationLeaseName {
+			t.Fatalf("unexpected absent info: %+v", info)
+		}
+		assertReadOnly(t, kube, 1)
+	})
+
+	t.Run("held by us", func(t *testing.T) {
+		server := &leaseTestAPI{}
+		kube := server.client()
+		c := &Cluster{kube: kube}
+		lease, err := c.AcquireMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := server.client()
+		info, err := (&Cluster{kube: reader}).InspectMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Exists || info.Holder != lease.holder || info.UID != string(lease.uid) ||
+			info.ResourceVersion != lease.version || info.ManagedBy != managedBy || !info.ManagedByUs ||
+			info.Terminating || info.HasExpiry || info.AcquireTime == nil || info.Age == "" {
+			t.Fatalf("unexpected held info: %+v", info)
+		}
+		assertReadOnly(t, reader, 1)
+		if err := lease.Release(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("foreign terminating expiring and future time", func(t *testing.T) {
+		future := metav1.NewMicroTime(time.Now().Add(5 * time.Minute).UTC())
+		deleted := metav1.NewTime(time.Now().UTC())
+		holder := "other-writer"
+		dur := int32(30)
+		server := &leaseTestAPI{current: &coordinationv1.Lease{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace:         mutationLeaseNamespace,
+				Name:              mutationLeaseName,
+				UID:               "foreign-uid",
+				ResourceVersion:   "7",
+				DeletionTimestamp: &deleted,
+				Labels:            map[string]string{managedByLabel: "other"},
+			},
+			Spec: coordinationv1.LeaseSpec{
+				HolderIdentity:       &holder,
+				AcquireTime:          &future,
+				LeaseDurationSeconds: &dur,
+			},
+		}}
+		reader := server.client()
+		info, err := (&Cluster{kube: reader}).InspectMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Exists || info.Holder != holder || info.ManagedBy != "other" || info.ManagedByUs ||
+			!info.Terminating || !info.HasExpiry || info.Age != "0s" || info.UID != "foreign-uid" || info.ResourceVersion != "7" {
+			t.Fatalf("unexpected foreign info: %+v", info)
+		}
+		assertReadOnly(t, reader, 1)
+	})
+
+	t.Run("forbidden and cancelled", func(t *testing.T) {
+		kube := (&leaseTestAPI{}).client()
+		kube.PrependReactor("get", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(coordinationv1.Resource("leases"), mutationLeaseName, errors.New("denied"))
+		})
+		if info, err := (&Cluster{kube: kube}).InspectMutationLease(t.Context()); info != nil || !apierrors.IsForbidden(err) {
+			t.Fatalf("forbidden: info=%v err=%v", info, err)
+		}
+		assertReadOnly(t, kube, 1)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		cancelledKube := (&leaseTestAPI{}).client()
+		if info, err := (&Cluster{kube: cancelledKube}).InspectMutationLease(ctx); info != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled: info=%v err=%v", info, err)
+		}
+		assertReadOnly(t, cancelledKube, 0)
+	})
+}
