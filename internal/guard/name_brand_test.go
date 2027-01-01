@@ -3,6 +3,15 @@ package guard
 import (
 	"strings"
 	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 // brandWorkload is one app for the brand tests.
@@ -79,5 +88,114 @@ func TestBrandWhyRefused(t *testing.T) {
 	}
 	if by, _ := WhyRefused("nothing to see here"); by != "" {
 		t.Error("an unrelated message was blamed on a rule")
+	}
+}
+
+// Branded clusters must manage, update, delete and report their own lists, namespace and watcher notes
+// without touching default diamondkube resources.
+func TestBrandUsesBrandedResources(t *testing.T) {
+	t.Parallel()
+	const brand = "acme"
+	brandedRefused := brand + "-exploited"
+	brandedScanned := brand + "-scanned"
+	brandedWatcher := brand + "-watcher"
+
+	cm := func(ns, name string, labels, data map[string]string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Labels: labels},
+			Data:       data,
+		}
+	}
+	kube := kubefake.NewClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: WatcherSpace}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: brand, Labels: map[string]string{managedByLabel: managedBy}}},
+		cm(WatcherSpace, RefusedList, map[string]string{listLabel: listName}, nil),
+		cm(brand, brandedRefused, map[string]string{listLabel: listName}, nil),
+		cm(WatcherSpace, ScannedList, map[string]string{listLabel: scannedName}, nil),
+		cm(brand, brandedScanned, map[string]string{listLabel: scannedName}, nil),
+		cm(WatcherSpace, WatcherNotes, nil, map[string]string{notesKey: "default"}),
+		cm(brand, brandedWatcher, nil, map[string]string{notesKey: "branded"}),
+	)
+	c := &Cluster{kube: kube, dyn: dynfake.NewSimpleDynamicClient(runtime.NewScheme()), brand: brand}
+
+	// ownSpace must inspect the branded namespace, not the unmanaged default one.
+	if err := c.ownSpace(t.Context()); err != nil {
+		t.Fatalf("ownSpace checked wrong namespace: %v", err)
+	}
+
+	// updateScanned must write to m.Namespace, not WatcherSpace.
+	scanned, err := kube.CoreV1().ConfigMaps(brand).Get(t.Context(), brandedScanned, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.updateScanned(t.Context(), scanned, []scannedImage{{Image: "sha256:abc", Seen: time.Now()}}); err != nil {
+		t.Fatalf("updateScanned: %v", err)
+	}
+	gotDefault, _ := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), ScannedList, metav1.GetOptions{})
+	if gotDefault.Data[scannedKey] != "" {
+		t.Fatalf("updateScanned modified default list: %q", gotDefault.Data[scannedKey])
+	}
+	gotBranded, _ := kube.CoreV1().ConfigMaps(brand).Get(t.Context(), brandedScanned, metav1.GetOptions{})
+	if !strings.Contains(gotBranded.Data[scannedKey], "sha256:abc") {
+		t.Fatalf("updateScanned did not update branded list: %q", gotBranded.Data[scannedKey])
+	}
+
+	// NotesInCluster must read and write acme/acme-watcher, leaving default untouched.
+	notes := c.NotesInCluster()
+	if got, err := notes.Load(t.Context()); err != nil || string(got) != "branded" {
+		t.Fatalf("notes.Load = %q, %v; want branded", got, err)
+	}
+	if err := notes.Save(t.Context(), []byte("updated")); err != nil {
+		t.Fatalf("notes.Save: %v", err)
+	}
+	if cm, _ := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), WatcherNotes, metav1.GetOptions{}); cm.Data[notesKey] != "default" {
+		t.Fatalf("notes.Save modified default notes: %q", cm.Data[notesKey])
+	}
+	if cm, _ := kube.CoreV1().ConfigMaps(brand).Get(t.Context(), brandedWatcher, metav1.GetOptions{}); cm.Data[notesKey] != "updated" {
+		t.Fatalf("notes.Save did not update branded notes: %q", cm.Data[notesKey])
+	}
+
+	// removeRefused and removeScanned must delete only the branded lists.
+	if err := c.removeRefused(t.Context()); err != nil {
+		t.Fatalf("removeRefused: %v", err)
+	}
+	if err := c.removeScanned(t.Context()); err != nil {
+		t.Fatalf("removeScanned: %v", err)
+	}
+	for _, kept := range [][2]string{{WatcherSpace, RefusedList}, {WatcherSpace, ScannedList}} {
+		if _, err := kube.CoreV1().ConfigMaps(kept[0]).Get(t.Context(), kept[1], metav1.GetOptions{}); err != nil {
+			t.Fatalf("default list %s/%s was removed: %v", kept[0], kept[1], err)
+		}
+	}
+	for _, gone := range [][2]string{{brand, brandedRefused}, {brand, brandedScanned}} {
+		if _, err := kube.CoreV1().ConfigMaps(gone[0]).Get(t.Context(), gone[1], metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("branded list %s/%s was not removed: %v", gone[0], gone[1], err)
+		}
+	}
+
+	// reviewRefused and reviewScanned must name the branded config maps when missing.
+	refusedReview := &Review{}
+	refusedPolicy := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": policyPrefix + exploitedRule}}}
+	if err := c.reviewRefused(t.Context(), refusedReview, &Record{Answers: Choices{Exploited: ExploitedNow}}, map[string]*unstructured.Unstructured{"a": refusedPolicy}); err != nil {
+		t.Fatalf("reviewRefused: %v", err)
+	}
+	if text := refusedReview.Text("test"); !strings.Contains(text, brandedRefused) || !strings.Contains(text, brand) || strings.Contains(text, RefusedList) {
+		t.Fatalf("reviewRefused named wrong list:\n%s", text)
+	}
+	scannedReview := &Review{}
+	scannedPolicy := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": waitPolicy}}}
+	if err := c.reviewScanned(t.Context(), scannedReview, &Record{Answers: Choices{ScanFirst: ScanFirstOn}}, map[string]*unstructured.Unstructured{"a": scannedPolicy}); err != nil {
+		t.Fatalf("reviewScanned: %v", err)
+	}
+	if text := scannedReview.Text("test"); !strings.Contains(text, brandedScanned) || !strings.Contains(text, brand) || strings.Contains(text, ScannedList) {
+		t.Fatalf("reviewScanned named wrong list:\n%s", text)
+	}
+
+	// Missing branded watcher notes must report the branded names.
+	if err := kube.CoreV1().ConfigMaps(brand).Delete(t.Context(), brandedWatcher, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notes.Load(t.Context()); err == nil || !strings.Contains(err.Error(), brandedWatcher) || strings.Contains(err.Error(), WatcherNotes) {
+		t.Fatalf("missing notes error named wrong object: %v", err)
 	}
 }
