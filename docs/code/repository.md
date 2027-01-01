@@ -178,6 +178,7 @@ The release also writes [`Formula/diamondkube.rb`](../../Formula/diamondkube.rb)
 | [`limits.md`](../limits.md) | What it can't do. Read this before you trust it |
 | [`demo.md`](../demo.md) | The demo in your browser: what's real in it, and what isn't |
 | [`plan.md`](../plan.md) | Why it was built this way, and what comes next |
+| [`control-plane.md`](../control-plane.md) | Architecture and rationale for mutation, revision, intent, governance and fleet evolution; actual integration status and next steps |
 | [`check-access.yaml`](../check-access.yaml) | An account that may only read, for running `diamondkube check` every night |
 
 ### For the code
