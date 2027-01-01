@@ -47,6 +47,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`controller_test.go`](../../internal/guard/controller_test.go) | Continuous control-loop modes (`observe`, `recommend`, `approval-required`), execution/verification gating, error health state, coalesced triggers, and the `ReconcileRecord()` shortcut |
 | [`effective_test.go`](../../internal/guard/effective_test.go) | Effective security assurance evaluation across `verified`, `observed`, `operational`, `configured`, and `unknown`, including stale proofs, unready providers, and failed live proofs |
 | [`intent_inherit_test.go`](../../internal/guard/intent_inherit_test.go) | Ordered `SecurityIntent` inheritance verifying omitted-field inheritance, monotonic strengthening, and rejection of weakening, autonomy escalation, mandatory-namespace exclusion, and scope widening |
+| [`rollout_test.go`](../../internal/guard/rollout_test.go) | Coordinated `dev → staging → canary → production` rollout gates, unverified-stage blocking, per-cluster failure isolation halting remaining targets, completion, and validation |
 | [`gate_test.go`](../../internal/guard/gate_test.go) | On the pretend cluster, a new image waits, is scanned and starts. Only the watcher can let it go, and Undo lets everything go. The list never gets too big for a config map |
 | [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 
