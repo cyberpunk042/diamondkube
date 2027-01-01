@@ -138,7 +138,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 }
 
 // apply executes the plan and recovers from failures while the caller holds both mutation guards.
-func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
+func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emit func(Event), checkpoint func(context.Context, Snapshot, []imageListBaseline) error) (_ Snapshot, _ *Record, applyErr error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -210,6 +210,18 @@ func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emi
 		return nil
 	}); err != nil {
 		return nil, nil, err
+	}
+	// Persist the exact observed policy inventory and the planning-time list identities
+	// before the first image-list or policy write.
+	var lists []imageListBaseline
+	if p.Choices.refusesExploited() {
+		lists = append(lists, facts.refusedBaseline)
+	}
+	if p.Choices.scansFirst() {
+		lists = append(lists, facts.scannedBaseline)
+	}
+	if err := checkpoint(ctx, before, lists); err != nil {
+		return nil, nil, fmt.Errorf("persist before-state checkpoint: %w", err)
 	}
 	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
@@ -752,9 +764,20 @@ func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
 
 // restore puts the policies back while the calling operation already holds the mutation guard.
 func (c *Cluster) restore(ctx context.Context, before Snapshot) error {
+	return c.restoreWithCheckpoint(ctx, before, nil)
+}
+
+// restoreWithCheckpoint records the pre-restore observation for a public mutation; internal
+// rollback reuses the original Apply checkpoint rather than recording a new baseline.
+func (c *Cluster) restoreWithCheckpoint(ctx context.Context, before Snapshot, checkpoint func(context.Context, Snapshot) error) error {
 	now, err := c.managed(ctx)
 	if err != nil {
 		return err
+	}
+	if checkpoint != nil {
+		if err := checkpoint(ctx, now); err != nil {
+			return fmt.Errorf("persist before-state checkpoint: %w", err)
+		}
 	}
 	way := passageFor(now, before)
 	if err := together(ctx, way.temporary, func(ctx context.Context, x *unstructured.Unstructured) error {
@@ -903,8 +926,8 @@ func (c *Cluster) RemoveAll(ctx context.Context) error {
 	return c.WithMutationOperation(ctx, "remove", func(m *Mutation) error { return m.RemoveAll(ctx) })
 }
 
-func (c *Cluster) removeAll(ctx context.Context) error {
-	if err := c.restore(ctx, nil); err != nil {
+func (c *Cluster) removeAll(ctx context.Context, checkpoint func(context.Context, Snapshot) error) error {
+	if err := c.restoreWithCheckpoint(ctx, nil, checkpoint); err != nil {
 		return err
 	}
 	return errors.Join(c.removeRefused(ctx), c.removeScanned(ctx))
