@@ -189,6 +189,7 @@ The release also writes [`Formula/diamondkube.rb`](../../Formula/diamondkube.rb)
 | [`code/reading.md`](reading.md) | The files that read a cluster |
 | [`code/policies.md`](policies.md) | The files that work out policies |
 | [`code/applying.md`](applying.md) | The files that apply, test and watch |
+| [`code/rollback-audit.md`](rollback-audit.md) | What a failed change leaves behind, step by step |
 | [`code/overview.md`](overview.md) | The files that judge a cluster |
 | [`code/packages.md`](packages.md) | The program, the page and the smaller packages |
 | [`code/cloud.md`](cloud.md) | The Terraform clusters, and the validation pass to run on them |
