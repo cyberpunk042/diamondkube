@@ -62,6 +62,7 @@
 //
 // Working out the policies:
 //
+//   - intent.go: versioned, provider-independent SecurityIntent model, validation, normalization and digest
 //   - plan.go: [Choices], BuildPlan and [Plan]
 //   - rules.go: the rules for starting an app
 //   - exceptions.go: what well-known tools need that the rules forbid
