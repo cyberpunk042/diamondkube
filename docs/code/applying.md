@@ -39,6 +39,21 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 - `tryPod()` asks the real cluster about a pod in a dry run. Every check runs, but nothing is stored or started. `Prove()` uses it for the attacks of step 6.
 - A policy with one of our names but without our label isn't ours. Then `Apply()` stops before it changes anything.
 
+### mutation_lease.go
+
+[`internal/guard/mutation_lease.go`](../../internal/guard/mutation_lease.go)
+
+The standalone distributed mutation lock primitive. It is **not wired into Apply, Restore, RemoveAll or PutBack yet**. Existing operations still use only the instance-local guard.
+
+- Every participating writer uses the fixed Lease `kube-system/diamondkube-mutation`, regardless of policy brand. The stable system namespace avoids creating or removing a lock namespace as part of a change.
+- `AcquireMutationLease()` creates the Lease atomically with a unique holder identity and acquisition time. It never updates or takes over an existing Lease, and sets no expiry or renewal period. Contention is `ErrBusy`; permission errors and uncertain acquisition are reported separately.
+- `Release()` requests deletion with both UID and resource-version preconditions from the successful Create response. It has its own 20-second deadline, even if the operation was cancelled. It does not retry a failed deletion or delete a replacement. A successful deletion request can still leave an object terminating until Kubernetes finishes removing it.
+- The identity used for mutations will need permission to create and delete coordination.k8s.io Leases in `kube-system`. This primitive adds no RBAC grants. A namespace-scoped Role can limit deletion to the fixed resource name; Kubernetes RBAC cannot restrict create permissions by resource name. An operator who inspects a lock also needs get permission.
+
+**Manual orphan recovery (only when the primitive is integrated):** Inspect the holder and acquisition time with `kubectl -n kube-system get lease diamondkube-mutation -o yaml`. A timestamp alone is never proof that the holder stopped. Confirm that the previous writer and any rollback or in-flight requests are finished, and prevent other operators from starting a mutation during recovery. Check the live policies and lists against the intended setup. Only then may an authorized operator remove the exact inspected Lease using UID and resource-version deletion preconditions, or follow an approved maintenance procedure that prevents replacement during deletion. If its identity changed, stop and inspect the new holder. Never delete a Lease merely because it is old, a connection timed out, or a writer appears unreachable.
+
+This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and crash recovery remain future work.
+
 ## Proving it
 
 Each test has a *control*: the same thing without the forbidden part, which must work. A connection that fails could also mean that the app is down. Only the difference proves the rule.
