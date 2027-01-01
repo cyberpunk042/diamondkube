@@ -59,6 +59,12 @@ Defines first-class, owned, expiring `SecurityException` (`diamondkube.io/v1alph
 
 Distinguishes `configured`, `operational`, `observed`, `verified`, and `unknown` protection for each security control. `EvaluateEffectiveSecurity()` never calls a control `verified` without a fresh passing proof and a ready provider, and downgrades any control whose live proof allowed a disallowed action to `unknown`.
 
+### intent_inherit.go
+
+[`internal/guard/intent_inherit.go`](../../internal/guard/intent_inherit.go)
+
+Composes ordered `SecurityIntent` layers (organization → environment → cluster) via `InheritIntent()`. Inspects child layers before filling defaults so omitted fields inherit while explicit weaker values fail closed. Lower layers may strengthen protection controls, tighten exception policy, narrow namespace scope, and reduce remediation autonomy, never weaken or escalate above a parent baseline.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
