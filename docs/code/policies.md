@@ -47,6 +47,12 @@ Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` wi
 
 Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. `AuthorizeRemediation()` fails closed on `stop` decisions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
 
+### security_exception.go
+
+[`internal/guard/security_exception.go`](../../internal/guard/security_exception.go)
+
+Defines first-class, owned, expiring `SecurityException` (`diamondkube.io/v1alpha1`) objects with strict YAML/JSON parsing and canonical SHA-256 digests. `EvaluateSecurityExceptions()` deterministically flags expired, expiring-soon (within 14 days), unapproved, overly broad (wildcards, missing expiry, or lifetime over 1 year), and invalid exceptions, marking only `active` and `expiring-soon` exceptions usable.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
