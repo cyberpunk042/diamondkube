@@ -106,7 +106,7 @@
 //
 // The overview:
 //
-//   - diamond.go: the facets, and how each one is judged
+//   - diamond.go, effective.go: the facets, how each one is judged, and effective assurance tiers
 //   - ready.go: what else a cluster needs in production
 //   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
 //   - fleet.go: several clusters next to each other
