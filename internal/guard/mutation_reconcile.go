@@ -2,6 +2,8 @@ package guard
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -32,6 +34,12 @@ type MutationReconciliation struct {
 	Policies                []PolicyReconciliation `json:"policies"`
 	ImageLists              []ListReconciliation   `json:"imageLists"`
 	Lease                   *MutationLeaseInfo     `json:"leaseAtEnd"`
+	IntentUID               string                 `json:"intentUID"`
+	ResultUID               string                 `json:"resultUID,omitempty"`
+	CheckpointUID           string                 `json:"checkpointUID"`
+	CheckpointDigest        string                 `json:"checkpointSHA256"`
+	EvidenceDigest          string                 `json:"evidenceSHA256"`
+	Resolution              *MutationResolution    `json:"resolution,omitempty"`
 }
 
 // PolicyReconciliation compares one checkpoint identity with a named read or an additionally
@@ -169,11 +177,12 @@ func (c *Cluster) ReconcileMutation(ctx context.Context, holder, uid string) (*M
 	r := &MutationReconciliation{
 		Holder: holder, LeaseUID: uid, LeaseVersion: cp.LeaseVersion, Operation: cp.Operation,
 		Outcome: "not-recorded", CheckpointAt: cp.At, Scope: cp.Scope,
+		IntentUID: string(intent.uid), CheckpointUID: string(cp.storageUID), CheckpointDigest: cp.storageDigest,
 		BeforeCount: cp.Count, BeforeDigest: cp.Digest, InventoryRetained: cp.InventoryRetained,
 		InventoryStatus: "not-applicable", Policies: []PolicyReconciliation{}, ImageLists: []ListReconciliation{},
 	}
 	if result != nil {
-		r.Outcome = result.entry.Stage
+		r.Outcome, r.ResultUID = result.entry.Stage, string(result.uid)
 	}
 	// Repair scope only knows its named targets; a digest-only repair has no recoverable identities.
 	if !cp.InventoryRetained {
@@ -207,15 +216,32 @@ func (c *Cluster) ReconcileMutation(ctx context.Context, holder, uid string) (*M
 						r.InventoryStatus = "observed-match"
 					}
 					if cp.InventoryRetained && current.InventoryRetained {
+						terminating := map[string]bool{}
+						for _, o := range now {
+							if o.GetDeletionTimestamp() != nil {
+								id, err := observedPolicy(o, true)
+								if err == nil {
+									terminating[observationKey(id)] = true
+								}
+							}
+						}
 						for _, live := range current.Policies {
 							if !known[observationKey(live)] {
-								r.Policies = append(r.Policies, PolicyReconciliation{Live: &live, Status: "newly-observed"})
+								status := "newly-observed"
+								if terminating[observationKey(live)] {
+									status = "terminating"
+								}
+								r.Policies = append(r.Policies, PolicyReconciliation{Live: &live, Status: status})
 							}
 						}
 					}
 				}
 			}
 		}
+	}
+	r.Resolution, err = c.readMutationResolution(ctx, r)
+	if err != nil {
+		return nil, err
 	}
 	r.Lease, err = c.InspectMutationLease(ctx)
 	if err != nil {
@@ -224,5 +250,21 @@ func (c *Cluster) ReconcileMutation(ctx context.Context, holder, uid string) (*M
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	r.EvidenceDigest, err = reconciliationDigest(r)
+	if err != nil {
+		return nil, err
+	}
 	return r, nil
+}
+
+// reconciliationDigest binds the reviewed observations and journal identities, excluding the
+// changing Lease age and any later resolution record. Exact Lease identity is checked separately.
+func reconciliationDigest(r *MutationReconciliation) (string, error) {
+	copy := *r
+	copy.Lease, copy.Resolution, copy.EvidenceDigest = nil, nil, ""
+	b, err := json.Marshal(copy)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b)), nil
 }

@@ -28,7 +28,7 @@ import (
 
 const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
-  diamondkube mutation-lock  inspect, reconcile evidence, or explicitly recover a mutation lock
+  diamondkube mutation-lock  inspect, reconcile, resolve, or explicitly recover a mutation lock
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
@@ -474,6 +474,8 @@ func mutationLock(args []string) error {
 	clusterContext := f.String("context", "", "cluster context (required for reconciliation and recovery)")
 	recoverLock := f.Bool("recover", false, "request deletion of an inspected orphaned lock")
 	reconcile := f.Bool("reconcile", false, "compare a recorded mutation checkpoint with live state (read-only)")
+	resolve := f.Bool("resolve", false, "record explicit resolution and request deletion of the exact Lease")
+	evidence := f.String("evidence", "", "reviewed reconciliation evidenceSHA256 (required for resolution)")
 	holder := f.String("holder", "", "exact inspected holder")
 	uid := f.String("uid", "", "exact inspected UID")
 	version := f.String("resource-version", "", "exact inspected resource version")
@@ -487,10 +489,17 @@ func mutationLock(args []string) error {
 	if f.NArg() != 0 {
 		return errors.New("unexpected mutation-lock argument")
 	}
-	if *recoverLock && *reconcile {
-		return errors.New("-reconcile and -recover are mutually exclusive")
+	if (*recoverLock && *reconcile) || (*resolve && (*recoverLock || *reconcile)) {
+		return errors.New("-reconcile, -resolve and -recover are mutually exclusive")
 	}
-	if *reconcile {
+	if *evidence != "" && !*resolve {
+		return errors.New("-evidence requires -resolve")
+	}
+	if *resolve {
+		if *clusterContext == "" || *holder == "" || *uid == "" || *version == "" || *evidence == "" || !*confirmed {
+			return errors.New("-resolve requires -context, -holder, -uid, -resource-version, -evidence and -confirm-stopped")
+		}
+	} else if *reconcile {
 		if *clusterContext == "" || *holder == "" || *uid == "" || *version != "" || *confirmed {
 			return errors.New("-reconcile requires -context, -holder and -uid, without recovery confirmation or resource version")
 		}
@@ -499,7 +508,7 @@ func mutationLock(args []string) error {
 			return errors.New("recovery requires -context, -holder, -uid, -resource-version and -confirm-stopped")
 		}
 	} else if *holder != "" || *uid != "" || *version != "" || *confirmed {
-		return errors.New("recovery options require -recover or -reconcile")
+		return errors.New("recovery options require -recover, -reconcile or -resolve")
 	}
 	c, err := guard.Connect(*kubeconfig, *clusterContext)
 	if err != nil {
@@ -507,6 +516,13 @@ func mutationLock(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *resolve {
+		if err := c.ResolveMutation(ctx, *holder, *uid, *version, *evidence, *confirmed); err != nil {
+			return err
+		}
+		fmt.Println("Resolution recorded; deletion requested for the inspected lock. Inspect again before resuming; no policies were restored.")
+		return nil
+	}
 	if *reconcile {
 		report, err := c.ReconcileMutation(ctx, *holder, *uid)
 		if err != nil {
