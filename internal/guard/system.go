@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -404,15 +406,17 @@ func (c *Cluster) systemWorks(ctx context.Context, before map[string]bool) error
 
 // namesWork checks that a new pod starts and can look up names. If closing a system namespace broke
 // something, this is the first that fails.
-func (c *Cluster) namesWork(ctx context.Context) error {
+func (c *Cluster) namesWork(ctx context.Context) (retErr error) {
 	ns, err := c.kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: testPrefix, Labels: map[string]string{managedByLabel: managedBy}}}, metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("create a test namespace: %w", err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
-		_ = c.kube.CoreV1().Namespaces().Delete(ctx, ns.Name, metav1.DeleteOptions{})
+		if delErr := c.kube.CoreV1().Namespaces().Delete(delCtx, ns.Name, metav1.DeleteOptions{}); delErr != nil && !apierrors.IsNotFound(delErr) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove test namespace %s: %w", ns.Name, delErr))
+		}
 	}()
 	pod, err := c.prober(ctx, ns.Name)
 	if err != nil {

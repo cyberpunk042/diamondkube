@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -146,7 +148,7 @@ func (c *Cluster) member(ctx context.Context, ns string, command ...any) (*corev
 
 // attackMesh calls the apps of one namespace from outside the mesh, and from an app in the mesh without
 // permission.
-func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *corev1.Pod, strangerWhy error, limited, closed, linkerd bool, skip string) []Proof {
+func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *corev1.Pod, strangerWhy error, limited, closed, linkerd bool, skip string) (res []Proof) {
 	out := []Proof{{Namespace: ns, Rule: "mesh-plain", Name: "Call without encryption, or saying who it is"}}
 	if limited {
 		out = append(out, Proof{Namespace: ns, Rule: "mesh-calls", Name: "Call from another app in the mesh, without permission"})
@@ -170,7 +172,17 @@ func (c *Cluster) attackMesh(ctx context.Context, ns string, outside, stranger *
 	}
 	// Where each app has its own callers, nothing may call our test pod. So for the test, one rule lets in
 	// what belongs to this namespace, and the network lets everyone through: only the mesh is tested here.
-	defer c.keepTestsOut(ctx, ns)
+	defer func() {
+		if err := c.keepTestsOut(ctx, ns); err != nil {
+			res = append(res, Proof{
+				Namespace: ns,
+				Rule:      "cleanup",
+				Name:      "Remove temporary mesh test rules",
+				Outcome:   "invalid",
+				Detail:    "Could not remove temporary test rules in " + ns + ": " + shorten(err.Error()),
+			})
+		}
+	}()
 	if err := c.letTestsIn(ctx, ns, limited, linkerd); err != nil {
 		return all("invalid", "We couldn't let our own test pods in: "+shorten(err.Error()))
 	}
@@ -234,7 +246,9 @@ const meshTest = testPrefix + "mesh"
 // means that each app here has its own callers. Then our pod needs a rule that lets its namespace in. Linkerd
 // has no rule for a whole namespace, so there the pod gets a rule of its own, like the ones that your apps have.
 func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited, linkerd bool) error {
-	c.keepTestsOut(ctx, ns) // from a run that was interrupted
+	if err := c.keepTestsOut(ctx, ns); err != nil { // from a run that was interrupted
+		return err
+	}
 	pods := map[string]any{"matchLabels": map[string]any{managedByLabel: managedBy}}
 	np := networkPolicy(ns, meshTest, map[string]any{"podSelector": pods, "policyTypes": []any{"Ingress", "Egress"}, "ingress": []any{map[string]any{}}, "egress": []any{map[string]any{}}})
 	if _, err := c.dyn.Resource(networkGVR).Namespace(ns).Create(ctx, np, metav1.CreateOptions{}); err != nil {
@@ -267,15 +281,22 @@ func (c *Cluster) letTestsIn(ctx context.Context, ns string, limited, linkerd bo
 }
 
 // keepTestsOut takes the rules for the test away again, also if the test was stopped.
-func (c *Cluster) keepTestsOut(ctx context.Context, ns string) {
+func (c *Cluster) keepTestsOut(ctx context.Context, ns string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
-	_ = c.dyn.Resource(networkGVR).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
+	var errs []error
+	gvrs := []schema.GroupVersionResource{networkGVR}
 	for _, gvr := range append([]schema.GroupVersionResource{accessGVR}, linkerdGVRs...) {
 		if c.serves(gvr) {
-			_ = c.dyn.Resource(gvr).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{})
+			gvrs = append(gvrs, gvr)
 		}
 	}
+	for _, gvr := range gvrs {
+		if err := c.dyn.Resource(gvr).Namespace(ns).Delete(ctx, meshTest, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			errs = append(errs, fmt.Errorf("remove temporary %s %s/%s: %w", gvr.Resource, ns, meshTest, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // answers sends a word to the test pod, and tells whether it came back.

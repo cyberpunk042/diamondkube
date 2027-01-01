@@ -1,15 +1,23 @@
 package guard
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // meshNetwork is a cluster with Istio, where only "old" isn't in the mesh.
@@ -319,5 +327,52 @@ func TestMeshAppByApp(t *testing.T) {
 	_, ps = mesh(t, ws, n, Choices{Mesh: MeshApp})
 	if s := fmt.Sprint(specOf(ps, "AuthorizationPolicy", "payments", callsPrefix+"app-deployment-api")); !strings.Contains(s, "namespaces:[door]") {
 		t.Error(s)
+	}
+}
+
+func TestKeepTestsOutReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
+	newDyn := func(errFor map[string]error) *dynfake.FakeDynamicClient {
+		d := dynfake.NewSimpleDynamicClient(runtime.NewScheme())
+		d.PrependReactor("delete", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			if err, ok := errFor[a.GetResource().Resource]; ok {
+				return true, nil, err
+			}
+			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: a.GetResource().Resource}, meshTest)
+		})
+		return d
+	}
+
+	newKube := func() *kubefake.Clientset {
+		kube := kubefake.NewClientset()
+		kube.Resources = []*metav1.APIResourceList{{
+			GroupVersion: accessGVR.GroupVersion().String(),
+			APIResources: []metav1.APIResource{{Name: accessGVR.Resource}},
+		}}
+		return kube
+	}
+
+	c := &Cluster{kube: newKube(), dyn: newDyn(nil)}
+	if err := c.keepTestsOut(context.Background(), "shop"); err != nil {
+		t.Fatalf("NotFound should be ignored, got: %v", err)
+	}
+
+	netErr := errors.New("network delete denied")
+	accessErr := errors.New("authpolicy delete denied")
+	c = &Cluster{
+		kube: newKube(),
+		dyn: newDyn(map[string]error{
+			networkGVR.Resource: netErr,
+			accessGVR.Resource:  accessErr,
+		}),
+	}
+	err := c.keepTestsOut(context.Background(), "shop")
+	if !errors.Is(err, netErr) || !errors.Is(err, accessErr) || !strings.Contains(err.Error(), "shop/"+meshTest) {
+		t.Fatalf("cleanup errors lost: %v", err)
+	}
+
+	proofs := c.attackMesh(context.Background(), "shop", nil, nil, nil, true, true, false, "")
+	if len(proofs) == 0 || proofs[len(proofs)-1].Rule != "cleanup" || proofs[len(proofs)-1].Outcome != "invalid" {
+		t.Fatalf("attackMesh did not report cleanup failure: %+v", proofs)
 	}
 }
