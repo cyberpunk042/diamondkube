@@ -471,7 +471,7 @@ func (c *Cluster) tetragonAlerts(ctx context.Context, since time.Duration) ([]al
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errNoAlerts, err)
 		}
-		l, err := readTetragon(b, at)
+		l, err := readTetragon(b, at, c.brandPrefix())
 		if err != nil {
 			return nil, err
 		}
@@ -551,17 +551,18 @@ type tetragonEvent struct {
 }
 
 // readTetragon turns events about our policies into alerts like KubeArmor's, one for each guard.
-// at names the app of each container.
-func readTetragon(log []byte, at func(id string) Workload) ([]alert, error) {
+// at names the app of each container. prefix is the brand's, so a renamed setup's policies are
+// recognised and another brand's are not.
+func readTetragon(log []byte, at func(id string) Workload, prefix string) ([]alert, error) {
 	var out []alert
 	s := bufio.NewScanner(bytes.NewReader(log))
 	s.Buffer(nil, 4<<20)
 	for s.Scan() {
-		if !bytes.Contains(s.Bytes(), []byte(policyPrefix)) {
+		if !bytes.Contains(s.Bytes(), []byte(prefix)) {
 			continue
 		}
 		var e tetragonEvent
-		if json.Unmarshal(s.Bytes(), &e) != nil || !strings.HasPrefix(e.Kprobe.Policy, policyPrefix) || len(e.Kprobe.Args) == 0 {
+		if json.Unmarshal(s.Bytes(), &e) != nil || !strings.HasPrefix(e.Kprobe.Policy, prefix) || len(e.Kprobe.Args) == 0 {
 			continue
 		}
 		k := e.Kprobe

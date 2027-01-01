@@ -54,9 +54,18 @@ apiserver_validating_admission_policy_check_total{enforcement_action="deny",erro
 apiserver_request_total{x="` + strings.Repeat("y", 70<<10) + `"} 1
 process_start_time_seconds 1.79873666737e+09
 `
-	server, by, err := readCounts(strings.NewReader(page))
+	server, by, err := readCounts(strings.NewReader(page), policyPrefix)
 	if err != nil || server != "1.79873666737e+09" || len(by) != 1 || by["no-privileged"] != 7 {
 		t.Fatal(server, by, err)
+	}
+	// A renamed setup counts its own rules, and another brand's never.
+	_, branded, err := readCounts(strings.NewReader(strings.ReplaceAll(page, "policy=\"diamondkube-", "policy=\"acme-")), "acme-")
+	if err != nil || len(branded) != 1 || branded["no-privileged"] != 7 {
+		t.Fatal(branded, err)
+	}
+	_, foreign, err := readCounts(strings.NewReader(strings.ReplaceAll(page, "policy=\"diamondkube-", "policy=\"acme-")), policyPrefix)
+	if err != nil || len(foreign) != 0 {
+		t.Fatal(foreign, err)
 	}
 
 	n, start := emptyNotes(), time.Unix(1798736700, 0)

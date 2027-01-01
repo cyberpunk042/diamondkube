@@ -698,7 +698,7 @@ func (c *Cluster) exceptions(ctx context.Context) ([]*unstructured.Unstructured,
 		if at, err := time.Parse(time.RFC3339, end); err == nil && at.Before(time.Now()) {
 			continue
 		}
-		if slices.ContainsFunc(exempts(&l.Items[i]), func(n string) bool { return strings.HasPrefix(n, policyPrefix) }) {
+		if slices.ContainsFunc(exempts(&l.Items[i]), func(n string) bool { return strings.HasPrefix(n, c.brandPrefix()) }) {
 			out = append(out, &l.Items[i])
 		}
 	}

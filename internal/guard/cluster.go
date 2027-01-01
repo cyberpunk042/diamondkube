@@ -63,6 +63,16 @@ func (c *Cluster) brandName() string {
 	return cmp.Or(c.brand, brandDefault)
 }
 
+// brandOfRecord tells the cluster what a saved setup calls what it makes, so the read-only paths
+// (the check, the export, the watcher, the gate, the fleet) look in the right namespace and under
+// the right names instead of the default's. The generation paths that already carry the record set
+// it too; calling it twice is harmless.
+func (c *Cluster) brandOfRecord(r *Record) {
+	if r != nil {
+		c.SetBrand(r.Answers.Name)
+	}
+}
+
 // warnings passes on what the cluster says about our requests, each thing once. That a kind of Kyverno's is old
 // isn't worth saying: we read those on purpose, and step 2 explains it.
 type warnings struct {

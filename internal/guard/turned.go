@@ -223,8 +223,13 @@ func (n *Notes) since(server string, now map[string]int) map[string]int {
 
 var (
 	lockCount = regexp.MustCompile(`^apiserver_validating_admission_policy_check_total\{(.*)\} ([0-9.e+]+)$`)
-	lockName  = regexp.MustCompile(`(?:^|,)policy="` + policyPrefix + `([a-z0-9-]+)"`)
 )
+
+// lockName finds the rule behind a policy name of any brand: the first segment is the brand, the
+// rest the rule's id. A name with no dash is another brand's, not one of ours.
+func lockName(brand string) *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|,)policy="` + regexp.QuoteMeta(brand) + `-([a-z0-9-]+)"`)
+}
 
 // lockCounts reads how often each rule of ours was broken, from one API server's own numbers. The server's name
 // is the moment that it started. It's "" if the server doesn't tell.
@@ -237,12 +242,14 @@ func (c *Cluster) lockCounts(ctx context.Context) (server string, by map[string]
 		return "", nil, err
 	}
 	defer r.Close()
-	return readCounts(r)
+	return readCounts(r, c.brandPrefix())
 }
 
-// readCounts finds our numbers among some ten thousand others, without keeping those.
-func readCounts(r io.Reader) (server string, by map[string]int, err error) {
+// readCounts finds our numbers among some ten thousand others, without keeping those. prefix is the
+// brand's, so a renamed setup's own rules count and another brand's never do.
+func readCounts(r io.Reader, prefix string) (server string, by map[string]int, err error) {
 	by = map[string]int{}
+	name := lockName(strings.TrimSuffix(prefix, "-"))
 	b := bufio.NewReaderSize(r, 64<<10)
 	for {
 		line, long, err := b.ReadLine()
@@ -264,7 +271,7 @@ func readCounts(r io.Reader) (server string, by map[string]int, err error) {
 		if m == nil || !strings.Contains(m[1], `enforcement_action="deny"`) {
 			continue
 		}
-		p := lockName.FindStringSubmatch(m[1])
+		p := name.FindStringSubmatch(m[1])
 		k, err := strconv.ParseFloat(m[2], 64)
 		if p == nil || err != nil {
 			continue
