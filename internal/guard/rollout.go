@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	kjson "sigs.k8s.io/json"
+	"sigs.k8s.io/yaml"
 )
 
 // Ordered fleet rollout stages preventing simultaneous uncontrolled production changes.
@@ -35,6 +38,26 @@ type RolloutTarget struct {
 	Status     string `json:"status"`
 	Verified   bool   `json:"verified,omitempty"`
 	Reason     string `json:"reason,omitempty"`
+}
+
+// RolloutInput defines the strict YAML/JSON input file for progressive fleet rollout evaluation.
+type RolloutInput struct {
+	IntentDigest string          `json:"intentDigest"`
+	Targets      []RolloutTarget `json:"targets"`
+}
+
+// ParseRolloutInput strictly decodes a YAML or JSON rollout input file, rejecting unknown fields.
+func ParseRolloutInput(b []byte) (*RolloutInput, error) {
+	j, err := yaml.YAMLToJSONStrict(b)
+	if err != nil {
+		return nil, fmt.Errorf("rollout input is not valid YAML: %w", err)
+	}
+	in := &RolloutInput{}
+	unknown, err := kjson.UnmarshalStrict(j, in)
+	if err := errors.Join(append(unknown, err)...); err != nil {
+		return nil, fmt.Errorf("rollout input is invalid: %w", err)
+	}
+	return in, nil
 }
 
 // RolloutPlan summarizes which fleet targets are eligible to proceed next.

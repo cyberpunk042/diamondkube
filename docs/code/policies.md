@@ -69,7 +69,7 @@ Composes ordered `SecurityIntent` layers (organization → environment → clust
 
 [`internal/guard/rollout.go`](../../internal/guard/rollout.go)
 
-Plans progressive fleet rollouts across `dev → staging → canary → production` via `EvaluateRollout()`. Unlocks the next stage only after every target in earlier stages has both succeeded and been verified, and halts all remaining targets immediately on any cluster failure.
+Plans progressive fleet rollouts across `dev → staging → canary → production` via `EvaluateRollout()`, with strict YAML/JSON input decoding through `ParseRolloutInput()`. Unlocks the next stage only after every target in earlier stages has both succeeded and been verified, and halts all remaining targets immediately on any cluster failure.
 
 ### evidence.go
 

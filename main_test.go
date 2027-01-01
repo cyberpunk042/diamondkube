@@ -214,7 +214,57 @@ func TestGovernCLI(t *testing.T) {
 	if got := govern([]string{"-proposal", weakProp, "-baseline", org, "-json"}); got != 1 {
 		t.Fatalf("weakening proposal: got %d, want 1", got)
 	}
-	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"extra"}} {
+
+	rollReady := write("roll-ready.yaml", "intentDigest: "+ref+"\ntargets:\n  - cluster: dev-1\n    stage: dev\n  - cluster: prod-1\n    stage: production\n")
+	rollBlocked := write("roll-blocked.yaml", "intentDigest: "+ref+"\ntargets:\n  - cluster: dev-1\n    stage: dev\n    status: succeeded\n    verified: false\n  - cluster: prod-1\n    stage: production\n")
+	rollHalted := write("roll-halted.yaml", "intentDigest: "+ref+"\ntargets:\n  - cluster: dev-1\n    stage: dev\n    status: failed\n  - cluster: prod-1\n    stage: production\n")
+	if got := govern([]string{"-rollout", rollReady}); got != 0 {
+		t.Fatalf("rollout ready: got %d, want 0", got)
+	}
+	if got := govern([]string{"-rollout", rollBlocked, "-json"}); got != 1 {
+		t.Fatalf("rollout awaiting verification: got %d, want 1", got)
+	}
+	if got := govern([]string{"-rollout", rollHalted}); got != 1 {
+		t.Fatalf("rollout halted: got %d, want 1", got)
+	}
+	if got := govern([]string{"-rollout", write("roll-bad.yaml", "intentDigest: bad\ntargets: []\n")}); got != 2 {
+		t.Fatalf("rollout invalid: got %d, want 2", got)
+	}
+
+	evDir := filepath.Join(dir, guard.EvidenceFolder)
+	if got := govern([]string{"-evidence", evDir}); got != 0 {
+		t.Fatalf("absent evidence dir: got %d, want 0", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-json"}); got != 0 {
+		t.Fatalf("absent evidence dir json: got %d, want 0", got)
+	}
+	b1, err := guard.SealEvidence(guard.EvidenceBundle{
+		Cluster:           "prod",
+		At:                time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC),
+		IntentDigest:      ref,
+		Reconciliation:    guard.ThreeWayConverged,
+		VerificationLevel: guard.AssuranceVerified,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guard.AppendEvidence(evDir, b1); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-evidence", evDir}); got != 0 {
+		t.Fatalf("valid evidence dir: got %d, want 0", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-json"}); got != 0 {
+		t.Fatalf("valid evidence dir json: got %d, want 0", got)
+	}
+	if err := os.WriteFile(filepath.Join(evDir, "stray.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-evidence", evDir}); got != 1 {
+		t.Fatalf("tampered evidence dir: got %d, want 1", got)
+	}
+
+	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"extra"}} {
 		if got := govern(bad); got != 2 {
 			t.Errorf("govern(%v): got %d, want 2", bad, got)
 		}
