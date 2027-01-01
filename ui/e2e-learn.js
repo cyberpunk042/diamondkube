@@ -64,7 +64,7 @@ kind: Service
 metadata: {name: ledger, namespace: books}
 spec: {selector: {app: ledger}, ports: [{port: 7070}]}
 ` + deployment('ledger', 'nc -lk -p 7070 -e cat', '\n          ports: [{containerPort: 7070}]') + deployment('writer', `while true; do nc -z -w 2 $HOST 7070; nc -z -w 2 ${away} 443; sleep 3; done`) + deployment(stranger, 'sleep 100000')
-  + job('tick', '* * * * *', 'nc -z -w 3 $HOST 7070; sleep 1') + job('yearly', '0 0 1 1 *', 'true');
+  + job('tick', '* * * * *', 'nc -z -w 3 $HOST 7070; sleep 1') + job('yearly', '0 0 29 2 *', 'true');
 
 async function main() {
   fs.rmSync(shots, { recursive: true, force: true }); fs.mkdirSync(shots, { recursive: true });

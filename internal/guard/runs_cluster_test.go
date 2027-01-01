@@ -12,7 +12,7 @@ import (
 
 // nightly has no labels on its pods, like many real ones. It makes one folder at once, and one only near its end.
 const nightly = `{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "jobs-test"}}
-{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "nightly", "namespace": "jobs-test"}, "spec": {"schedule": "0 0 1 1 *",
+{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "nightly", "namespace": "jobs-test"}, "spec": {"schedule": "0 0 29 2 *",
   "jobTemplate": {"spec": {"backoffLimit": 0, "template": {"spec": {"restartPolicy": "Never", "containers": [{"name": "report", "image": "docker.io/rancher/mirrored-library-busybox:1.38.0",
     "command": ["sh", "-c", "set -e; mkdir -p /var/early/a; echo x > /var/early/a/1; sleep 8; mkdir -p /var/late/b; echo x > /var/late/b/2; sleep 8"]}]}}}}}}`
 
@@ -64,7 +64,7 @@ func TestFixesForJobs(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
-	if last.State != runSeen || last.Schedule != "0 0 1 1 *" {
+	if last.State != runSeen || last.Schedule != "0 0 29 2 *" {
 		t.Fatalf("%+v", last)
 	}
 	for range 20 { // it saw the only job, so it's done

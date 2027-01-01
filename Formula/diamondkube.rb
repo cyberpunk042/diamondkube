@@ -2,28 +2,28 @@
 class Diamondkube < Formula
   desc "Assistant for Kubernetes security, from the baseline to zero trust"
   homepage "https://github.com/cyberpunk042/diamondkube"
-  version "0.3.0"
+  version "0.4.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.3.0/diamondkube_0.3.0_darwin_arm64.tar.gz"
-      sha256 "20f1d283af591d7e6ab9702332697842f6b894b1461ddc3d487b4cb79c5efd4a"
+      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.4.0/diamondkube_0.4.0_darwin_arm64.tar.gz"
+      sha256 "0c9756cd4a999c2399a85bda4772debf6c03b31705dd53f62fb1c3a4ce565570"
     end
     on_intel do
-      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.3.0/diamondkube_0.3.0_darwin_amd64.tar.gz"
-      sha256 "2295af87b78756f276f69472705a583f8a7654faf6e6f3595a974eed85ca1b7f"
+      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.4.0/diamondkube_0.4.0_darwin_amd64.tar.gz"
+      sha256 "d9e0eea8e8388300441e6baec71ff1024ee6b12699a427e9c2342d32c3035575"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.3.0/diamondkube_0.3.0_linux_arm64.tar.gz"
-      sha256 "a24c1ea4dbd22b9acb9878a59bfd01755d768bd25a0c05a477b694862389d04f"
+      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.4.0/diamondkube_0.4.0_linux_arm64.tar.gz"
+      sha256 "6e0bf057091bf34468e2c9cceeace8fe8194be7f8ed3b8f43766c6f9322f15d0"
     end
     on_intel do
-      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.3.0/diamondkube_0.3.0_linux_amd64.tar.gz"
-      sha256 "0560343bfef2e247c329e65215ae3981e9d9b0d8a63f6d08f1c3173e912b073b"
+      url "https://github.com/cyberpunk042/diamondkube/releases/download/v0.4.0/diamondkube_0.4.0_linux_amd64.tar.gz"
+      sha256 "a8e64f649683d7e7f1dbd6888dd331a15127eddb71209243a376f45260d7bced"
     end
   end
 

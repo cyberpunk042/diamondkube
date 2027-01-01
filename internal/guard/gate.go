@@ -789,6 +789,14 @@ func (c *Cluster) reviewScanned(ctx context.Context, v *Review, r *Record, saved
 		return err
 	}
 	told := map[string]bool{}
+	hint := "Often its registry needs a password that the scanner doesn't have. See why: kubectl logs -n trivy-system deployment/trivy-operator."
+	if len(pods) > 0 {
+		if lost, err := c.scansLost(ctx); err != nil {
+			return err
+		} else if lost {
+			hint = "No scan is running, and Trivy Operator doesn't repeat one that failed. Start it again: " + scanAgain + ". If that doesn't help, its registry may need a password that the scanner doesn't have."
+		}
+	}
 	for _, p := range pods {
 		app := p.Namespace + "/" + p.GenerateName
 		if p.GenerateName == "" {
@@ -808,8 +816,7 @@ func (c *Cluster) reviewScanned(ctx context.Context, v *Review, r *Record, saved
 			v.add(Warning, p.Name+" in "+p.Namespace+" can't start", "Its images were scanned, but a rule refuses the pod. The page Refused, or a new pod with the same settings, says which one.")
 			continue
 		}
-		v.add(Warning, p.Name+" in "+p.Namespace+" still waits for its scan", "Not scanned: "+few3(not)+". Often its registry needs a password that the scanner doesn't have. See why: "+
-			"kubectl logs -n trivy-system deployment/trivy-operator. To let it start without a scan, make an exception in the wizard.")
+		v.add(Warning, p.Name+" in "+p.Namespace+" still waits for its scan", "Not scanned: "+few3(not)+". "+hint+" To let it start without a scan, make an exception in the wizard.")
 	}
 	return nil
 }

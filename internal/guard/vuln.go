@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -421,6 +422,34 @@ func isScan(w Workload) bool { return w.Name == scanJob && w.Operator == trivyOp
 
 // scannable leaves out the scans themselves, which the scanner doesn't scan.
 func scannable(ws []Workload) []Workload { return slices.DeleteFunc(slices.Clone(ws), isScan) }
+
+// scanAgain starts Trivy Operator again. It then scans everything that has no result yet, and nothing else.
+const scanAgain = "kubectl rollout restart -n trivy-system deployment/trivy-operator"
+
+// scansLost tells whether waiting for a missing scan is no use: Trivy Operator runs for a while, and no scan
+// does. It tries each app once. If that scan fails, or its pod disappears, it deletes the job and forgets the
+// app until something about it changes, and doesn't always write that in its log.
+func (c *Cluster) scansLost(ctx context.Context) (bool, error) {
+	const ns = "trivy-system"
+	d, err := c.kube.AppsV1().Deployments(ns).Get(ctx, "trivy-operator", metav1.GetOptions{})
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return false, nil // it has another name here, or this account can't tell
+	}
+	if err != nil {
+		return false, fmt.Errorf("read Trivy Operator: %w", err)
+	}
+	if at := startedAt(d); d.Status.ReadyReplicas == 0 || at.IsZero() || time.Since(at) < 5*time.Minute {
+		return false, nil
+	}
+	jobs, err := c.kube.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
+	if apierrors.IsForbidden(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("list the scans: %w", err)
+	}
+	return !slices.ContainsFunc(jobs.Items, func(j batchv1.Job) bool { return strings.HasPrefix(j.Name, "scan-") }), nil
+}
 
 // risks puts the scans next to the apps. An app only counts as scanned when all its images are.
 func (s *scans) risks(ws []Workload) []AppRisk {

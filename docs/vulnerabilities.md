@@ -63,6 +63,8 @@ In March 2026, attackers replaced published versions of Trivy ([CVE-2026-33634](
 
 It also keeps the scans' cache in memory. An app with several containers gets as many scans at once, and with a cache in a file they lock each other out. Trivy Operator then doesn't look at that app again until it changes.
 
+**An app that stays "Not scanned yet" may have been forgotten.** Trivy Operator tries each app once. If that scan fails, for example because the network was away for a moment, it doesn't try again until the app changes, and doesn't always write that in its log. DiamondKube notices when no scan is running and one is still missing. Then it shows the command that starts Trivy Operator again, which scans only what's missing.
+
 It runs the scans as a normal user. Trivy Operator's own default is root, and then the rule "Apps don't run as root" would stop all scanning without a word. If yours was installed another way, the preview shows its scans as an app called `scan-vulnerabilityreport`, and tells you which setting to change.
 
 ## Without internet

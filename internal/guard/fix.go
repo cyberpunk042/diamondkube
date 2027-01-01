@@ -271,23 +271,32 @@ func imageIn(p *corev1.Pod, container string) string {
 // lookInside asks a running container who it is, and what it has written since it started.
 // It only reads: it runs date, id, cat and find.
 func (c *Cluster) lookInside(ctx context.Context, pod *corev1.Pod, ct corev1.Container) looked {
+	var started time.Time
+	for _, s := range slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses) {
+		if s.Name == ct.Name && s.State.Running != nil {
+			started = s.State.Running.StartedAt.Time
+		}
+	}
+	return lookWith(func(cmd ...string) execResult { return c.execIn(ctx, pod, ct.Name, time.Minute, cmd...) }, started, pod.Spec.HostNetwork)
+}
+
+// lookWith is lookInside, for a container in which run starts a command. A container can end at any moment, so
+// each answer may be missing. Then the whole look doesn't count: half of one would lead to a wrong fix.
+func lookWith(run func(cmd ...string) execResult, started time.Time, hostNetwork bool) looked {
 	seen := looked{user: -1}
-	run := func(cmd ...string) execResult { return c.execIn(ctx, pod, ct.Name, time.Minute, cmd...) }
 	if n, err := strconv.ParseInt(strings.TrimSpace(run("id", "-u").out), 10, 64); err == nil {
 		seen.user = n
 	}
 	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		seen.lowPort = seen.lowPort || (!pod.Spec.HostNetwork && listensLow(run("cat", f).out))
+		seen.lowPort = seen.lowPort || (!hostNetwork && listensLow(run("cat", f).out))
 	}
-	status := slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses)
-	i := slices.IndexFunc(status, func(s corev1.ContainerStatus) bool { return s.Name == ct.Name })
 	// Use the node's clock, because this computer's may be off.
 	now, err := strconv.ParseInt(strings.TrimSpace(run("date", "-u", "+%s").out), 10, 64)
-	if err != nil || i < 0 || status[i].State.Running == nil {
+	if err != nil || started.IsZero() {
 		seen.why = "its image has no tools to look with"
 		return seen
 	}
-	seen.ran = max(0, time.Unix(now, 0).Sub(status[i].State.Running.StartedAt.Time))
+	seen.ran = max(0, time.Unix(now, 0).Sub(started))
 	since := "-" + strconv.Itoa(int(seen.ran.Minutes())+2) // whole minutes, and one to spare
 	mounts := run("cat", "/proc/mounts")
 	files := run("find", "/", "-xdev", "!", "-type", "d", "-mmin", since)
@@ -296,13 +305,18 @@ func (c *Cluster) lookInside(ctx context.Context, pod *corev1.Pod, ct corev1.Con
 		seen.why = "its image has no tools to look with"
 		return seen
 	}
-	seen.ok = true
+	broke := false
 	old := func(dir string) bool {
 		r := run("find", dir, "-xdev", "-mindepth", "1", "!", "-mmin", since)
-		return strings.TrimSpace(r.out) != "" || (r.err != nil && !isRefusal(r.err))
+		broke = broke || r.err != nil && !isRefusal(r.err)
+		return strings.TrimSpace(r.out) != "" || strings.Contains(r.stderr, "unrecognized") // if in doubt, we hide nothing
 	}
 	seen.folders, seen.stuck = writtenTo(lines(files.out), mountPoints(mounts.out), old)
 	seen.fullTmp = old("/tmp")
+	if broke {
+		return looked{user: seen.user, lowPort: seen.lowPort, why: "it ended or stopped answering while we looked"}
+	}
+	seen.ok = true
 	return seen
 }
 

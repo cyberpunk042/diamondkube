@@ -137,7 +137,7 @@ An image only counts as newer if it was *built* after the hole became known. The
 
 Reads what a scanner found. DiamondKube doesn't scan by itself. It understands the reports of Trivy Operator and of Kubescape.
 
-`scans()` collects the reports, and `risks()` puts them next to your apps. `sortRisks()` decides the order: what's being exploited now comes first, then what has a fix, then what people outside can reach. `stops()` says what would already hold back an attacker who uses the hole.
+`scans()` collects the reports, and `risks()` puts them next to your apps. `sortRisks()` decides the order: what's being exploited now comes first, then what has a fix, then what people outside can reach. `stops()` says what would already hold back an attacker who uses the hole. `scansLost()` notices when a missing scan won't come by itself, because Trivy Operator gave up on it.
 
 **Good to know**
 
