@@ -199,3 +199,26 @@ func TestBrandUsesBrandedResources(t *testing.T) {
 		t.Fatalf("missing notes error named wrong object: %v", err)
 	}
 }
+
+// watched must read history from the branded watcher ConfigMap, not the default one.
+func TestBrandHistoryUsesBrandedNotes(t *testing.T) {
+	t.Parallel()
+	const brand = "acme"
+	cm := func(ns, name, facet string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name},
+			Data:       map[string]string{notesKey: `{"diamond":{"changes":[{"facet":"` + facet + `","level":"baseline"}]}}`},
+		}
+	}
+	kube := kubefake.NewClientset(
+		cm(WatcherSpace, WatcherNotes, "default-facet"),
+		cm(brand, brand+"-watcher", "branded-facet"),
+	)
+	got, err := (&Cluster{kube: kube, brand: brand}).watched(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Facet != "branded-facet" {
+		t.Fatalf("watched = %+v, want single branded-facet shift", got)
+	}
+}

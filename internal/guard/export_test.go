@@ -130,3 +130,29 @@ func TestExportStaysInItsFolder(t *testing.T) {
 		t.Error("it followed a link out of the folder", err, l)
 	}
 }
+
+func TestExportUsesBrandedWatcherNames(t *testing.T) {
+	t.Parallel()
+	r := exportRecord()
+	r.Answers.Name = "acme"
+	watcher := map[string]string{watcherFile: "kind: List\n"}
+	files, err := exportFiles(r, "", nil, watcher, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kustom := files["kustomization.yaml"]
+	if !strings.Contains(kustom, "name: acme-setup") || !strings.Contains(kustom, "namespace: acme") || strings.Contains(kustom, WatcherSetup) {
+		t.Fatalf("kustomization.yaml used unbranded watcher setup:\n%s", kustom)
+	}
+	readme := files["README.md"]
+	for _, want := range []string{"acme-alerts", "-n acme", "deployment/acme-watcher"} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md missing %q:\n%s", want, readme)
+		}
+	}
+	for _, bad := range []string{WatcherSecret, WatcherNotes, "-n " + WatcherSpace} {
+		if strings.Contains(readme, bad) {
+			t.Errorf("README.md still referenced %q:\n%s", bad, readme)
+		}
+	}
+}

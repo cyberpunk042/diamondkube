@@ -37,6 +37,7 @@ A test fails if a file is missing there.
 | [`main`](../main.go) | The commands: open, `check`, `report`, `clusters`, `compare`, `export`, `watch` and `learn` | A little |
 | [`internal/guard`](../internal/guard/doc.go) | The core: reads the cluster, plans, applies, tests, checks | Yes |
 | [`internal/web`](../internal/web/doc.go) | The local server, and the page in `static/` | No, it asks `guard` |
+| [`internal/rewrite`](../internal/rewrite/doc.go) | Rewrites old Kyverno policies into CEL `ValidatingPolicy` objects | No |
 | [`internal/traffic`](../internal/traffic/doc.go) | Learns connections from Cilium and Calico | Only their two networks |
 | [`internal/assist`](../internal/assist/doc.go) | Talks to a language model, and cleans what goes in and out | No, on purpose |
 | [`internal/alert`](../internal/alert/doc.go) | Sends to Slack and email | No |

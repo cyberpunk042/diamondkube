@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -791,7 +792,7 @@ func reviewApps(v *Review, p *Plan, ws []Workload, saved, live map[string]*unstr
 		opening := strings.HasPrefix(name, openPrefix) && o.GetKind() == "NetworkPolicy"
 		switch {
 		case broken[k] || strings.HasPrefix(o.GetKind(), "Staged"):
-		case was == nil && ns == WatcherSpace && !slices.ContainsFunc(ws, func(w Workload) bool { return w.Namespace == ns }):
+		case was == nil && ns == cmp.Or(p.Choices.Name, brandDefault) && !slices.ContainsFunc(ws, func(w Workload) bool { return w.Namespace == ns }):
 			// We made it, for the list of refused images. Nothing runs there without the watcher.
 		case strings.HasPrefix(name, linkPrefix):
 			if was == nil || !same(o.Object["spec"], was.Object["spec"]) {

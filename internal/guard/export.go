@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -273,6 +274,11 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 			policies = append(policies, p)
 		}
 	}
+	brand := cmp.Or(r.Answers.Name, brandDefault)
+	setupName := WatcherSetup
+	if brand != brandDefault {
+		setupName = brand + "-" + strings.TrimPrefix(WatcherSetup, brandDefault+"-")
+	}
 	if len(watcher) > 0 {
 		slices.Sort(policies)
 		// The watcher compares the cluster with the same file.
@@ -284,7 +290,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 			}
 			file, out[packedKey] = packedKey, string(b)
 		}
-		all["configMapGenerator"] = []any{map[string]any{"name": WatcherSetup, "namespace": WatcherSpace, "files": []any{file},
+		all["configMapGenerator"] = []any{map[string]any{"name": setupName, "namespace": brand, "files": []any{file},
 			"options": map[string]any{"disableNameSuffixHash": true, "labels": map[string]any{managedByLabel: managedBy}}}}
 	}
 	all["resources"] = policies
@@ -303,7 +309,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 		}
 		out[argoFile] = exportHeader + string(b)
 	}
-	out["README.md"] = exportReadme(spaces, len(fixes), watcher, argo, out[packedKey] != "")
+	out["README.md"] = exportReadme(spaces, len(fixes), watcher, argo, out[packedKey] != "", brand)
 	if r.Answers.refusesExploited() {
 		how := "The watcher fills it within minutes, once the scanner has looked at your apps."
 		if len(watcher) == 0 {
@@ -322,7 +328,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 }
 
 // exportReadme explains the exported folder, for the colleague who finds it in Git.
-func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any, packed bool) string {
+func exportReadme(spaces []string, fixes int, watcher map[string]string, argo map[string]any, packed bool, brand string) string {
 	b := &strings.Builder{}
 	b.WriteString(`# Kubernetes protection
 
@@ -363,7 +369,7 @@ Written by [DiamondKube](https://github.com/cyberpunk042/diamondkube).
 		argoHelp(argo) +
 		"## Check it\n\n```sh\ndiamondkube check -file diamondkube.yaml\n```\n\n" +
 		"This works for the cluster that the setup was saved for. On another cluster, run the wizard there and save.\n\n" +
-		secretHelp(watcher) + "## Good to know\n\n" +
+		secretHelp(watcher, brand) + "## Good to know\n\n" +
 		"- To remove a policy, turn it off in the wizard too. `kubectl apply` doesn't delete what's no longer here.\n" +
 		"- There are no secrets in here. But it does show your apps' names and what protects them, so think twice before making it public.\n")
 	return b.String()
@@ -386,14 +392,20 @@ func argoHelp(argo map[string]any) string {
 }
 
 // secretHelp is the part of the folder's README about the one thing that isn't in the folder.
-func secretHelp(watcher map[string]string) string {
+func secretHelp(watcher map[string]string, brand string) string {
 	if len(watcher) == 0 {
 		return ""
 	}
+	space := cmp.Or(brand, brandDefault)
+	secret, notes := WatcherSecret, WatcherNotes
+	if space != brandDefault {
+		secret = space + "-" + strings.TrimPrefix(WatcherSecret, brandDefault+"-")
+		notes = space + "-" + strings.TrimPrefix(WatcherNotes, brandDefault+"-")
+	}
 	return "## The watcher's secret\n\n" +
 		"The address and keys for its messages aren't in here. On a new cluster, make the secret yourself. This asks for the address, so it doesn't end up in your shell's history:\n\n" +
-		"```bash\nread -rsp 'Slack webhook address: ' address\nprintf %s \"$address\" | kubectl create secret generic " + WatcherSecret + " -n " + WatcherSpace + " --from-file=slack-webhook=/dev/stdin\n" +
-		"kubectl rollout restart deployment/" + WatcherNotes + " -n " + WatcherSpace + "\n```\n\n" +
+		"```bash\nread -rsp 'Slack webhook address: ' address\nprintf %s \"$address\" | kubectl create secret generic " + secret + " -n " + space + " --from-file=slack-webhook=/dev/stdin\n" +
+		"kubectl rollout restart deployment/" + notes + " -n " + space + "\n```\n\n" +
 		"For email with Resend, the secret needs `resend-key`, `email-from` and `email-to` instead.\n\n"
 }
 
