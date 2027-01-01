@@ -75,6 +75,19 @@ If the command fails, the lock state is unknown. JSON with `"exists":false` mean
 
 This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and journal-based policy recovery remain outside this command.
 
+### mutation_journal.go
+
+[`internal/guard/mutation_journal.go`](../../internal/guard/mutation_journal.go)
+
+The journal storage primitive is the first step toward restart-safe mutation recovery. It uses two immutable ConfigMaps in `kube-system` per Lease, with a deterministic name derived from a hash of the holder and Lease UID. The full identity, the initial Lease resource version, the schema version, the operation kind and the timestamp are inside each record. A result additionally references the exact intent ConfigMap UID. No raw errors, workload details, configuration choices or credentials are written.
+
+- `beginMutationJournal()` verifies the confirmed Lease and creates the intent. No operation may treat a failed or unconfirmed Create as a journal receipt.
+- `finishMutationJournal()` verifies the same Lease and original intent, then creates one immutable result. A completed result means the callback reported success, not that all protections are effective; an uncertain result means the callback did not report success. Result recording has its own short, detached deadline.
+- `readMutationJournal()` can pair the records after the Lease is gone. An intent without a result means no confirmed outcome was recorded; it is not proof that a mutation ran or stopped. Invalid, foreign, mismatched and unknown records fail closed.
+- Both records are create-only. Repeated requests, lost responses and conflicts never cause fallback updates or deletion. Immutability protects the data from in-place changes, not from an authorized administrator deleting and replacing objects.
+
+**Scope:** This PR introduces and tests the storage contract only. The wizard, CLI and lock recovery do not yet invoke it. Integration will require explicit ConfigMap permissions, before-state snapshots, a retention policy and a recovery assessment that checks the journal against live resources. No existing operator RBAC or mutation behavior changes here; no automated replay is implemented.
+
 ## Proving it
 
 Each test has a *control*: the same thing without the forbidden part, which must work. A connection that fails could also mean that the app is down. Only the difference proves the rule.
