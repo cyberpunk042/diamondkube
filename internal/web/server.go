@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -117,6 +118,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/ask", s.ask)
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/mutation-lock", s.api(func(r *http.Request) (any, error) { return s.cluster.InspectMutationLease(r.Context()) }))
+	mux.HandleFunc("GET /api/mutation-journal", s.api(s.mutationJournal))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
@@ -150,6 +152,20 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/prove-runtime", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveRuntime(r.Context()) }))
 	mux.HandleFunc("POST /api/prove-network", s.slow(func(r *http.Request) (any, error) { return s.cluster.ProveConnections(r.Context()) }))
 	return s.guard(mux)
+}
+
+// mutationJournal returns the read-only mutation journal inventory. It exposes no archive,
+// prune, resolution or recovery actions over HTTP.
+func (s *Server) mutationJournal(r *http.Request) (any, error) {
+	days := 30
+	if raw := r.URL.Query().Get("retainDays"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 3650 {
+			return nil, badInput{errors.New("retainDays must be an integer between 1 and 3650")}
+		}
+		days = n
+	}
+	return s.cluster.ListMutationJournal(r.Context(), days)
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
