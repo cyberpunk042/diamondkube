@@ -163,8 +163,13 @@ func imageTag(i *debug.BuildInfo) string {
 	return c[:12]
 }
 
-// watcherParts reads the built-in manifest, and fills in the image, the name and the time.
-func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstructured, error) {
+// watcherParts reads the built-in manifest, and fills in the image, the name and the time. brand
+// names the namespace and the objects, or empty leaves them as the manifest has them.
+func watcherParts(image, cluster string, w WatcherWish, brand ...string) ([]*unstructured.Unstructured, error) {
+	name := brandDefault
+	if len(brand) > 0 && brand[0] != "" {
+		name = brand[0]
+	}
 	var out []*unstructured.Unstructured
 	d := yamlutil.NewYAMLOrJSONDecoder(bytes.NewReader(watcherYAML), 4096)
 	for {
@@ -173,6 +178,9 @@ func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstruc
 			return out, nil
 		} else if err != nil {
 			return nil, err
+		}
+		if name != brandDefault {
+			renameBrand(o, brandDefault, name)
 		}
 		mark(o)
 		if o.GetKind() == "Deployment" {
@@ -193,6 +201,47 @@ func watcherParts(image, cluster string, w WatcherWish) ([]*unstructured.Unstruc
 		}
 		out = append(out, o)
 	}
+}
+
+// renameBrand gives every object, and every name it refers to, a new brand. It walks the whole
+// object, so a roleRef, a subject, a secretName and a label all follow. The mark of ours never
+// changes; only the names do.
+func renameBrand(o *unstructured.Unstructured, from, to string) {
+	swap := func(s string) string {
+		if s == from {
+			return to
+		}
+		if x, ok := strings.CutPrefix(s, from+"-"); ok {
+			return to + "-" + x
+		}
+		return s
+	}
+	var walk func(x any)
+	walk = func(x any) {
+		switch v := x.(type) {
+		case map[string]any:
+			for k, val := range v {
+				if s, ok := val.(string); ok {
+					if n := swap(s); n != s {
+						v[k] = n
+						continue
+					}
+				}
+				walk(val)
+			}
+		case []any:
+			for i, val := range v {
+				if s, ok := val.(string); ok {
+					if n := swap(s); n != s {
+						v[i] = n
+						continue
+					}
+				}
+				walk(val)
+			}
+		}
+	}
+	walk(o.Object)
 }
 
 // listensTo tells the watcher where Hubble Relay is. Without one, nothing changes.
@@ -278,7 +327,8 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 	if err != nil {
 		return err
 	}
-	parts, err := watcherParts(image, c.Context, w)
+	brand := r.Answers.Name
+	parts, err := watcherParts(image, c.Context, w, brand)
 	if err != nil {
 		return err
 	}
@@ -289,20 +339,24 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 	if err := listensTo(parts, e.address()); err != nil {
 		return err
 	}
+	ns, secret := brandDefault, WatcherSecret
+	if brand != "" && brand != brandDefault {
+		ns, secret = brand, brand+"-alerts"
+	}
 	core := c.kube.CoreV1()
-	ns, err := core.Namespaces().Get(ctx, WatcherSpace, metav1.GetOptions{})
-	if err == nil && ns.Labels[managedByLabel] != managedBy {
-		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", WatcherSpace)
+	n, err := core.Namespaces().Get(ctx, ns, metav1.GetOptions{})
+	if err == nil && n.Labels[managedByLabel] != managedBy {
+		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", ns)
 	} else if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	old, err := core.Secrets(WatcherSpace).Get(ctx, WatcherSecret, metav1.GetOptions{})
+	old, err := core.Secrets(ns).Get(ctx, secret, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
 	fresh := len(told) > 0
 	sends := fresh || err == nil && len(old.Data) > 0
-	mon, err := c.monitoring(ctx, sends)
+	mon, err := c.monitoring(ctx, sends, brand)
 	if err != nil {
 		return err
 	}
@@ -332,7 +386,7 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 			}
 		}
 		s := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-			"metadata": map[string]any{"name": WatcherSecret, "namespace": WatcherSpace}, "stringData": data}}
+			"metadata": map[string]any{"name": secret, "namespace": ns}, "stringData": data}}
 		mark(s)
 		// First the new values, and then what isn't used any more. Deleting the secret first would leave the watcher
 		// without one if we can't write.
@@ -350,7 +404,7 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 			if err != nil {
 				return err
 			}
-			if _, err := core.Secrets(WatcherSpace).Patch(ctx, WatcherSecret, types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy}); err != nil {
+			if _, err := core.Secrets(ns).Patch(ctx, secret, types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy}); err != nil {
 				return fmt.Errorf("remove old settings of the watcher: %w", err)
 			}
 		}
@@ -361,8 +415,8 @@ func (c *Cluster) InstallWatcher(ctx context.Context, r *Record, w WatcherWish, 
 				return err
 			}
 		}
-		if o.GetName() == RefusedList { // writing it without its lines would empty it
-			if m, _, err := c.refusedList(ctx); err != nil {
+		if strings.HasSuffix(o.GetName(), "-exploited") { // writing it without its lines would empty it
+			if m, _, err := c.refusedList(ctx, brand); err != nil {
 				return err
 			} else if m != nil && m.Labels[listLabel] == listName {
 				continue
@@ -422,8 +476,12 @@ func setupMap(r *Record) (*unstructured.Unstructured, error) {
 	if err != nil {
 		return nil, err
 	}
+	ns, name := WatcherSpace, WatcherSetup
+	if brand := r.Answers.Name; brand != "" && brand != brandDefault {
+		ns, name = brand, brand+"-setup"
+	}
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": map[string]any{"name": WatcherSetup, "namespace": WatcherSpace}}}
+		"metadata": map[string]any{"name": name, "namespace": ns}}}
 	if packed != nil {
 		o.Object["binaryData"] = map[string]any{packedKey: base64.StdEncoding.EncodeToString(packed)}
 	} else {
@@ -475,7 +533,8 @@ func setupOf(m *corev1.ConfigMap) ([]byte, error) {
 
 // RemoveWatcher takes it out again. The namespace stays, in case you keep other things in it.
 func (c *Cluster) RemoveWatcher(ctx context.Context) error {
-	parts, err := watcherParts("", "", WatcherWish{})
+	brand := c.brandName()
+	parts, err := watcherParts("", "", WatcherWish{}, brand)
 	if err != nil {
 		return err
 	}
@@ -491,16 +550,22 @@ func (c *Cluster) RemoveWatcher(ctx context.Context) error {
 			parts = append(parts, &l.Items[i])
 		}
 	}
-	for _, x := range [][2]string{{"ConfigMap", WatcherSetup}, {"ConfigMap", dashboardName}, {"Secret", WatcherSecret}} {
+	suffix := func(s string) string {
+		if brand == brandDefault {
+			return s
+		}
+		return brand + "-" + strings.TrimPrefix(s, brandDefault+"-")
+	}
+	for _, x := range [][2]string{{"ConfigMap", suffix(WatcherSetup)}, {"ConfigMap", suffix(dashboardName)}, {"Secret", suffix(WatcherSecret)}} {
 		o := &unstructured.Unstructured{Object: map[string]any{"kind": x[0]}}
 		o.SetName(x[1])
-		o.SetNamespace(WatcherSpace)
+		o.SetNamespace(brand)
 		parts = append(parts, o)
 	}
 	slices.Reverse(parts)
 	var errs []error
 	for _, o := range parts {
-		if o.GetKind() == "Namespace" || o.GetName() == RefusedList { // a rule may still read the list, and so for the parts in gate.yaml
+		if o.GetKind() == "Namespace" || strings.HasSuffix(o.GetName(), "-exploited") { // a rule may still read the list, and so for the parts in gate.yaml
 			continue
 		}
 		if err := c.watcherClient(o.GetKind(), o.GetNamespace()).Delete(ctx, o.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
@@ -510,9 +575,17 @@ func (c *Cluster) RemoveWatcher(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// watcherName renames a default-branded object name (diamondkube-x) to this cluster's brand.
+func (c *Cluster) watcherName(name string) string {
+	if b := c.brandName(); b != brandDefault {
+		return b + "-" + strings.TrimPrefix(name, brandDefault+"-")
+	}
+	return name
+}
+
 // setup reads that config map. It's nil, without an error, if there is none.
 func (c *Cluster) setup(ctx context.Context) (*corev1.ConfigMap, error) {
-	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherSetup, metav1.GetOptions{})
+	m, err := c.kube.CoreV1().ConfigMaps(c.brandName()).Get(ctx, c.watcherName(WatcherSetup), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -526,7 +599,7 @@ func (c *Cluster) Setup(ctx context.Context) (*Record, error) {
 		return nil, err
 	}
 	if m == nil {
-		return nil, fmt.Errorf("the config map %s in %s is missing", WatcherSetup, WatcherSpace)
+		return nil, fmt.Errorf("the config map %s in %s is missing", c.watcherName(WatcherSetup), c.brandName())
 	}
 	if t, err := time.Parse(time.RFC3339, m.Data[changingKey]); err == nil && time.Until(t) > 0 && time.Until(t) < time.Hour {
 		return nil, ErrChanging
@@ -581,7 +654,7 @@ func (c *Cluster) patchSetup(ctx context.Context, change map[string]any) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.kube.CoreV1().ConfigMaps(WatcherSpace).Patch(ctx, WatcherSetup, types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy})
+	_, err = c.kube.CoreV1().ConfigMaps(c.brandName()).Patch(ctx, c.watcherName(WatcherSetup), types.MergePatchType, b, metav1.PatchOptions{FieldManager: managedBy})
 	return err
 }
 
@@ -644,7 +717,7 @@ func (r *Record) Bytes() ([]byte, error) {
 // exportWatcher returns the watcher's files for an export, by path. It holds no
 // secrets.
 func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) {
-	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	d, err := c.kube.AppsV1().Deployments(c.brandName()).Get(ctx, c.watcherName(WatcherNotes), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
@@ -653,7 +726,7 @@ func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) 
 	}
 	var w WatcherWish
 	if len(d.Spec.Template.Spec.Containers) == 0 {
-		return nil, fmt.Errorf("the %s deployment has no container to read the watcher settings from", WatcherNotes)
+		return nil, fmt.Errorf("the %s deployment has no container to read the watcher settings from", c.watcherName(WatcherNotes))
 	}
 	ct := d.Spec.Template.Spec.Containers[0]
 	cluster := c.Context
@@ -673,7 +746,7 @@ func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) 
 			relay = e.Value
 		}
 	}
-	parts, err := watcherParts(ct.Image, cluster, w)
+	parts, err := watcherParts(ct.Image, cluster, w, c.brandName())
 	if err != nil {
 		return nil, err
 	}
@@ -684,12 +757,12 @@ func (c *Cluster) exportWatcher(ctx context.Context) (map[string]string, error) 
 	if out[watcherFile], err = documents(parts); err != nil {
 		return nil, err
 	}
-	_, err = c.kube.CoreV1().Secrets(WatcherSpace).Get(ctx, WatcherSecret, metav1.GetOptions{})
+	_, err = c.kube.CoreV1().Secrets(c.brandName()).Get(ctx, c.watcherName(WatcherSecret), metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return nil, err
 	}
 	sends := err == nil
-	m, err := c.monitoring(ctx, sends)
+	m, err := c.monitoring(ctx, sends, c.brandName())
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +844,7 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 	if s.Prom, err = c.prometheus(ctx); err != nil {
 		return nil, err
 	}
-	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	d, err := c.kube.AppsV1().Deployments(c.brandName()).Get(ctx, c.watcherName(WatcherNotes), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return s, nil
 	}
@@ -779,7 +852,7 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 		return nil, fmt.Errorf("read the watcher: %w", err)
 	}
 	s.Installed = true
-	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	m, err := c.kube.CoreV1().ConfigMaps(c.brandName()).Get(ctx, c.watcherName(WatcherNotes), metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return nil, fmt.Errorf("read the watcher's notes: %w", err)
 	}
@@ -808,7 +881,7 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 		}
 	}
 	if d.Status.ReadyReplicas == 0 {
-		if s.Problem, err = c.whyNotReady(ctx, WatcherNotes); err != nil {
+		if s.Problem, err = c.whyNotReady(ctx, c.watcherName(WatcherNotes)); err != nil {
 			return nil, err
 		}
 	}
@@ -817,7 +890,7 @@ func (c *Cluster) WatcherState(ctx context.Context) (*WatcherState, error) {
 
 // whyNotReady says why one of our own pods doesn't run, in Kubernetes' words or its own.
 func (c *Cluster) whyNotReady(ctx context.Context, name string) (why string, _ error) {
-	pods, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + name})
+	pods, err := c.kube.CoreV1().Pods(c.brandName()).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=" + name})
 	if err != nil {
 		return "", err
 	}

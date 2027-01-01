@@ -229,6 +229,9 @@ func (c Choices) levels() []level {
 	if len(c.Sandboxes) > 0 {
 		l = append(l, level{"Code from agents", "Only in " + strings.Join(c.Sandboxes, ", ")})
 	}
+	if c.Name != "" {
+		l = append(l, level{"Named", c.Name})
+	}
 	if c.Trial {
 		l = append(l, level{"Network rules", "Only tried out"})
 	}

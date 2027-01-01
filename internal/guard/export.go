@@ -246,7 +246,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 	slices.Sort(policies)
 	slices.Sort(spaces)
 	if r.Answers.refusesExploited() && len(watcher) == 0 { // otherwise it comes with the watcher
-		text, err := refusedListFile()
+		text, err := refusedListFile(r.Answers.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -255,7 +255,7 @@ func exportFiles(r *Record, install string, fixes, watcher map[string]string, ar
 		policies = append([]string{p}, policies...)
 	}
 	if r.Answers.scansFirst() {
-		text, err := gateFile()
+		text, err := gateFile(r.Answers.Name)
 		if err != nil {
 			return nil, err
 		}

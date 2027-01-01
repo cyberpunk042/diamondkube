@@ -373,9 +373,10 @@ func nodeSystem(there map[string]corev1.Namespace) map[string][]string {
 }
 
 // limitsTools reports whether the wizard's rules block in a namespace, apart from their exceptions.
-func limitsTools(rules map[string]*unstructured.Unstructured, ns string) bool {
+// prefix is the cluster's brand's, so a renamed setup's own rules are the ones that count.
+func limitsTools(rules map[string]*unstructured.Unstructured, ns, prefix string) bool {
 	for _, id := range []string{"no-privileged", "no-host-access", "no-host-files"} {
-		if o := rules[policyPrefix+id]; o == nil || !blocks(o) || slices.Contains(excluded(o), ns) {
+		if o := rules[prefix+id]; o == nil || !blocks(o) || slices.Contains(excluded(o), ns) {
 			return false
 		}
 	}
@@ -456,7 +457,7 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 		here := blocking
 		if skipped[ns] {
 			here = LevelNone
-			if len(atNode[ns]) > 0 && limitsTools(rules, ns) {
+			if len(atNode[ns]) > 0 && limitsTools(rules, ns, v.c.brandPrefix()) {
 				here = LevelIntermediary // every other pod there still has to follow our rules
 				f.say(Info, "%s can't follow the standard, so it has exceptions for exactly what it needs. The wizard's rules hold for everything else in %s.", few3(atNode[ns]), ns)
 			} else {
@@ -573,7 +574,7 @@ func judgeStarting(ctx context.Context, v *view, f *Facet) error {
 	if len(endless) > 0 {
 		f.say(Gap, "These exceptions have no end date, or it has passed: %s.", few3(slices.Sorted(maps.Keys(endless))))
 	}
-	if ours[policyPrefix+"read-only-files"] && exceptions+len(endless) == 0 {
+	if ours[v.c.brandPrefix()+"read-only-files"] && exceptions+len(endless) == 0 {
 		f.Level = LevelZeroTrust
 		f.say(Good, "Apps can't change their own files.")
 		return nil
@@ -610,8 +611,9 @@ func judgeImages(ctx context.Context, v *view, f *Facet) error {
 	for _, gvr := range []schema.GroupVersionResource{policyGVR, imagePolicyGVR} {
 		if _, err := v.c.each(ctx, gvr, func(o unstructured.Unstructured) {
 			if o.GetLabels()[managedByLabel] == managedBy {
-				on[strings.TrimPrefix(o.GetName(), policyPrefix)] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
-				if x := o.GetAnnotations()[placesNote]; x != "" && o.GetName() == policyPrefix+signedRule {
+				prefix := v.c.brandPrefix()
+				on[strings.TrimPrefix(o.GetName(), prefix)] = blocks(&o) && len(excluded(&o)) <= len(systemNamespaces)
+				if x := o.GetAnnotations()[placesNote]; x != "" && o.GetName() == prefix+signedRule {
 					signed = strings.Split(x, ",")
 				}
 			} else if gvr == imagePolicyGVR {
@@ -753,7 +755,7 @@ func judgeVulnerabilities(ctx context.Context, v *view, f *Facet) error {
 		return err
 	}
 	if _, err := v.c.each(ctx, policyGVR, func(o unstructured.Unstructured) {
-		if ours(&o) && o.GetName() == policyPrefix+exploitedRule && blocks(&o) {
+		if ours(&o) && o.GetName() == v.c.brandPrefix()+exploitedRule && blocks(&o) {
 			blocked = true
 			for _, ns := range excluded(&o) {
 				if !slices.Contains(systemNamespaces, ns) {

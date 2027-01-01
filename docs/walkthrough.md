@@ -98,6 +98,8 @@ The shop's four apps are in there, next to the tools of this cluster. Step 2 che
 | Who may apps talk to? | **App by app** | The strictest: [each app gets a rule of its own](network.md#app-by-app) |
 | Must services prove who they are? | **Only known callers** | Only if you have [Istio](identity.md) |
 
+One more, off until you ask: **what to call what it makes.** Answer a name and every policy, network rule and guard carries that brand instead of `diamondkube`, for example `acme-no-privilege-gain`. It stays a DNS-1123 label. With no name, nothing changes.
+
 The other questions are about [signed images](signatures.md), [vulnerabilities](vulnerabilities.md), and whether [a new image waits for its scan](vulnerabilities.md#scan-first-start-later). Leave them as they are for now.
 
 ## 5. Preview, and fix the weak apps

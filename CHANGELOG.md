@@ -4,6 +4,7 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 
 ## Next
 
+- **Added: a setup can say what to call what it makes.** Answer `name` in the wizard (or `Choices.Name` in a saved file) and every policy, network rule and guard it writes carries that brand, for example `acme-no-privilege-gain`. The mark of ours never changes, so a renamed setup still owns what it made, and with no name the plan is exactly what it always was.
 - Fixed: the demo cluster could be made to crash. A pod without a `spec`, a deployment without a `spec.template`, or `cat` with no arguments reached a panic instead of the refusal a real API server gives. All three are refused now, with the reason.
 - Fixed: looking at several clusters could leak a goroutine for each one that didn't answer, for as long as the program ran. Now at most eight sign-in helpers may be stuck at once; the rest are skipped with a word.
 - Fixed: undoing a big change could time out after a minute and leave the cluster half-reverted. Undo now gets at least double the time the change took, up to the twenty minutes that applying gets.

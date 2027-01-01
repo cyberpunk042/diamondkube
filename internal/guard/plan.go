@@ -30,9 +30,18 @@ const (
 
 const (
 	managedByLabel = "app.kubernetes.io/managed-by"
-	managedBy      = "diamondkube"
+	managedBy      = "diamondkube" // our mark on what we made. It never changes, so a renamed setup still owns what it made.
 	policyPrefix   = "diamondkube-"
+	brandDefault   = "diamondkube"
 )
+
+// brandOf is the name a person gave for what we make, or the default. It names policies and files,
+// never our mark or our metrics: those stay, so that a renamed setup keeps owning what it made,
+// and dashboards keep working.
+func brandOf(c Choices) string { return cmp.Or(c.Name, brandDefault) }
+
+// prefixOf names the policies of a brand. Each one ends with its rule's id.
+func prefixOf(brand string) string { return brand + "-" }
 
 // gvrs lists every kind of policy the wizard writes.
 var gvrs = map[string]schema.GroupVersionResource{"ValidatingPolicy": policyGVR, "KubeArmorPolicy": guardGVR, "TracingPolicyNamespaced": tracingGVR, "NetworkPolicy": networkGVR,
@@ -120,12 +129,23 @@ type Choices struct {
 	// for those in Refused, as namespace/tool.
 	Exceptions []Exception `json:"exceptions,omitempty"`
 	Refused    []string    `json:"refused,omitempty"`
+	// Name is what to call what we make: the policies, the files, the watcher. Empty means the
+	// default, diamondkube. It names things, it doesn't change who owns them.
+	Name string `json:"name,omitempty"`
 }
 
 // Validate rejects unknown answers.
 func (c Choices) Validate() error {
 	if !slices.Contains([]string{Dev, Staging, Production}, c.Profile) {
 		return fmt.Errorf("unknown profile %q", c.Profile)
+	}
+	if c.Name != "" {
+		if errs := validation.IsDNS1123Label(c.Name); len(errs) > 0 {
+			return fmt.Errorf("%q can't name what we make: it must be a short name, with lower-case letters, numbers and dashes, and begin and end with a letter or number", c.Name)
+		}
+		if c.Name == brandDefault {
+			c.Name = "" // the default needs no answer
+		}
 	}
 	if !slices.Contains([]string{AuditOnly, Progressive, Enforce}, c.Strictness) {
 		return fmt.Errorf("unknown strictness %q", c.Strictness)
@@ -283,6 +303,9 @@ type Plan struct {
 func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
+	}
+	if c.Name == brandDefault {
+		c.Name = "" // the default needs no answer
 	}
 	if c.AuditNamespaces == nil {
 		c.AuditNamespaces = []string{}
@@ -525,6 +548,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if c.denies() {
 		p.Kubernetes = f.Network.addresses()
 	}
+	if brand := prefixOf(brandOf(c)); brand != policyPrefix {
+		renamePolicies(p.policies, policyPrefix, brand)
+	}
 	var text strings.Builder
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)
@@ -540,6 +566,47 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	sum := sha256.Sum256(append([]byte(p.YAML), effect...))
 	p.Digest = hex.EncodeToString(sum[:])
 	return p, nil
+}
+
+// renamePolicies gives every policy the default brand's name a new name, and follows the names
+// between them: a binding's policyName, a targetRef, a ServiceEntry. Only the names change; the
+// mark of ours never does.
+func renamePolicies(ps []*unstructured.Unstructured, from, to string) {
+	renames := map[string]string{}
+	for _, o := range ps {
+		if n := o.GetName(); strings.HasPrefix(n, from) {
+			renames[n] = to + strings.TrimPrefix(n, from)
+		}
+	}
+	for _, o := range ps {
+		renameRefs(o.Object, renames)
+	}
+}
+
+// renameRefs replaces, inside one object, every string that is exactly the name of a renamed policy.
+func renameRefs(x any, renames map[string]string) {
+	switch v := x.(type) {
+	case map[string]any:
+		for k, val := range v {
+			if s, ok := val.(string); ok {
+				if n, ok := renames[s]; ok {
+					v[k] = n
+					continue
+				}
+			}
+			renameRefs(val, renames)
+		}
+	case []any:
+		for i, val := range v {
+			if s, ok := val.(string); ok {
+				if n, ok := renames[s]; ok {
+					v[i] = n
+					continue
+				}
+			}
+			renameRefs(val, renames)
+		}
+	}
 }
 
 // Denies reports whether the rule blocks, rather than only reports, in a namespace.
@@ -587,7 +654,7 @@ func policy(r Rule, c Choices, suffix, action, op string, namespaces []string) *
 		"apiVersion": "policies.kyverno.io/v1",
 		"kind":       "ValidatingPolicy",
 		"metadata": map[string]any{
-			"name":        policyPrefix + r.ID + suffix,
+			"name":        prefixOf(brandOf(c)) + r.ID + suffix,
 			"labels":      map[string]any{managedByLabel: managedBy},
 			"annotations": map[string]any{"policies.kyverno.io/title": r.Title, "policies.kyverno.io/description": r.Why},
 		},

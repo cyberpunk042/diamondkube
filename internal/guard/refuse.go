@@ -164,8 +164,12 @@ func listData(l []refusedImage, grace time.Duration, now time.Time) (map[string]
 }
 
 // refusedList reads the config map. It returns nil if there is none.
-func (c *Cluster) refusedList(ctx context.Context) (*corev1.ConfigMap, []refusedImage, error) {
-	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, RefusedList, metav1.GetOptions{})
+func (c *Cluster) refusedList(ctx context.Context, brand ...string) (*corev1.ConfigMap, []refusedImage, error) {
+	ns, name := WatcherSpace, RefusedList
+	if b := cmp.Or(first(brand), c.brandName()); b != brandDefault {
+		ns, name = b, b+"-exploited"
+	}
+	m, err := c.kube.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil, nil
 	}
@@ -175,10 +179,18 @@ func (c *Cluster) refusedList(ctx context.Context) (*corev1.ConfigMap, []refused
 	var l []refusedImage
 	if s := m.Data[reasonsKey]; s != "" {
 		if err := json.Unmarshal([]byte(s), &l); err != nil {
-			return nil, nil, fmt.Errorf("the list of refused images is damaged. Delete the config map %s in %s, and run the wizard again: %w", RefusedList, WatcherSpace, err)
+			return nil, nil, fmt.Errorf("the list of refused images is damaged. Delete the config map %s in %s, and run the wizard again: %w", name, ns, err)
 		}
 	}
 	return m, l, nil
+}
+
+// first is the first of s that isn't empty, or "".
+func first(s []string) string {
+	if len(s) > 0 {
+		return s[0]
+	}
+	return ""
 }
 
 // refused works out the list for today. It changes nothing.
@@ -247,10 +259,10 @@ func (c *Cluster) ownSpace(ctx context.Context) error {
 }
 
 // refusedListParts returns the namespace and the config map of the list, without its lines.
-func refusedListParts() (out []*unstructured.Unstructured, err error) {
-	parts, err := watcherParts("", "", WatcherWish{})
+func refusedListParts(brand ...string) (out []*unstructured.Unstructured, err error) {
+	parts, err := watcherParts("", "", WatcherWish{}, brand...)
 	for _, o := range parts {
-		if o.GetKind() == "Namespace" || o.GetName() == RefusedList {
+		if o.GetKind() == "Namespace" || strings.HasSuffix(o.GetName(), "-exploited") {
 			out = append(out, o)
 		}
 	}
@@ -258,8 +270,8 @@ func refusedListParts() (out []*unstructured.Unstructured, err error) {
 }
 
 // refusedListFile is the list as YAML for the export. It's empty there: the watcher fills it.
-func refusedListFile() (string, error) {
-	parts, err := refusedListParts()
+func refusedListFile(brand ...string) (string, error) {
+	parts, err := refusedListParts(brand...)
 	if err != nil {
 		return "", err
 	}

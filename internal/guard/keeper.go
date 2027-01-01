@@ -170,9 +170,11 @@ func (k *keeper) whyNot(t Tool) (what, command string) {
 }
 
 // guarded reads which guards are on, from the live policies: "namespace/guard name" → whether it blocks.
-// others counts the policies that DiamondKube didn't write.
+// others counts the policies that DiamondKube didn't write. Live names carry the cluster's brand, so
+// each key is put back to the default brand's, and every caller can look it up by guardName().
 func (c *Cluster) guarded(ctx context.Context, ws []Workload) (on map[string]bool, others int, err error) {
 	on = map[string]bool{}
+	brand := c.brandPrefix()
 	for _, k := range keepers {
 		if _, err := c.each(ctx, k.gvr, func(o unstructured.Unstructured) {
 			if !ours(&o) {
@@ -180,13 +182,23 @@ func (c *Cluster) guarded(ctx context.Context, ws []Workload) (on map[string]boo
 				return
 			}
 			for g, blocks := range k.guards(&o, ws) {
-				on[g] = on[g] || blocks
+				on[unbrand(g, brand)] = on[unbrand(g, brand)] || blocks
 			}
 		}); err != nil {
 			return nil, 0, err
 		}
 	}
 	return on, others, nil
+}
+
+// unbrand puts a live policy key back to the default brand's, so a renamed setup's guards are
+// found by the same names the default ones use. It only touches the policy name part of the key.
+func unbrand(key, prefix string) string {
+	ns, name, ok := strings.Cut(key, "/")
+	if !ok || !strings.HasPrefix(name, prefix) {
+		return key
+	}
+	return ns + "/" + policyPrefix + strings.TrimPrefix(name, prefix)
 }
 
 // powerless counts the nodes where the tool can only watch.

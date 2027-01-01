@@ -44,8 +44,10 @@ func (c *Cluster) clusterID(ctx context.Context) (string, error) {
 	return string(ns.UID), nil
 }
 
-// Is reports whether the file was saved for this cluster.
+// Is reports whether the file was saved for this cluster. It also tells the cluster what the file
+// calls what it makes, so every read-only path that checks a record then sees the right names.
 func (c *Cluster) Is(ctx context.Context, r *Record) (bool, error) {
+	c.brandOfRecord(r)
 	id, err := c.clusterID(ctx)
 	return id == r.Cluster, err
 }

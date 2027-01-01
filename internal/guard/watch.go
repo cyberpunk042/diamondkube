@@ -282,11 +282,16 @@ func (n *Notes) attacked(now time.Time, cluster string, as []alert, ours func(al
 	n.say(now, "Blocked on "+cluster+": "+plural(len(fresh), "attempt", "different attempts"), fresh, next)
 }
 
-// guardOf finds the guard and the app behind a policy's name.
+// guardOf finds the guard and the app behind a policy's name. Any brand can prefix it, so the
+// first segment is the brand and the rest must be a guard's id and the app's kind and name.
 func guardOf(name string) (*Guard, string) {
+	brand, rest, ok := strings.Cut(name, "-")
+	if !ok || brand == "" {
+		return nil, ""
+	}
 	for i, g := range Guards {
-		if rest, ok := strings.CutPrefix(name, policyPrefix+g.ID+"-"); ok {
-			_, app, _ := strings.Cut(rest, "-") // the kind comes first
+		if tail, ok := strings.CutPrefix(rest, g.ID+"-"); ok {
+			_, app, _ := strings.Cut(tail, "-") // the kind comes first
 			return &Guards[i], app
 		}
 	}

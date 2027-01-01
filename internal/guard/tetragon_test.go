@@ -146,7 +146,7 @@ func TestReadsTetragonsEvents(t *testing.T) {
 			return Workload{Namespace: "pay", Kind: "Deployment", Name: "api"}
 		}
 		return Workload{}
-	})
+	}, policyPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}

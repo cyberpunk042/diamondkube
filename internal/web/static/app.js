@@ -28,7 +28,7 @@ const state = {
   diamond: null, facet: null, holes: null, asks: false, // holes: the page with every app's known vulnerabilities
   busy: '', error: '',
   overview: null, checks: null, plan: null, proof: null, runtimeProof: null, networkProof: null,
-  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', signCert: '', signFrom: '', proofs: [], exploited: 'Off', scanFirst: 'Off', lock: 'On', outside: [] },
+  choices: { profile: 'Production', strictness: 'Progressive', runtime: 'Off', network: 'Off', mesh: 'Off', auditNamespaces: [], images: 'Off', signedPlaces: [], signKey: '', signGitHub: '', signCert: '', signFrom: '', proofs: [], exploited: 'Off', scanFirst: 'Off', lock: 'On', outside: [], name: 'diamondkube' },
   runs: null, // jobs whose next run we wait for, see runs.js
   fixes: null, fixesAt: null, // patches for weak apps, and where they were saved
   moving: null, // a setup from another cluster, see move.js
@@ -207,6 +207,7 @@ function choose() {
       ['Now', EXPLOITED.Now, 'New copies can’t start as soon as we know. An app can stop working when its pod moves to another node.']], !state.overview.scanner && state.choices.exploited === 'Off')
     + (state.overview.scanner ? '' : `<p class="text-sm ${state.choices.exploited === 'Off' ? 'text-slate-400' : 'text-amber-200'} -mt-4 mb-7">This needs a vulnerability scanner, which we can’t find here. ${state.choices.exploited === 'Off' ? 'Step 2 shows how to install one.' : 'Choose “Only tell me”, or install one as step 2 shows.'}</p>`)
     + scanQuestion(group) + sandboxQuestion(group)
+    + `<fieldset class="mb-7"><legend class="text-base font-semibold mb-3">What should we call what it makes?</legend><label class="block text-sm text-slate-400">A name, and every policy and rule carries it instead of <span class="font-mono">diamondkube</span>.<input name="name" value="${esc(state.choices.name)}" maxlength="63" autocomplete="off" spellcheck="false" placeholder="diamondkube" class="mt-2 w-full max-w-xs p-2 rounded-lg bg-obsidian-950 border border-slate-700 text-sm font-mono text-slate-100"></label><span class="block text-xs text-slate-500 mt-1">Letters, numbers and dashes. If it starts with a letter, it can't be all dashes.</span></fieldset>`
     + (state.overview.remediator ? '' : '<p class="text-sm text-slate-400"><span class="font-semibold text-slate-300">Coming later:</span> the Nirmata agent, which can open pull requests that fix problems. Step 2 recognises one where it runs.</p>');
 }
 

@@ -126,6 +126,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	if err != nil {
 		return nil, nil, err
 	}
+	c.SetBrand(choices.Name) // the gate, the watcher and the tests all name things by this brand
 	if p.Digest != digest {
 		return nil, nil, ErrChanged
 	}

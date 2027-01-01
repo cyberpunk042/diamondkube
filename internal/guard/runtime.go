@@ -301,9 +301,10 @@ func (c *Cluster) armorAlerts(ctx context.Context, since time.Duration) ([]alert
 		}
 		s := bufio.NewScanner(bytes.NewReader(b))
 		s.Buffer(nil, 4<<20)
+		prefix := c.brandPrefix()
 		for s.Scan() {
 			i := bytes.IndexByte(s.Bytes(), '{')
-			if i < 0 || !bytes.Contains(s.Bytes(), []byte(policyPrefix)) {
+			if i < 0 || !bytes.Contains(s.Bytes(), []byte(prefix)) {
 				continue
 			}
 			var a alert
