@@ -223,14 +223,39 @@ func withSeen(old, seen []refusedImage) []refusedImage {
 	return out
 }
 
-// refusedListChange remembers the list before and after a write. A nil after means the write outcome is unconfirmed.
-type refusedListChange struct {
+// imageListKind identifies a managed list by the label its admission policies read.
+type imageListKind string
+
+const (
+	refusedListKind imageListKind = listName
+	scannedListKind imageListKind = scannedName
+)
+
+// name is the feature name used in recovery errors.
+func (kind imageListKind) name() string {
+	if kind == refusedListKind {
+		return "refused"
+	}
+	return "scanned"
+}
+
+// keys returns only the data fields owned by this feature.
+func (kind imageListKind) keys() [3]string {
+	if kind == scannedListKind {
+		return [3]string{scannedKey, imagesKey, updatedKey}
+	}
+	return [3]string{refusedKey, reasonsKey, updatedKey}
+}
+
+// imageListChange remembers the list before and after a write. A nil after means the write outcome is unconfirmed.
+type imageListChange struct {
+	kind   imageListKind
 	before *corev1.ConfigMap
 	after  *corev1.ConfigMap
 }
 
 // saveRefused puts the list in the cluster, before the rule that reads it, and returns recovery information.
-func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration) (*refusedListChange, error) {
+func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration) (*imageListChange, error) {
 	data, err := listData(l, grace, time.Now())
 	if err != nil {
 		return nil, err
@@ -250,20 +275,20 @@ func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.
 	if err := c.write(ctx, parts[0]); err != nil {
 		return nil, err
 	}
-	return c.writeRefused(ctx, &wanted)
+	return c.writeImageList(ctx, &wanted, refusedListKind)
 }
 
-// ownsRefusedList checks both ownership and the label the admission policy uses to find the list.
-func ownsRefusedList(m *corev1.ConfigMap) bool {
-	return m.Labels[managedByLabel] == managedBy && m.Labels[listLabel] == listName
+// ownsImageList checks both ownership and the label the admission policy uses to find the list.
+func ownsImageList(m *corev1.ConfigMap, kind imageListKind) bool {
+	return m.Labels[managedByLabel] == managedBy && m.Labels[listLabel] == string(kind)
 }
 
-// copyRefusedData changes only the three fields owned by this feature, including restoring absent keys.
-func copyRefusedData(to, from *corev1.ConfigMap) {
+// copyImageListData changes only the three fields owned by this feature, including restoring absent keys.
+func copyImageListData(to, from *corev1.ConfigMap, kind imageListKind) {
 	if to.Data == nil {
 		to.Data = map[string]string{}
 	}
-	for _, key := range []string{refusedKey, reasonsKey, updatedKey} {
+	for _, key := range kind.keys() {
 		if value, ok := from.Data[key]; ok {
 			to.Data[key] = value
 		} else {
@@ -272,12 +297,12 @@ func copyRefusedData(to, from *corev1.ConfigMap) {
 	}
 }
 
-// writeRefused uses a resource-version-checked update rather than force-applying over another writer.
-func (c *Cluster) writeRefused(ctx context.Context, wanted *corev1.ConfigMap) (*refusedListChange, error) {
+// writeImageList uses a resource-version-checked update rather than force-applying over another writer.
+func (c *Cluster) writeImageList(ctx context.Context, wanted *corev1.ConfigMap, kind imageListKind) (*imageListChange, error) {
 	configMaps := c.kube.CoreV1().ConfigMaps(wanted.Namespace)
 	before, err := configMaps.Get(ctx, wanted.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		change := &refusedListChange{}
+		change := &imageListChange{kind: kind}
 		// Create, rather than apply, so a concurrent creation cannot be overwritten.
 		after, err := configMaps.Create(ctx, wanted, metav1.CreateOptions{FieldManager: managedBy})
 		if err == nil {
@@ -288,12 +313,12 @@ func (c *Cluster) writeRefused(ctx context.Context, wanted *corev1.ConfigMap) (*
 	if err != nil {
 		return nil, err
 	}
-	if !ownsRefusedList(before) || before.UID == "" || before.ResourceVersion == "" {
+	if !ownsImageList(before, kind) || before.UID == "" || before.ResourceVersion == "" {
 		return nil, fmt.Errorf("the list %s/%s cannot be identified as ours, so it was left alone", wanted.Namespace, wanted.Name)
 	}
-	change := &refusedListChange{before: before.DeepCopy()}
+	change := &imageListChange{kind: kind, before: before.DeepCopy()}
 	next := before.DeepCopy()
-	copyRefusedData(next, wanted)
+	copyImageListData(next, wanted, kind)
 	after, err := configMaps.Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
 	if err == nil {
 		change.after = after
@@ -301,22 +326,29 @@ func (c *Cluster) writeRefused(ctx context.Context, wanted *corev1.ConfigMap) (*
 	return change, err
 }
 
-// finishRefusedChange recovers a confirmed write on failure, without inheriting apply's cancellation.
-func (c *Cluster) finishRefusedChange(ctx context.Context, change *refusedListChange, cause error) error {
-	if change == nil || cause == nil {
-		return cause
+// finishImageListChanges recovers writes in reverse order on failure, with an independent deadline per list.
+// Each recovery is attempted even if another fails; none inherits Apply's cancellation.
+func (c *Cluster) finishImageListChanges(ctx context.Context, cause error, changes ...*imageListChange) error {
+	if cause == nil {
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-	defer cancel()
-	if err := c.restoreRefusedChange(ctx, change); err != nil {
-		return errors.Join(cause, fmt.Errorf("refused-image list recovery incomplete: %w", err))
+	for _, change := range slices.Backward(changes) {
+		if change == nil {
+			continue
+		}
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		err := c.restoreImageListChange(recoveryCtx, change)
+		cancel()
+		if err != nil {
+			cause = errors.Join(cause, fmt.Errorf("%s-image list recovery incomplete: %w", change.kind.name(), err))
+		}
 	}
 	return cause
 }
 
-// restoreRefusedChange restores the old data only if the exact object we wrote is still current.
+// restoreImageListChange restores the old data only if the exact object we wrote is still current.
 // An unconfirmed write or a newly created list is deliberately left for an operator to inspect.
-func (c *Cluster) restoreRefusedChange(ctx context.Context, change *refusedListChange) error {
+func (c *Cluster) restoreImageListChange(ctx context.Context, change *imageListChange) error {
 	if change.after == nil {
 		return errors.New("the list write outcome is unconfirmed; no cleanup was attempted")
 	}
@@ -330,11 +362,11 @@ func (c *Cluster) restoreRefusedChange(ctx context.Context, change *refusedListC
 		return err
 	}
 	if after.UID != change.before.UID || after.ResourceVersion == "" ||
-		current.UID != after.UID || current.ResourceVersion != after.ResourceVersion || !ownsRefusedList(current) {
+		current.UID != after.UID || current.ResourceVersion != after.ResourceVersion || !ownsImageList(current, change.kind) {
 		return fmt.Errorf("the list %s/%s changed after the write; newer state was left alone", after.Namespace, after.Name)
 	}
 	next := current.DeepCopy()
-	copyRefusedData(next, change.before)
+	copyImageListData(next, change.before, change.kind)
 	// The API server checks resourceVersion again, including changes between the GET and UPDATE.
 	_, err = configMaps.Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
 	return err

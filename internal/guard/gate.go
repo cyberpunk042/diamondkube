@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
@@ -240,28 +241,28 @@ func gateFile(brand ...string) (string, error) {
 	return strings.Join(out, "---\n"), nil
 }
 
-// saveScanned puts the list in the cluster, before the rules that read it.
-func (c *Cluster) saveScanned(ctx context.Context, l []scannedImage) error {
+// saveScanned puts the list in the cluster, before the rules that read it, and returns recovery information.
+func (c *Cluster) saveScanned(ctx context.Context, l []scannedImage) (*imageListChange, error) {
 	if err := c.ownSpace(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := scannedData(l, time.Now())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	parts, err := gateParts()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := unstructured.SetNestedStringMap(parts[1].Object, data, "data"); err != nil {
-		return err
+	var wanted corev1.ConfigMap
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(parts[1].Object, &wanted); err != nil {
+		return nil, err
 	}
-	for _, o := range parts[:2] {
-		if err := c.write(ctx, o); err != nil {
-			return err
-		}
+	wanted.Data = data
+	if err := c.write(ctx, parts[0]); err != nil {
+		return nil, err
 	}
-	return nil
+	return c.writeImageList(ctx, &wanted, scannedListKind)
 }
 
 // allowRelease gives the watcher its right to let pods start. It's only written while the policy that limits it is there.

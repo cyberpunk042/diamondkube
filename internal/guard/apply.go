@@ -195,11 +195,11 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		return nil, nil, fmt.Errorf("%w. Policy rollback completed", cause)
 	}
 
-	// A live admission policy may already read this list. Recover it on every error
-	// after the write, including early returns before policy changes start.
-	var refusedChange *refusedListChange
+	// Live admission policies may already read these lists. Recover them on every error
+	// after a write, including early returns before policy changes start.
+	var refusedChange, scannedChange *imageListChange
 	defer func() {
-		applyErr = c.finishRefusedChange(ctx, refusedChange, applyErr)
+		applyErr = c.finishImageListChanges(ctx, applyErr, refusedChange, scannedChange)
 	}()
 	if p.Choices.refusesExploited() {
 		refusedChange, err = c.saveRefused(ctx, p.refused, p.Choices.grace())
@@ -210,7 +210,8 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 
 	if p.Choices.scansFirst() {
-		if err := c.saveScanned(ctx, p.scanned); err != nil {
+		scannedChange, err = c.saveScanned(ctx, p.scanned)
+		if err != nil {
 			return nil, nil, fmt.Errorf("write the list of scanned images: %w", err)
 		}
 		emit(Event{"info", fmt.Sprintf("Wrote the list of scanned images. It has %s so far.", plural(len(p.scanned), "image", "images")), 10})
