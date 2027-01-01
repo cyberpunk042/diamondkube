@@ -188,7 +188,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	fail := func(cause error) (Snapshot, *Record, error) {
 		emit(Event{"error", cause.Error(), 0})
 		emit(Event{"info", "Putting everything back…", 0})
-		if err := c.Restore(ctx, before); err != nil {
+		if err := restoreAfterFailure(ctx, before, c.Restore); err != nil {
 			return before, nil, fmt.Errorf("%w. Undo also failed: %v", cause, err)
 		}
 		return nil, nil, fmt.Errorf("%w. Everything was put back", cause)
@@ -390,6 +390,14 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		emit(Event{"ok", fmt.Sprintf("Your cluster received %d network policies. Step 6 tests whether it follows them.", g), 100})
 	}
 	return before, saved, nil
+}
+
+// restoreAfterFailure gives rollback its own deadline, even when applying exhausted its context.
+func restoreAfterFailure(ctx context.Context, before Snapshot, restore func(context.Context, Snapshot) error) error {
+	// A large cluster may need as much time to restore as to apply.
+	rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Minute)
+	defer cancel()
+	return restore(rollback, before)
 }
 
 // byKyverno tells whether Kyverno made a rule for a new namespace, on our behalf. It lets nobody else
