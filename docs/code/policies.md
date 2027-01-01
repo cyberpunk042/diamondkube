@@ -29,6 +29,12 @@ Defines the versioned, provider-independent `SecurityIntent` (`diamondkube.io/v1
 
 Compiles a `SecurityIntent` into concrete `Choices` based on detected cluster capabilities (`CapabilitiesFromFacts()`). `CompileIntent()` maps admission, network, identity, runtime, supply chain, and namespace scopes deterministically without hiding unsupported requirements: missing service meshes, runtime guards, scanners, or signing trust material are reported as explicit `IntentGap` entries with `Convergable: false`.
 
+### reconcile_threeway.go
+
+[`internal/guard/reconcile_threeway.go`](../../internal/guard/reconcile_threeway.go)
+
+Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)

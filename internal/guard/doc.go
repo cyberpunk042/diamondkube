@@ -62,7 +62,7 @@
 //
 // Working out the policies:
 //
-//   - intent.go, intent_compile.go: versioned SecurityIntent model, validation, digest and capability-aware compilation to Choices
+//   - intent.go, intent_compile.go, reconcile_threeway.go: versioned SecurityIntent model, capability-aware compilation and three-way reconciliation
 //   - plan.go: [Choices], BuildPlan and [Plan]
 //   - rules.go: the rules for starting an app
 //   - exceptions.go: what well-known tools need that the rules forbid
