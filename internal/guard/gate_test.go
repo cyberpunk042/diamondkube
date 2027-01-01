@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -51,6 +52,64 @@ func report(t *testing.T, c *Cluster, ns, name, server, repository, tag string) 
 			"registry": map[string]any{"server": server}, "artifact": map[string]any{"repository": repository, "tag": tag}, "vulnerabilities": []any{}}}}
 	if _, err := c.dyn.Resource(trivyGVR).Namespace(ns).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A failed reapply after both list writes must restore the data that live policies were reading.
+func TestApplyRecoversBothImageLists(t *testing.T) {
+	t.Parallel()
+	c, _ := pretend(t)
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer stop()
+	ch := Choices{Profile: Dev, Strictness: Enforce, Network: NetworkSeparate, Exploited: ExploitedNow, ScanFirst: ScanFirstOn}
+	plan := func() string {
+		t.Helper()
+		ws, err := c.Workloads(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := c.Facts(ctx, ws, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := BuildPlan(ws, ch, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Digest
+	}
+	if _, _, err := c.Apply(ctx, ch, plan(), func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	lists := c.kube.CoreV1().ConfigMaps(WatcherSpace)
+	read := func(name string) *corev1.ConfigMap {
+		t.Helper()
+		m, err := lists.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	refused, scanned := read(RefusedList), read(ScannedList)
+	report(t, c, "catalog", "rollback-new", "registry.example.com", "rollback-new", "1")
+	ch.Exploited = ExploitedLater
+	applyCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	wrote := false
+	_, _, err := c.Apply(applyCtx, ch, plan(), func(e Event) {
+		if strings.HasPrefix(e.Message, "Wrote the list of scanned images.") {
+			wrote = true
+			if maps.Equal(read(ScannedList).Data, scanned.Data) || maps.Equal(read(RefusedList).Data, refused.Data) {
+				t.Error("the reapply did not change both lists")
+			}
+			cancel()
+		}
+	})
+	if err == nil || !wrote || strings.Contains(err.Error(), "recovery incomplete") {
+		t.Fatalf("failed reapply did not recover: wrote %v, error %v", wrote, err)
+	}
+	if !maps.Equal(read(ScannedList).Data, scanned.Data) || !maps.Equal(read(RefusedList).Data, refused.Data) {
+		t.Error("failed apply left changed list data behind")
 	}
 }
 
@@ -245,7 +304,7 @@ func TestScanFirst(t *testing.T) {
 	if waits("blind") || !said(Broken, "New images start without a scan") {
 		t.Error("a missing list isn't reported, or stops everything")
 	}
-	if err := c.saveScanned(ctx, nil); err != nil {
+	if _, err := c.saveScanned(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 

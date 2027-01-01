@@ -163,18 +163,31 @@ func TestRestoreAfterFailure(t *testing.T) {
 // A failed change must restore the active admission list only if no other actor changed it.
 func TestRefusedListRecovery(t *testing.T) {
 	t.Parallel()
+	testImageListRecovery(t, RefusedList, refusedListKind)
+}
+
+// The scanned list follows the identical recovery contract, including competing watcher writes.
+func TestScannedListRecovery(t *testing.T) {
+	t.Parallel()
+	testImageListRecovery(t, ScannedList, scannedListKind)
+}
+
+// testImageListRecovery exercises the same write and rollback cases for each managed list.
+func testImageListRecovery(t *testing.T, list string, kind imageListKind) {
+	t.Helper()
+	keys := kind.keys()
 	for _, name := range []string{"success", "early failure", "policy failure", "cancelled", "changed", "replaced", "conflict during restore", "restore failed", "unconfirmed write", "new list", "unowned"} {
 		t.Run(name, func(t *testing.T) {
 			old := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
 					Namespace:       WatcherSpace,
-					Name:            RefusedList,
+					Name:            list,
 					UID:             "original",
 					ResourceVersion: "1",
-					Labels:          map[string]string{managedByLabel: managedBy, listLabel: listName},
+					Labels:          map[string]string{managedByLabel: managedBy, listLabel: string(kind)},
 					Annotations:     map[string]string{"other": "annotation"},
 				},
-				Data: map[string]string{refusedKey: "old refusal", reasonsKey: "old reasons", "other": "keep"},
+				Data: map[string]string{keys[0]: "old list", keys[1]: "old details", "other": "keep"},
 			}
 			if name == "unowned" {
 				delete(old.Labels, managedByLabel)
@@ -182,10 +195,10 @@ func TestRefusedListRecovery(t *testing.T) {
 			wanted := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
 					Namespace: WatcherSpace,
-					Name:      RefusedList,
-					Labels:    map[string]string{managedByLabel: managedBy, listLabel: listName},
+					Name:      list,
+					Labels:    map[string]string{managedByLabel: managedBy, listLabel: string(kind)},
 				},
-				Data: map[string]string{refusedKey: "new refusal", reasonsKey: "new reasons", updatedKey: "new time"},
+				Data: map[string]string{keys[0]: "new list", keys[1]: "new details", keys[2]: "new time"},
 			}
 			objects := []runtime.Object{old}
 			if name == "new list" {
@@ -213,7 +226,7 @@ func TestRefusedListRecovery(t *testing.T) {
 				if writes == 1 && name == "conflict during restore" {
 					current = current.DeepCopy()
 					current.ResourceVersion = "concurrent"
-					current.Data[refusedKey] = "new scanner evidence"
+					current.Data[keys[0]] = "new scanner evidence"
 					if err := kube.Tracker().Update(resource, current, current.Namespace); err != nil {
 						return true, nil, err
 					}
@@ -229,7 +242,7 @@ func TestRefusedListRecovery(t *testing.T) {
 				}
 				return true, next, nil
 			})
-			change, err := c.writeRefused(t.Context(), wanted)
+			change, err := c.writeImageList(t.Context(), wanted, kind)
 			if name == "unowned" {
 				if err == nil || change != nil || writes != 0 {
 					t.Fatalf("unowned list was not refused: %v, %v, %d writes", change, err, writes)
@@ -241,12 +254,12 @@ func TestRefusedListRecovery(t *testing.T) {
 			}
 			// A different writer may update or replace the object before recovery starts.
 			if name == "changed" || name == "replaced" {
-				obj, err := kube.Tracker().Get(resource, WatcherSpace, RefusedList)
+				obj, err := kube.Tracker().Get(resource, WatcherSpace, list)
 				if err != nil {
 					t.Fatal(err)
 				}
 				next := obj.(*corev1.ConfigMap).DeepCopy()
-				next.Data[refusedKey] = "new scanner evidence"
+				next.Data[keys[0]] = "new scanner evidence"
 				if name == "changed" {
 					next.ResourceVersion = "concurrent"
 				} else {
@@ -265,7 +278,7 @@ func TestRefusedListRecovery(t *testing.T) {
 			if name == "success" {
 				cause = nil
 			}
-			gotErr := c.finishRefusedChange(ctx, change, cause)
+			gotErr := c.finishImageListChanges(ctx, cause, change)
 			if !errors.Is(gotErr, cause) {
 				t.Fatalf("original failure was lost: %v", gotErr)
 			}
@@ -273,7 +286,7 @@ func TestRefusedListRecovery(t *testing.T) {
 			if (gotErr != nil && strings.Contains(gotErr.Error(), "recovery incomplete")) != wantIncomplete {
 				t.Errorf("unexpected recovery result: %v", gotErr)
 			}
-			got, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), RefusedList, metav1.GetOptions{})
+			got, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), list, metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -283,16 +296,97 @@ func TestRefusedListRecovery(t *testing.T) {
 					t.Errorf("previous data not restored: %v, %d writes", got.Data, writes)
 				}
 			case "changed", "replaced", "conflict during restore":
-				if got.Data[refusedKey] != "new scanner evidence" || writes != 1 {
+				if got.Data[keys[0]] != "new scanner evidence" || writes != 1 {
 					t.Errorf("concurrent data overwritten: %v, %d writes", got.Data, writes)
 				}
 			default:
-				if got.Data[refusedKey] != wanted.Data[refusedKey] {
+				if got.Data[keys[0]] != wanted.Data[keys[0]] || got.Data[keys[1]] != wanted.Data[keys[1]] || got.Data[keys[2]] != wanted.Data[keys[2]] {
 					t.Errorf("new data not retained: %v", got.Data)
 				}
 			}
 			if name != "new list" && (got.Data["other"] != "keep" || got.Annotations["other"] != "annotation") {
 				t.Error("unrelated data or metadata was changed")
+			}
+		})
+	}
+}
+
+// Both lists are recovered in reverse order, even when one or both recoveries fail.
+func TestImageListRecoveryTogether(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"success", "both restored", "scanned recovery fails", "both fail"} {
+		t.Run(name, func(t *testing.T) {
+			var changes []*imageListChange
+			var objects []runtime.Object
+			for _, kind := range []imageListKind{refusedListKind, scannedListKind} {
+				before := &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{
+						Namespace:       WatcherSpace,
+						Name:            string(kind),
+						UID:             types.UID(kind),
+						ResourceVersion: "1",
+						Labels:          map[string]string{managedByLabel: managedBy, listLabel: string(kind)},
+					},
+					Data: map[string]string{kind.keys()[0]: "old"},
+				}
+				after := before.DeepCopy()
+				after.ResourceVersion = "2"
+				after.Data[kind.keys()[0]] = "new"
+				changes = append(changes, &imageListChange{kind: kind, before: before, after: after})
+				objects = append(objects, after.DeepCopy())
+			}
+			kube := kubefake.NewClientset(objects...)
+			c := &Cluster{kube: kube}
+			var order []string
+			scannedErr, refusedErr := errors.New("scanner won"), errors.New("refusal changed")
+			kube.PrependReactor("update", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				m := a.(clienttesting.UpdateAction).GetObject().(*corev1.ConfigMap)
+				order = append(order, m.Name)
+				if m.Name == string(scannedListKind) && (name == "scanned recovery fails" || name == "both fail") {
+					return true, nil, scannedErr
+				}
+				if m.Name == string(refusedListKind) && name == "both fail" {
+					return true, nil, refusedErr
+				}
+				return false, nil, nil
+			})
+			cause := errors.New("apply failed")
+			if name == "success" {
+				cause = nil
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			err := c.finishImageListChanges(ctx, cause, changes...)
+			if !errors.Is(err, cause) {
+				t.Fatalf("original error lost: %v", err)
+			}
+			scannedFails := name == "scanned recovery fails" || name == "both fail"
+			if errors.Is(err, scannedErr) != scannedFails || errors.Is(err, refusedErr) != (name == "both fail") {
+				t.Errorf("recovery errors lost or unexpected: %v", err)
+			}
+			if scannedFails && !strings.Contains(err.Error(), "scanned-image list recovery incomplete") ||
+				name == "both fail" && !strings.Contains(err.Error(), "refused-image list recovery incomplete") {
+				t.Errorf("recovery errors lack list names: %v", err)
+			}
+			if cause == nil {
+				if len(order) != 0 {
+					t.Errorf("recovered successful writes: %v", order)
+				}
+			} else if !slices.Equal(order, []string{string(scannedListKind), string(refusedListKind)}) {
+				t.Errorf("recovery order: %v", order)
+			}
+			for _, change := range changes {
+				got, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), change.after.Name, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := change.before.Data
+				if cause == nil || name == "both fail" || change.kind == scannedListKind && scannedFails {
+					want = change.after.Data
+				}
+				if !maps.Equal(got.Data, want) {
+					t.Errorf("%s: got %v, want %v", change.kind, got.Data, want)
+				}
 			}
 		})
 	}
