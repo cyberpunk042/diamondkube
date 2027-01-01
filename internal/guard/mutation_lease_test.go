@@ -625,3 +625,164 @@ func TestInspectMutationLease(t *testing.T) {
 		assertReadOnly(t, cancelledKube, 0)
 	})
 }
+
+// Reentrant calls on a held session return ErrBusy, and nil or expired sessions issue no API calls.
+func TestMutationSessionReentrancyAndExpiry(t *testing.T) {
+	t.Parallel()
+	var nilSession *Mutation
+	if err := nilSession.RemoveAll(t.Context()); err == nil {
+		t.Fatal("nil session accepted an operation")
+	}
+
+	server := &leaseTestAPI{}
+	kube := server.client()
+	c := &Cluster{kube: kube}
+	var saved Mutation
+	if err := c.WithMutation(t.Context(), func(m *Mutation) error {
+		saved = *m
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			done <- m.run(func(*Cluster) error {
+				close(entered)
+				<-release
+				return nil
+			})
+		}()
+		<-entered
+		if err := saved.run(func(*Cluster) error {
+			t.Error("concurrent operation ran on a busy session")
+			return nil
+		}); !errors.Is(err, ErrBusy) {
+			t.Errorf("reentrant call = %v, want ErrBusy", err)
+		}
+		close(release)
+		return <-done
+	}); err != nil {
+		t.Fatal(err)
+	}
+	actionsBefore := len(kube.Actions())
+	if err := saved.RemoveAll(t.Context()); err == nil {
+		t.Fatal("copied expired session remained usable")
+	}
+	if len(kube.Actions()) != actionsBefore {
+		t.Fatal("expired session issued an API call")
+	}
+}
+
+// A panic inside WithMutation must still invalidate the session, release the Lease and unlock the local guard.
+func TestMutationLifecyclePanicReleasesGuards(t *testing.T) {
+	t.Parallel()
+	server := &leaseTestAPI{}
+	kube := server.client()
+	c := &Cluster{kube: kube}
+	var expired *Mutation
+	var panicked any
+	func() {
+		defer func() { panicked = recover() }()
+		_ = c.WithMutation(t.Context(), func(m *Mutation) error {
+			expired = m
+			panic("boom")
+		})
+	}()
+	if panicked != "boom" {
+		t.Fatalf("panic = %v, want boom", panicked)
+	}
+	if server.current != nil {
+		t.Fatal("panic left the cluster Lease held")
+	}
+	if err := expired.RemoveAll(t.Context()); err == nil {
+		t.Fatal("session stayed active after panic")
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("local guard leaked after panic: %v", err)
+	}
+	c.mutation.Unlock()
+}
+
+// When Create succeeds server-side but the response is lost, the callback must not run and
+// InspectMutationLease must report the exact holder identity returned in the error.
+func TestMutationLifecycleLostCreateCorrelatesWithInspect(t *testing.T) {
+	t.Parallel()
+	server := &leaseTestAPI{}
+	kube := server.client()
+	lost := errors.New("connection reset")
+	kube.PrependReactor("create", "leases", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if _, _, err := server.create(a); err != nil {
+			return true, nil, err
+		}
+		return true, nil, lost
+	})
+	c := &Cluster{kube: kube}
+	err := c.WithMutation(t.Context(), func(*Mutation) error {
+		t.Error("callback ran after unconfirmed Create")
+		return nil
+	})
+	if !errors.Is(err, lost) || !strings.Contains(err.Error(), "unconfirmed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	info, inspectErr := (&Cluster{kube: server.client()}).InspectMutationLease(t.Context())
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if !info.Exists || !info.ManagedByUs || info.Holder == "" || !strings.Contains(err.Error(), info.Holder) {
+		t.Fatalf("error %q did not correlate with inspected lease %+v", err, info)
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("local guard leaked after lost Create: %v", err)
+	}
+	c.mutation.Unlock()
+}
+
+// InspectMutationLease must reflect active, cleanly released and failed-release states accurately.
+func TestMutationLifecycleInspectAcrossReleaseOutcome(t *testing.T) {
+	t.Parallel()
+	for _, failRelease := range []bool{false, true} {
+		name := "release succeeds"
+		if failRelease {
+			name = "release fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := &leaseTestAPI{}
+			kube := server.client()
+			if failRelease {
+				kube.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("delete denied")
+				})
+			}
+			observer := &Cluster{kube: server.client()}
+			var heldHolder string
+			opErr := errors.New("mutation failed")
+			err := (&Cluster{kube: kube}).WithMutation(t.Context(), func(*Mutation) error {
+				info, err := observer.InspectMutationLease(t.Context())
+				if err != nil {
+					return err
+				}
+				if !info.Exists || !info.ManagedByUs || info.Holder == "" {
+					t.Errorf("expected live managed lease during mutation, got %+v", info)
+				}
+				heldHolder = info.Holder
+				return opErr
+			})
+			if !errors.Is(err, opErr) {
+				t.Fatalf("operation error lost: %v", err)
+			}
+			after, inspectErr := observer.InspectMutationLease(t.Context())
+			if inspectErr != nil {
+				t.Fatal(inspectErr)
+			}
+			if failRelease {
+				var rel *MutationReleaseError
+				if !errors.As(err, &rel) || rel.Completed {
+					t.Fatalf("expected incomplete MutationReleaseError, got %v", err)
+				}
+				if !after.Exists || after.Holder != heldHolder || !after.ManagedByUs {
+					t.Fatalf("expected retained lease %q after failed release, got %+v", heldHolder, after)
+				}
+			} else if after.Exists {
+				t.Fatalf("expected no lease after successful release, got %+v", after)
+			}
+		})
+	}
+}
