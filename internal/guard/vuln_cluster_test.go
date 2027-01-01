@@ -79,7 +79,11 @@ spec: {type: NodePort, selector: {app: old-shop}, ports: [{port: 80}]}
 	if newer == nil || !strings.HasPrefix(newer.Image, "mirror.gcr.io/library/nginx:1.") || newer.Image == holedImage {
 		t.Fatalf("no newer image: %+v", newer)
 	}
-	digest := matchRefused(must(c.refused(ctx))(t), holedImage).Digest
+	refusals, _, err := c.refused(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := matchRefused(refusals, holedImage).Digest
 
 	refused := func(image string) string {
 		t.Helper()

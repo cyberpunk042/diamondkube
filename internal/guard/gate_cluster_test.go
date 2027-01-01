@@ -18,9 +18,7 @@ import (
 // asWatcher returns the same cluster, seen by the watcher's account with the rights that the wizard gives it.
 func asWatcher(t *testing.T, c *Cluster, ctx context.Context) *Cluster {
 	t.Helper()
-	if _, err := c.saveScanned(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
+	saveEmptyScanned(t, c, ctx)
 	parts, err := watcherParts("", "", WatcherWish{})
 	if err != nil {
 		t.Fatal(err)

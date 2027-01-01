@@ -12,6 +12,7 @@ import (
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -242,7 +243,11 @@ func testImageListRecovery(t *testing.T, list string, kind imageListKind) {
 				}
 				return true, next, nil
 			})
-			change, err := c.writeImageList(t.Context(), wanted, kind)
+			baseline := listBaseline(kind, old)
+			if name == "new list" {
+				baseline = listBaseline(kind, nil)
+			}
+			change, err := c.writeImageList(t.Context(), wanted, kind, baseline)
 			if name == "unowned" {
 				if err == nil || change != nil || writes != 0 {
 					t.Fatalf("unowned list was not refused: %v, %v, %d writes", change, err, writes)
@@ -389,5 +394,156 @@ func TestImageListRecoveryTogether(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A write derived from an older planning read must not overwrite either list, even if the change
+// happens between the final GET and the server's Create or Update.
+func TestImageListPlanningBaseline(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []imageListKind{refusedListKind, scannedListKind} {
+		t.Run(kind.name(), func(t *testing.T) {
+			for _, scenario := range []string{"unchanged", "modified", "replaced", "deleted", "created", "absent", "wrong namespace", "wrong name", "update conflict", "update deleted", "create conflict"} {
+				t.Run(scenario, func(t *testing.T) {
+					absent := listBaseline(kind, nil)
+					key := kind.keys()[0]
+					old := &corev1.ConfigMap{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace:       absent.namespace,
+							Name:            absent.name,
+							UID:             "original",
+							ResourceVersion: "1",
+							Labels:          map[string]string{managedByLabel: managedBy, listLabel: string(kind)},
+						},
+						Data: map[string]string{key: "old evidence"},
+					}
+					baseline := listBaseline(kind, old)
+					current := old.DeepCopy()
+					wanted := old.DeepCopy()
+					wanted.UID, wanted.ResourceVersion = "", ""
+					wanted.Data[key] = "planned evidence"
+					switch scenario {
+					case "modified", "replaced":
+						current.Data[key] = "new evidence"
+						if scenario == "modified" {
+							current.ResourceVersion = "2"
+						} else {
+							// Use the same version to prove UID is checked separately.
+							current.UID = "replacement"
+						}
+					case "deleted", "absent", "create conflict":
+						current = nil
+						if scenario != "deleted" {
+							baseline = absent
+						}
+					case "created":
+						baseline = absent
+						current.Data[key] = "new evidence"
+					case "wrong namespace":
+						baseline.namespace = "different"
+					case "wrong name":
+						baseline.name = "different"
+					}
+					var objects []runtime.Object
+					if current != nil {
+						objects = append(objects, current)
+					}
+					kube := kubefake.NewClientset(objects...)
+					c := &Cluster{kube: kube}
+					resource := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+					if scenario == "update conflict" || scenario == "update deleted" {
+						kube.PrependReactor("update", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+							if scenario == "update deleted" {
+								if err := kube.Tracker().Delete(resource, old.Namespace, old.Name); err != nil {
+									return true, nil, err
+								}
+								return true, nil, apierrors.NewNotFound(resource.GroupResource(), old.Name)
+							}
+							concurrent := old.DeepCopy()
+							concurrent.ResourceVersion = "2"
+							concurrent.Data[key] = "new evidence"
+							if err := kube.Tracker().Update(resource, concurrent, concurrent.Namespace); err != nil {
+								return true, nil, err
+							}
+							return true, nil, apierrors.NewConflict(resource.GroupResource(), old.Name, errors.New("new evidence"))
+						})
+					}
+					if scenario == "create conflict" {
+						kube.PrependReactor("create", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+							concurrent := old.DeepCopy()
+							concurrent.Data[key] = "new evidence"
+							if err := kube.Tracker().Create(resource, concurrent, concurrent.Namespace); err != nil {
+								return true, nil, err
+							}
+							return true, nil, apierrors.NewAlreadyExists(resource.GroupResource(), old.Name)
+						})
+					}
+					change, err := c.writeImageList(t.Context(), wanted, kind, baseline)
+					ok := scenario == "unchanged" || scenario == "absent"
+					if ok {
+						if err != nil || change == nil || change.after == nil {
+							t.Fatalf("unchanged baseline not accepted: %v, %v", change, err)
+						}
+					} else if !errors.Is(err, ErrChanged) || change != nil {
+						t.Fatalf("stale baseline not rejected without a recovery record: %v, %v", change, err)
+					}
+					var writes int
+					for _, action := range kube.Actions() {
+						if action.Matches("update", "configmaps") || action.Matches("create", "configmaps") {
+							writes++
+						}
+					}
+					wantWrites := 0
+					if ok || scenario == "update conflict" || scenario == "update deleted" || scenario == "create conflict" {
+						wantWrites = 1
+					}
+					if writes != wantWrites {
+						t.Errorf("got %d write attempts, want %d", writes, wantWrites)
+					}
+					got, err := kube.CoreV1().ConfigMaps(old.Namespace).Get(t.Context(), old.Name, metav1.GetOptions{})
+					if scenario == "deleted" || scenario == "update deleted" {
+						if !apierrors.IsNotFound(err) {
+							t.Errorf("deleted list was recreated: %v, %v", got, err)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					wantData := "old evidence"
+					if ok {
+						wantData = "planned evidence"
+					} else if scenario == "modified" || scenario == "replaced" || scenario == "created" || scenario == "update conflict" || scenario == "create conflict" {
+						wantData = "new evidence"
+					}
+					if got.Data[key] != wantData {
+						t.Errorf("got %q, want %q", got.Data[key], wantData)
+					}
+				})
+			}
+		})
+	}
+}
+
+// Resource versions represent concurrency state, not the plan's policy content.
+func TestImageListBaselineDoesNotAffectDigest(t *testing.T) {
+	t.Parallel()
+	ch := Choices{Profile: Dev, Strictness: Enforce, Exploited: ExploitedNow, ScanFirst: ScanFirstOn}
+	f := Facts{
+		refusedBaseline: listBaseline(refusedListKind, nil),
+		scannedBaseline: listBaseline(scannedListKind, nil),
+	}
+	before, err := BuildPlan(nil, ch, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.refusedBaseline.exists, f.refusedBaseline.uid, f.refusedBaseline.version = true, "refused", "1"
+	f.scannedBaseline.exists, f.scannedBaseline.uid, f.scannedBaseline.version = true, "scanned", "2"
+	after, err := BuildPlan(nil, ch, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Digest != after.Digest || before.YAML != after.YAML {
+		t.Fatal("list baseline changed the public plan")
 	}
 }

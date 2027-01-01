@@ -188,17 +188,19 @@ func (c *Cluster) scannedList(ctx context.Context, brand ...string) (*corev1.Con
 	return m, l, nil
 }
 
-// scanned works out the list for today. It changes nothing.
-func (c *Cluster) scanned(ctx context.Context) ([]scannedImage, error) {
-	_, old, err := c.scannedList(ctx)
+// scanned works out the list for today and remembers the exact list it read. It changes nothing.
+func (c *Cluster) scanned(ctx context.Context) ([]scannedImage, imageListBaseline, error) {
+	// Apply writes the default list, and admission reads it even with branded policy names.
+	m, old, err := c.scannedList(ctx, brandDefault)
 	if err != nil {
-		return nil, err
+		return nil, imageListBaseline{}, err
 	}
+	baseline := listBaseline(scannedListKind, m)
 	s, err := c.scans(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the scanner's reports: %w", err)
+		return nil, imageListBaseline{}, fmt.Errorf("read the scanner's reports: %w", err)
 	}
-	return withScans(old, s, time.Now()), nil
+	return withScans(old, s, time.Now()), baseline, nil
 }
 
 // gateParts returns the namespace, the list, and the watcher's right to let pods start.
@@ -242,7 +244,7 @@ func gateFile(brand ...string) (string, error) {
 }
 
 // saveScanned puts the list in the cluster, before the rules that read it, and returns recovery information.
-func (c *Cluster) saveScanned(ctx context.Context, l []scannedImage) (*imageListChange, error) {
+func (c *Cluster) saveScanned(ctx context.Context, l []scannedImage, baseline imageListBaseline) (*imageListChange, error) {
 	if err := c.ownSpace(ctx); err != nil {
 		return nil, err
 	}
@@ -262,7 +264,7 @@ func (c *Cluster) saveScanned(ctx context.Context, l []scannedImage) (*imageList
 	if err := c.write(ctx, parts[0]); err != nil {
 		return nil, err
 	}
-	return c.writeImageList(ctx, &wanted, scannedListKind)
+	return c.writeImageList(ctx, &wanted, scannedListKind, baseline)
 }
 
 // allowRelease gives the watcher its right to let pods start. It's only written while the policy that limits it is there.
