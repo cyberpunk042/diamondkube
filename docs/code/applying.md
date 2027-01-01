@@ -108,6 +108,25 @@ This evidence can support a later read-only recovery comparison. It cannot recon
 
 Each test has a *control*: the same thing without the forbidden part, which must work. A connection that fails could also mean that the app is down. Only the difference proves the rule.
 
+
+### mutation_reconcile.go
+
+[`internal/guard/mutation_reconcile.go`](../../internal/guard/mutation_reconcile.go)
+
+Use the inspected holder and Lease UID to read the immutable journal and compare the checkpoint with observations of current state. It also works after the Lease has been released:
+
+```bash
+diamondkube mutation-lock -context my-cluster -reconcile \
+  -holder 'INSPECTED_HOLDER' -uid 'INSPECTED_UID'
+```
+
+- `ReconcileMutation()` validates the intent, optional outcome and checkpoint before any policy reads. Missing or invalid evidence is an error, not an empty inventory. The returned JSON records the outcome as completed, uncertain or not-recorded, and the Lease observed at the end.
+- Each retained policy identity is fetched by name, including policies that lost their management labels. Results distinguish observed-match, still-absent, appeared, missing, replaced, content-changed, version-changed, terminating and unconfirmed. Unknown APIs, denied reads, ambiguous NotFound and unexpected identity responses remain unconfirmed. No raw objects are returned.
+- Managed-policy scope also compares the count and digest of the same observable inventory used by the checkpoint; additions to a retained inventory are newly-observed, not proof of creation by that mutation. Optional API discovery may skip types. A digest-only checkpoint can compare managed-inventory fingerprints but cannot identify individual removed resources; a digest-only repair scope has no recoverable target identities. The report explicitly identifies whether details were retained in each inventory.
+- Image lists are compared by UID and resource version only. A version change does not establish a payload change.
+- The command makes read-only GET, LIST and discovery calls with a bounded context, needs journal/Lease get access plus relevant policy get/list and image-list get access, and never requests a Lease deletion or modifies a resource. Reads are sequential, not transactionally consistent. A matching digest is not a guarantee of correct protection, a stopped writer, absence of auxiliary changes or permission to unlock. Follow manual orphan recovery independently.
+
+
 ### network_proof.go
 
 [`internal/guard/network_proof.go`](../../internal/guard/network_proof.go)
