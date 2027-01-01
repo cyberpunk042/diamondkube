@@ -786,3 +786,109 @@ func TestMutationLifecycleInspectAcrossReleaseOutcome(t *testing.T) {
 		})
 	}
 }
+
+// An endpoint-level 404 is not evidence that the named lock is absent.
+func TestInspectMutationLeaseAmbiguousNotFound(t *testing.T) {
+	t.Parallel()
+	kube := (&leaseTestAPI{}).client()
+	kube.PrependReactor("get", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewGenericServerResponse(404, "get", coordinationv1.Resource("leases"), "", "endpoint missing", 0, false)
+	})
+	if info, err := (&Cluster{kube: kube}).InspectMutationLease(t.Context()); info != nil || err == nil {
+		t.Fatalf("ambiguous inspection reported a free lock: %+v, %v", info, err)
+	}
+	if actions := kube.Actions(); len(actions) != 1 || !actions[0].Matches("get", "leases") {
+		t.Fatalf("inspection was not read-only: %v", actions)
+	}
+}
+
+// Recovery requires the exact observation and explicit confirmation; deletion itself is conditional.
+func TestRecoverMutationLease(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"confirmed", "unconfirmed", "changed holder", "changed version", "replaced", "foreign", "terminating", "expiring", "missing", "race", "denied", "busy", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := &leaseTestAPI{}
+			writer := &Cluster{kube: server.client()}
+			lease, err := writer.AcquireMutationLease(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			kube := server.client()
+			operator := &Cluster{kube: kube}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			info, err := operator.InspectMutationLease(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "changed holder":
+				holder := "different"
+				server.current.Spec.HolderIdentity = &holder
+			case "changed version":
+				server.current.ResourceVersion = "changed"
+			case "replaced":
+				server.current.UID = "replacement"
+			case "foreign":
+				server.current.Labels = nil
+			case "terminating":
+				stamp := metav1.Now()
+				server.current.DeletionTimestamp = &stamp
+			case "expiring":
+				duration := int32(1)
+				server.current.Spec.LeaseDurationSeconds = &duration
+			case "missing":
+				server.current = nil
+			case "race":
+				kube.PrependReactor("delete", "leases", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					server.current.UID = "replacement-after-read"
+					return server.delete(a)
+				})
+			case "denied":
+				kube.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(coordinationv1.Resource("leases"), mutationLeaseName, errors.New("denied"))
+				})
+			case "busy":
+				if err := operator.beginMutation(ctx); err != nil {
+					t.Fatal(err)
+				}
+				defer operator.mutation.Unlock()
+			case "cancelled":
+				cancel()
+			}
+			kube.ClearActions()
+			err = operator.RecoverMutationLease(ctx, info.Holder, info.UID, info.ResourceVersion, scenario != "unconfirmed")
+			if (err == nil) != (scenario == "confirmed") {
+				t.Fatalf("recovery: %v", err)
+			}
+			if (server.current == nil) != (scenario == "confirmed" || scenario == "missing") {
+				t.Fatal("recovery deleted the wrong lock or failed to remove the exact one")
+			}
+			wantActions := 1
+			switch scenario {
+			case "confirmed", "race", "denied":
+				wantActions = 2
+			case "unconfirmed", "busy", "cancelled":
+				wantActions = 0
+			}
+			if actions := kube.Actions(); len(actions) != wantActions {
+				t.Fatalf("unexpected recovery actions: %v", actions)
+			}
+			if scenario == "race" && !apierrors.IsConflict(err) {
+				t.Fatalf("identity race not preserved: %v", err)
+			}
+			if scenario == "confirmed" {
+				next, err := writer.AcquireMutationLease(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := lease.Release(t.Context()); !apierrors.IsConflict(err) {
+					t.Fatalf("old receipt could release new lock: %v", err)
+				}
+				if err := next.Release(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

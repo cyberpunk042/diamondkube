@@ -48,13 +48,32 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 - Every participating writer uses the fixed Lease `kube-system/diamondkube-mutation`, regardless of policy brand. The stable system namespace avoids creating or removing a lock namespace as part of a change.
 - Before creating the Lease, `mutationLeasePermissions()` uses two SelfSubjectAccessReviews: namespace-scoped create and name-scoped delete. Step 2 shows the same check separately. Denial, an evaluation error or an unavailable review blocks acquisition without a Lease write. Authorization can change after the check, so release errors still need to be handled.
 - `AcquireMutationLease()` creates the Lease atomically with a unique holder identity and acquisition time. It never updates or takes over an existing Lease, and sets no expiry or renewal period. Contention is `ErrBusy`; permission errors and uncertain acquisition are reported separately.
-- `InspectMutationLease()` performs a read-only `Get` of the Lease and returns `MutationLeaseInfo` (existence, holder, acquisition time, age, UID, resource version, ownership label, terminating state, and whether expiry/renewal fields are set). It never modifies or deletes the Lease, and age alone never proves a holder stopped.
+- `InspectMutationLease()` performs a read-only `Get` of the Lease and returns `MutationLeaseInfo` (existence, holder, acquisition time, age, UID, resource version, ownership label, terminating state, and whether expiry/renewal fields are set). It never modifies or deletes the Lease, and age alone never proves a holder stopped. A generic API 404 or an inconclusive read is an error, not evidence of absence. The wizard shows a separate status row, and the authenticated local API exposes GET /api/mutation-lock.
 - `Release()` requests deletion with both UID and resource-version preconditions from the successful Create response. It has its own 20-second deadline, even if the operation was cancelled. It does not retry a failed deletion or delete a replacement. A successful deletion request can still leave an object terminating until Kubernetes finishes removing it.
 - The identity used for mutations needs permission to create and delete coordination.k8s.io Leases in `kube-system`. This integration adds no RBAC grants. A namespace-scoped Role can limit deletion to the fixed resource name; Kubernetes RBAC cannot restrict create permissions by resource name. An operator who inspects a lock also needs get permission.
 
-**Manual orphan recovery:** Inspect the holder and acquisition time with `kubectl -n kube-system get lease diamondkube-mutation -o yaml`. A timestamp alone is never proof that the holder stopped. Confirm that the previous writer and any rollback or in-flight requests are finished, and prevent other operators from starting a mutation during recovery. Check the live policies and lists against the intended setup. Only then may an authorized operator remove the exact inspected Lease using UID and resource-version deletion preconditions, or follow an approved maintenance procedure that prevents replacement during deletion. If its identity changed, stop and inspect the new holder. Never delete a Lease merely because it is old, a connection timed out, or a writer appears unreachable.
+**Manual orphan recovery:** Use the read-only command to inspect a specific cluster:
 
-This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and crash recovery remain future work.
+```bash
+diamondkube mutation-lock -context my-cluster
+```
+
+If the command fails, the lock state is unknown. JSON with `"exists":false` means the lock was absent at the instant of inspection, not that a later acquisition is guaranteed. If it exists, retain the reported holder, UID and resourceVersion; age alone is never evidence of abandonment.
+
+1. Independently confirm that the previous writer, any rollback and all in-flight requests have terminated. Exclude other operators and automation while recovering. Inspect live policies, lists, temporary resources and the watcher's saved setup; reconcile against the intended state before unlocking.
+2. Only after these checks, an authorized operator may request deletion of the exact inspected Lease:
+
+   ```bash
+   diamondkube mutation-lock -context my-cluster -recover \
+     -holder 'INSPECTED_HOLDER' -uid 'INSPECTED_UID' \
+     -resource-version 'INSPECTED_VERSION' -confirm-stopped
+   ```
+
+3. Inspect again. If the identity changed, authorization failed, deletion was unconfirmed or the object is terminating, stop and investigate; do not retry with a replacement's identity without repeating the checks.
+
+`RecoverMutationLease()` obtains the local mutation guard, makes a fresh bounded GET, rejects foreign, expired-style, terminating, missing or changed locks, then sends a single Delete with both UID and resource-version preconditions. It does not restore any policies, auto-release on age, take ownership, or grant permissions. A successful deletion request does not prove the object has disappeared. The operator needs named get and delete rights; the browser intentionally has no recovery endpoint.
+
+This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and journal-based policy recovery remain outside this command.
 
 ## Proving it
 

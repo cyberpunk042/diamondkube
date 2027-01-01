@@ -116,6 +116,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/assistant-forget", s.api(func(*http.Request) (any, error) { s.talk.Forget(); return map[string]bool{"ok": true}, nil }))
 	mux.HandleFunc("POST /api/ask", s.ask)
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
+	mux.HandleFunc("GET /api/mutation-lock", s.api(func(r *http.Request) (any, error) { return s.cluster.InspectMutationLease(r.Context()) }))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))

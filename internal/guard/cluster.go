@@ -542,6 +542,14 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	}
 	out = append(out, lock)
 
+	state := CheckItem{Title: "Mutation lock status", Status: "pass", Detail: "The mutation lock was absent when checked. Acquisition still has to succeed."}
+	if info, err := c.InspectMutationLease(ctx); err != nil {
+		state.Status, state.Detail = "warn", "The mutation lock could not be inspected: "+err.Error()
+	} else if info.Exists {
+		state.Status, state.Detail = "warn", fmt.Sprintf("A cluster change is reserved by holder %q. Inspect with diamondkube mutation-lock. Never assume an old lock is abandoned.", info.Holder)
+	}
+	out = append(out, state)
+
 	if s := c.scanner(); s != "" {
 		out = append(out, CheckItem{Title: "Vulnerability scanner (optional)", Status: "pass", Detail: s + " looks for known vulnerabilities in your images, and DiamondKube reads what it finds."})
 	} else {
