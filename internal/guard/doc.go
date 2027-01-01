@@ -109,7 +109,7 @@
 //   - diamond.go, effective.go: the facets, how each one is judged, and effective assurance tiers
 //   - ready.go: what else a cluster needs in production
 //   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
-//   - fleet.go: several clusters next to each other
+//   - fleet.go, rollout.go: several clusters next to each other, and progressive fleet rollout gates
 //   - gate.go: new images that wait until they were scanned
 //   - lock.go: the same rules a second time, for when somebody switches Kyverno off
 //   - legacy.go: Kyverno's old kind of policy, that newer versions don't run

@@ -65,6 +65,12 @@ Distinguishes `configured`, `operational`, `observed`, `verified`, and `unknown`
 
 Composes ordered `SecurityIntent` layers (organization → environment → cluster) via `InheritIntent()`. Inspects child layers before filling defaults so omitted fields inherit while explicit weaker values fail closed. Lower layers may strengthen protection controls, tighten exception policy, narrow namespace scope, and reduce remediation autonomy, never weaken or escalate above a parent baseline.
 
+### rollout.go
+
+[`internal/guard/rollout.go`](../../internal/guard/rollout.go)
+
+Plans progressive fleet rollouts across `dev → staging → canary → production` via `EvaluateRollout()`. Unlocks the next stage only after every target in earlier stages has both succeeded and been verified, and halts all remaining targets immediately on any cluster failure.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
