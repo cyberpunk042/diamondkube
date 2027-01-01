@@ -1,0 +1,243 @@
+package guard
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Deterministic remediation risk levels ordered from lowest to highest impact.
+const (
+	RiskLow      = "low"
+	RiskModerate = "moderate"
+	RiskHigh     = "high"
+	RiskCritical = "critical"
+	RiskUnknown  = "unknown"
+)
+
+// Default authorization decisions for remediation steps.
+const (
+	DecisionNone             = "none"
+	DecisionAutoEligible     = "auto-eligible"
+	DecisionApprovalRequired = "approval-required"
+	DecisionElevatedApproval = "elevated-approval"
+	DecisionStop             = "stop"
+)
+
+// RemediationStep describes one proposed change derived from three-way reconciliation.
+type RemediationStep struct {
+	Key      string `json:"key"`
+	Status   string `json:"status"`
+	Action   string `json:"action"`
+	Risk     string `json:"risk"`
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+	Rollback string `json:"rollback,omitempty"`
+	Verify   string `json:"verify,omitempty"`
+}
+
+// RemediationPlan is a deterministic, digest-bound proposal generated from a ThreeWayReport.
+type RemediationPlan struct {
+	Mode        string            `json:"mode"`
+	OverallRisk string            `json:"overallRisk"`
+	Decision    string            `json:"decision"`
+	Steps       []RemediationStep `json:"steps"`
+	Digest      string            `json:"digest"`
+}
+
+// Text formats the remediation plan for terminal review.
+func (p *RemediationPlan) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Remediation plan (mode=%s, risk=%s, decision=%s, digest=%s):\n", p.Mode, p.OverallRisk, p.Decision, shortDigest(p.Digest))
+	if len(p.Steps) == 0 {
+		b.WriteString("  No changes required.\n")
+		return b.String()
+	}
+	for _, s := range p.Steps {
+		fmt.Fprintf(&b, "  %-8s [%-6s] %-18s %s", s.Risk, s.Action, s.Decision, s.Key)
+		if s.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", s.Reason)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// shortDigest returns a readable prefix of a SHA-256 hex digest.
+func shortDigest(d string) string {
+	if len(d) > 12 {
+		return d[:12]
+	}
+	return d
+}
+
+// riskRank orders risk levels so unknown always blocks ahead of every known severity.
+func riskRank(risk string) int {
+	switch risk {
+	case RiskLow:
+		return 1
+	case RiskModerate:
+		return 2
+	case RiskHigh:
+		return 3
+	case RiskCritical:
+		return 4
+	case RiskUnknown:
+		return 5
+	default:
+		return 5
+	}
+}
+
+// decisionRank orders authorization strictness for computing the plan-wide decision.
+func decisionRank(decision string) int {
+	switch decision {
+	case DecisionNone:
+		return 0
+	case DecisionAutoEligible:
+		return 1
+	case DecisionApprovalRequired:
+		return 2
+	case DecisionElevatedApproval:
+		return 3
+	case DecisionStop:
+		return 4
+	default:
+		return 4
+	}
+}
+
+// kindOfKey extracts the Kubernetes Kind prefix from a DiamondKube policy key.
+func kindOfKey(k string) string {
+	kind, _, _ := strings.Cut(k, "/")
+	return kind
+}
+
+// classifyStepRisk determines impact risk based on reconciliation status, action and resource kind.
+func classifyStepRisk(item ThreeWayItem) string {
+	switch item.Status {
+	case ThreeWayUnknownState, ThreeWayConflictDetected, ThreeWayOwnershipConflict:
+		return RiskUnknown
+	case ThreeWayOrphanedManaged:
+		return RiskHigh
+	}
+	kind := kindOfKey(item.Key)
+	switch kind {
+	case "ValidatingPolicy", "ImageValidatingPolicy", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "MutatingAdmissionPolicy", "PolicyException", "GeneratingPolicy":
+		return RiskCritical
+	case "CiliumClusterwideNetworkPolicy", "GlobalNetworkPolicy", "StagedGlobalNetworkPolicy":
+		return RiskHigh
+	case "ConfigMap", "PrometheusRule", "ServiceMonitor":
+		if item.Status == ThreeWayDriftDetected && item.Action == "create" {
+			return RiskLow
+		}
+		return RiskModerate
+	case "NetworkPolicy", "CiliumNetworkPolicy", "StagedKubernetesNetworkPolicy", "AuthorizationPolicy", "PeerAuthentication", "Server", "MeshTLSAuthentication":
+		if item.Status == ThreeWayDesiredChanged && item.Action == "create" {
+			return RiskHigh
+		}
+		return RiskModerate
+	default:
+		return RiskHigh
+	}
+}
+
+// decisionForStep maps risk and remediation execution mode to the required authorization gate.
+func decisionForStep(risk, mode string) string {
+	if risk == RiskUnknown || mode == IntentRemediationObserve {
+		return DecisionStop
+	}
+	switch risk {
+	case RiskLow:
+		if mode == IntentRemediationControlled {
+			return DecisionAutoEligible
+		}
+		return DecisionApprovalRequired
+	case RiskModerate, RiskHigh:
+		return DecisionApprovalRequired
+	case RiskCritical:
+		return DecisionElevatedApproval
+	default:
+		return DecisionStop
+	}
+}
+
+// stepHints returns concise rollback and verification guidance for one action.
+func stepHints(item ThreeWayItem) (rollback, verify string) {
+	switch item.Action {
+	case "create":
+		return "remove the newly created managed object", "confirm live object matches desired digest and workloads remain healthy"
+	case "update":
+		return "restore the previous revision from the revision store", "confirm live object matches desired digest and run relevant proof checks"
+	case "delete":
+		return "restore the retired object from the previous revision", "confirm object is absent and dependent traffic still works"
+	default:
+		return "no automatic rollback; resolve conflict before applying", "re-run three-way reconciliation after manual review"
+	}
+}
+
+// BuildRemediationPlan deterministically converts a ThreeWayReport into a risk-classified,
+// digest-bound RemediationPlan. No cluster calls or LLM calls are made.
+func BuildRemediationPlan(report *ThreeWayReport, mode string) (*RemediationPlan, error) {
+	if report == nil {
+		return nil, errors.New("remediation plan requires a three-way reconciliation report")
+	}
+	mode = cmp.Or(mode, IntentRemediationObserve)
+	if !slices.Contains([]string{IntentRemediationObserve, IntentRemediationRecommend, IntentRemediationApprovalRequired, IntentRemediationControlled}, mode) {
+		return nil, fmt.Errorf("invalid remediation mode %q", mode)
+	}
+	steps := []RemediationStep{}
+	overallRisk := RiskLow
+	overallDecision := DecisionNone
+	for _, item := range report.Items {
+		if item.Status == ThreeWayConverged {
+			continue
+		}
+		risk := classifyStepRisk(item)
+		decision := decisionForStep(risk, mode)
+		rollback, verify := stepHints(item)
+		steps = append(steps, RemediationStep{
+			Key:      item.Key,
+			Status:   item.Status,
+			Action:   item.Action,
+			Risk:     risk,
+			Decision: decision,
+			Reason:   item.Reason,
+			Rollback: rollback,
+			Verify:   verify,
+		})
+		if riskRank(risk) > riskRank(overallRisk) {
+			overallRisk = risk
+		}
+		if decisionRank(decision) > decisionRank(overallDecision) {
+			overallDecision = decision
+		}
+	}
+	if len(steps) == 0 {
+		overallRisk = RiskLow
+		overallDecision = DecisionNone
+	}
+	slices.SortFunc(steps, func(a, b RemediationStep) int {
+		if c := riskRank(b.Risk) - riskRank(a.Risk); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	plan := &RemediationPlan{
+		Mode:        mode,
+		OverallRisk: overallRisk,
+		Decision:    overallDecision,
+		Steps:       steps,
+	}
+	b, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	plan.Digest = fmt.Sprintf("%x", sum)
+	return plan, nil
+}
