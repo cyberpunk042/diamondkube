@@ -88,6 +88,7 @@
 //   - mutation_checkpoint.go: durable before-state policy fingerprints and list identities
 //   - mutation_reconcile.go: read-only comparison of checkpoint evidence with live state
 //   - mutation_resolution.go: immutable operator attestation before exact Lease recovery
+//   - mutation_retention.go: historical journal inventory, archives and guarded pruning
 //   - images_proof.go, network_proof.go, mesh_proof.go: real tries, each with a control
 //
 // Afterwards:
