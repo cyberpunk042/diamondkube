@@ -90,4 +90,12 @@ func TestEvaluateRolloutProgressiveGatesAndIsolation(t *testing.T) {
 	if _, err := EvaluateRollout(digest, []RolloutTarget{{Cluster: "a", Stage: "prod-ish"}}); err == nil {
 		t.Fatal("expected invalid stage error")
 	}
+
+	in, err := ParseRolloutInput([]byte("intentDigest: " + digest + "\ntargets:\n  - cluster: dev-1\n    stage: dev\n"))
+	if err != nil || in.IntentDigest != digest || len(in.Targets) != 1 || in.Targets[0].Cluster != "dev-1" {
+		t.Fatalf("ParseRolloutInput unexpected result: %+v err=%v", in, err)
+	}
+	if _, err := ParseRolloutInput([]byte("intentDigest: " + digest + "\nextra: true\ntargets: []\n")); err == nil {
+		t.Fatal("expected unknown field rejection")
+	}
 }

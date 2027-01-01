@@ -40,7 +40,7 @@ const usage = `Usage:
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube reconcile validate a SecurityIntent or run read-only reconciliation and remediation planning
-  diamondkube govern   evaluate intent inheritance, SecurityExceptions or AI proposals offline
+  diamondkube govern   evaluate intent inheritance, exceptions, proposals, rollouts or evidence offline
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -573,13 +573,16 @@ func reconcile(args []string) int {
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed
-// SecurityExceptions, and untrusted AIProposals. Exit codes: 0 accepted/usable, 1 rejected/unusable, 2 error.
+// SecurityExceptions, untrusted AIProposals, rollout gates and evidence chains.
+// Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
 func govern(args []string) int {
 	f := flag.NewFlagSet("diamondkube govern", flag.ContinueOnError)
 	inherit := f.String("inherit", "", "comma-separated SecurityIntent YAML/JSON files (organization,environment,cluster)")
 	exceptions := f.String("exceptions", "", "comma-separated SecurityException YAML/JSON files to evaluate")
 	proposal := f.String("proposal", "", "AIProposal YAML/JSON file to validate and evaluate")
 	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
+	rollout := f.String("rollout", "", "RolloutInput YAML/JSON file to evaluate progressive stage gates")
+	evidence := f.String("evidence", "", "directory containing a diamondkube-evidence bundle chain to verify")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
@@ -592,13 +595,13 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions or -proposal"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout or -evidence"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -666,6 +669,53 @@ func govern(args []string) int {
 				return 1
 			}
 		}
+		return 0
+	}
+
+	if *rollout != "" {
+		b, err := os.ReadFile(*rollout)
+		if err != nil {
+			return fail(err)
+		}
+		in, err := guard.ParseRolloutInput(b)
+		if err != nil {
+			return fail(err)
+		}
+		plan, err := guard.EvaluateRollout(in.IntentDigest, in.Targets)
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			if code := writeJSON(plan); code != 0 {
+				return code
+			}
+		} else {
+			fmt.Print(plan.Text())
+		}
+		if plan.Halted || (!plan.Complete && len(plan.Ready) == 0) {
+			return 1
+		}
+		return 0
+	}
+
+	if *evidence != "" {
+		chain, err := guard.LoadEvidenceChain(*evidence)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *asJSON {
+			if chain == nil {
+				chain = []*guard.EvidenceBundle{}
+			}
+			return writeJSON(chain)
+		}
+		if len(chain) == 0 {
+			fmt.Println("No evidence bundles.")
+			return 0
+		}
+		last := chain[len(chain)-1]
+		fmt.Printf("Verified %d evidence bundle(s) for cluster %s (head %s)\n", len(chain), last.Cluster, last.Digest[:12])
 		return 0
 	}
 
