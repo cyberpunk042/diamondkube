@@ -2,6 +2,10 @@
 
 [![CI](https://github.com/cyberpunk042/diamondkube/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberpunk042/diamondkube/actions/workflows/ci.yml)
 
+> DiamondKube — Kubernetes Security Orchestration & Continuous Assurance
+>
+> Discover, harden, verify and continuously monitor Kubernetes security across your existing security stack, using the tools you already trust.
+
 **Protection for Kubernetes from every side, with the tools you already have.** DiamondKube finds the gaps in your cluster, shows what would break before it changes anything, closes them, and proves that it worked. Up to full zero trust, if you want.
 
 ![Your diamond: eight sides of your cluster's protection, and what to do first](docs/images/01-home.png)
