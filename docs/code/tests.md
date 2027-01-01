@@ -177,6 +177,7 @@ Most follow the same pattern: see that something works, apply a plan, try the at
 | [`legacy_cluster_test.go`](../../internal/guard/legacy_cluster_test.go) | After a real upgrade nothing runs the old policies. The new ones then refuse the same pods and Deployments, and let in what an exception lets in |
 | [`move_cluster_test.go`](../../internal/guard/move_cluster_test.go) | A setup from another cluster, with another name for one namespace, leads to a plan that this one accepts |
 | [`undo_cluster_test.go`](../../internal/guard/undo_cluster_test.go) | Undo puts every rule back, even if someone deleted one of the namespaces since |
+| [`mutation_cluster_test.go`](../../internal/guard/mutation_cluster_test.go) | Real Lease contention and inspection, immutable journal and checkpoint records, read-only reconciliation, explicit resolution with UID/RV deletion, and retention age enforcement against server timestamps |
 | [`infra_cluster_test.go`](../../internal/guard/infra_cluster_test.go) | Real databases lose a copy behind closed doors, and their operators make a new one |
 | [`mesh_cluster_test.go`](../../internal/guard/mesh_cluster_test.go) | A real Istio, in both modes: attacks from outside the mesh, and from an app in it |
 | [`egress_cluster_test.go`](../../internal/guard/egress_cluster_test.go) | One website for one app through Istio's gateway, and tries to reach another one |
