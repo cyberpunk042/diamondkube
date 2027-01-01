@@ -552,7 +552,8 @@ func TestImageListBaselineDoesNotAffectDigest(t *testing.T) {
 // return without touching the clients; a distinct Cluster is free to change independently.
 func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 	t.Parallel()
-	kube := kubefake.NewClientset()
+	server := &leaseTestAPI{}
+	kube := server.client()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	c := &Cluster{kube: kube, dyn: dyn}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -604,7 +605,14 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 	otherDyn.PrependReactor("get", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, failure
 	})
-	other := &Cluster{dyn: otherDyn}
+	same := &Cluster{kube: server.client(), dyn: otherDyn}
+	if err := same.Restore(t.Context(), nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("independent client of the same cluster was not blocked: %v", err)
+	}
+	if len(otherDyn.Actions()) != 0 {
+		t.Error("contending client reached policy reads")
+	}
+	other := &Cluster{kube: (&leaseTestAPI{}).client(), dyn: otherDyn}
 	if err := other.Restore(t.Context(), nil); !errors.Is(err, failure) {
 		t.Errorf("other instance was blocked: %v", err)
 	}
@@ -612,7 +620,7 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 	if err := <-result; !errors.Is(err, failure) {
 		t.Fatalf("first Restore: %v", err)
 	}
-	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 0 {
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 2 {
 		t.Error("rejected operations reached the cluster")
 	}
 	// Cancellation before acquisition must not touch the API or leave the lock held.
@@ -623,7 +631,7 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 			t.Errorf("%s: got %v, want context.Canceled", call.name, err)
 		}
 	}
-	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 0 {
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 2 {
 		t.Error("cancelled operations reached the cluster")
 	}
 	if err := c.beginMutation(t.Context()); err != nil {
@@ -635,7 +643,7 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 // RemoveAll must retain the guard while deleting both image lists, not only while restoring policies.
 func TestRemoveAllHoldsMutationGuardThroughCleanup(t *testing.T) {
 	t.Parallel()
-	kube := kubefake.NewClientset(
+	kube := (&leaseTestAPI{}).client(
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: RefusedList}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: ScannedList}},
 	)
@@ -670,7 +678,7 @@ func TestRemoveAllHoldsMutationGuardThroughCleanup(t *testing.T) {
 func TestPutBackHoldsMutationGuard(t *testing.T) {
 	t.Parallel()
 	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
-	c := &Cluster{dyn: dyn}
+	c := &Cluster{kube: (&leaseTestAPI{}).client(), dyn: dyn}
 	failure := errors.New("repair failed")
 	dyn.PrependReactor("get", "networkpolicies", func(clienttesting.Action) (bool, runtime.Object, error) {
 		if err := c.beginMutation(t.Context()); !errors.Is(err, ErrBusy) {

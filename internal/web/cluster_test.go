@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,11 +17,16 @@ import (
 // way from the page to the cluster is the real one.
 func clusterHandler(t *testing.T) *Server {
 	t.Helper()
+	return clusterHandlerWith(t, func(h http.Handler) http.Handler { return h })
+}
+
+func clusterHandlerWith(t *testing.T, wrap func(http.Handler) http.Handler) *Server {
+	t.Helper()
 	c, err := play.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := httptest.NewServer(c)
+	api := httptest.NewServer(wrap(c))
 	t.Cleanup(api.Close)
 	file := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(file, play.Kubeconfig(api.URL), 0o600); err != nil {
@@ -73,5 +79,57 @@ func TestPlanShowsTheCluster(t *testing.T) {
 	want(t, rec, http.StatusOK)
 	if !strings.Contains(rec.Body.String(), "storefront") {
 		t.Errorf("no app in it: %.300s", rec.Body)
+	}
+}
+
+// A different writer's Lease must block the wizard before its preparation changes anything.
+func TestMutationLeaseBlocksWizard(t *testing.T) {
+	s := clusterHandler(t)
+	other, err := guard.Connect(s.kubeconfig, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := other.AcquireMutationLease(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := lease.Release(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	s.undo = true
+	h := s.routes()
+	for _, path := range []string{"/api/apply", "/api/undo", "/api/remove"} {
+		rec := do(t, h, http.MethodPost, path, "{}", "test-token")
+		if !strings.Contains(rec.Body.String(), "diamondkube-mutation") {
+			t.Errorf("%s did not report lease contention: %s", path, rec.Body)
+		}
+	}
+	if !s.undo {
+		t.Error("blocked operations cleared undo state")
+	}
+}
+
+func TestCompletedRestoreRetainsSuccessOnLeaseReleaseFailure(t *testing.T) {
+	s := clusterHandlerWith(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/leases/diamondkube-mutation") {
+				http.Error(w, "release failed", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	s.undo = true
+	r := httptest.NewRequest(http.MethodPost, "/api/undo", nil)
+	v, err := s.restore(r, true, func(context.Context, *guard.Mutation) error { return nil })
+	if err != nil || s.undo {
+		t.Fatalf("successful restore was lost: result %v, err %v, undo %v", v, err, s.undo)
+	}
+	result, ok := v.(map[string]any)
+	warning, _ := result["warning"].(string)
+	if !ok || result["ok"] != true || !strings.Contains(warning, "lease release failed") {
+		t.Fatalf("missing success warning: %v", v)
 	}
 }

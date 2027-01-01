@@ -128,11 +128,16 @@ func key(o *unstructured.Unstructured) string {
 
 // Apply applies the previewed plan and attempts recovery if a change fails.
 // It returns what was there before, and a record of what is on now.
-func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
-	if err := c.beginMutation(ctx); err != nil {
-		return nil, nil, err
-	}
-	defer c.mutation.Unlock()
+func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (before Snapshot, record *Record, err error) {
+	err = c.WithMutation(ctx, func(m *Mutation) error {
+		var applyErr error
+		before, record, applyErr = m.Apply(ctx, choices, digest, emit)
+		return applyErr
+	})
+	return
+}
+
+func (c *Cluster) apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (_ Snapshot, _ *Record, applyErr error) {
 	ws, err := c.Workloads(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -735,11 +740,7 @@ func spaceGone(err error) bool {
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
 // A namespace that was deleted since then needs no rules, and mustn't keep the others from getting theirs.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
-	if err := c.beginMutation(ctx); err != nil {
-		return err
-	}
-	defer c.mutation.Unlock()
-	return c.restore(ctx, before)
+	return c.WithMutation(ctx, func(m *Mutation) error { return m.Restore(ctx, before) })
 }
 
 // restore puts the policies back while the calling operation already holds the mutation guard.
@@ -892,10 +893,10 @@ func asWanted(want, have *unstructured.Unstructured) bool {
 
 // RemoveAll takes away every policy, and the lists that they read.
 func (c *Cluster) RemoveAll(ctx context.Context) error {
-	if err := c.beginMutation(ctx); err != nil {
-		return err
-	}
-	defer c.mutation.Unlock()
+	return c.WithMutation(ctx, func(m *Mutation) error { return m.RemoveAll(ctx) })
+}
+
+func (c *Cluster) removeAll(ctx context.Context) error {
 	if err := c.restore(ctx, nil); err != nil {
 		return err
 	}

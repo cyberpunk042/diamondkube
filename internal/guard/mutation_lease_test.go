@@ -28,8 +28,8 @@ type leaseTestAPI struct {
 	serial  int
 }
 
-func (s *leaseTestAPI) client() *kubefake.Clientset {
-	kube := kubefake.NewClientset()
+func (s *leaseTestAPI) client(objects ...runtime.Object) *kubefake.Clientset {
+	kube := kubefake.NewClientset(objects...)
 	kube.PrependReactor("create", "leases", s.create)
 	kube.PrependReactor("get", "leases", s.get)
 	kube.PrependReactor("delete", "leases", s.delete)
@@ -346,4 +346,71 @@ func TestMutationLeaseIndependentClusters(t *testing.T) {
 	if a.current == nil || b.current == nil {
 		t.Fatal("independent clusters did not both acquire a lock")
 	}
+}
+
+func TestMutationLifecycleReleaseFailure(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("operation failed")
+	releaseFailure := errors.New("delete failed")
+	for _, cause := range []error{nil, failure} {
+		server := &leaseTestAPI{}
+		kube := server.client()
+		kube.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, releaseFailure
+		})
+		c := &Cluster{kube: kube}
+		var session *Mutation
+		err := c.WithMutation(t.Context(), func(m *Mutation) error {
+			session = m
+			if server.current == nil {
+				t.Error("callback started without a lease")
+			}
+			other := &Cluster{kube: server.client()}
+			if err := other.WithMutation(t.Context(), func(*Mutation) error {
+				t.Error("contending callback ran")
+				return nil
+			}); !errors.Is(err, ErrBusy) {
+				t.Errorf("contention: %v", err)
+			}
+			return cause
+		})
+		var release *MutationReleaseError
+		if !errors.As(err, &release) || release.Completed != (cause == nil) || !errors.Is(err, releaseFailure) {
+			t.Fatalf("wrong release result: %v", err)
+		}
+		if cause != nil && !errors.Is(err, cause) {
+			t.Fatalf("operation error lost: %v", err)
+		}
+		if server.current == nil {
+			t.Fatal("unconfirmed release deleted the lease")
+		}
+		if err := session.RemoveAll(t.Context()); err == nil {
+			t.Fatal("expired mutation session was usable")
+		}
+		if err := c.beginMutation(t.Context()); err != nil {
+			t.Fatalf("local guard leaked: %v", err)
+		}
+		c.mutation.Unlock()
+	}
+}
+
+func TestMutationLifecycleAcquisitionFailure(t *testing.T) {
+	t.Parallel()
+	kube := (&leaseTestAPI{}).client()
+	failure := errors.New("create failed")
+	kube.PrependReactor("create", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, failure
+	})
+	c := &Cluster{kube: kube}
+	err := c.WithMutation(t.Context(), func(*Mutation) error {
+		t.Error("unconfirmed acquisition allowed the callback")
+		return nil
+	})
+	if !errors.Is(err, failure) || len(kube.Actions()) != 1 {
+		t.Fatalf("acquisition: %v, actions: %v", err, kube.Actions())
+	}
+	if err := c.beginMutation(t.Context()); err != nil {
+		t.Fatalf("local guard leaked: %v", err)
+	}
+	c.mutation.Unlock()
 }

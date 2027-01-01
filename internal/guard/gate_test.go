@@ -14,6 +14,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -171,6 +172,7 @@ func TestApplyMutationGuardDuringRollback(t *testing.T) {
 	}
 	applyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	other := &Cluster{kube: c.kube, dyn: c.dyn}
 	wrote, rollingBack := false, false
 	_, _, err = c.Apply(applyCtx, ch, p.Digest, func(e Event) {
 		switch {
@@ -180,13 +182,13 @@ func TestApplyMutationGuardDuringRollback(t *testing.T) {
 				t.Fatalf("no policies were written: %v, %v", m, err)
 			}
 			wrote = true
-			if err := c.Restore(ctx, nil); !errors.Is(err, ErrBusy) {
+			if err := other.Restore(ctx, nil); !errors.Is(err, ErrBusy) {
 				t.Errorf("competing Restore was not rejected: %v", err)
 			}
 			cancel()
 		case strings.HasPrefix(e.Message, "Putting the policies back"):
 			rollingBack = true
-			if err := c.RemoveAll(ctx); !errors.Is(err, ErrBusy) {
+			if err := other.RemoveAll(ctx); !errors.Is(err, ErrBusy) {
 				t.Errorf("competing RemoveAll was not rejected during rollback: %v", err)
 			}
 		}
@@ -450,5 +452,31 @@ func TestScannedList(t *testing.T) {
 	}
 	if d, err = scannedData(many, now); err != nil || len(d[scannedKey])+len(d[imagesKey]) >= maxListSize || len(d[scannedKey]) < maxListSize/5 {
 		t.Errorf("%d and %d bytes, %v", len(d[scannedKey]), len(d[imagesKey]), err)
+	}
+}
+
+// The demo must enforce the same identity preconditions as a real API server.
+func TestPretendMutationLeasePreconditions(t *testing.T) {
+	t.Parallel()
+	c, _ := pretend(t)
+	ctx := t.Context()
+	lease, err := c.AcquireMutationLease(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := c.kube.CoordinationV1().Leases(mutationLeaseNamespace)
+	obj, err := client.Get(ctx, mutationLeaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.Annotations = map[string]string{"test": "changed"}
+	if _, err := client.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Release(ctx); !apierrors.IsConflict(err) {
+		t.Fatalf("changed lease was released: %v", err)
+	}
+	if _, err := client.Get(ctx, mutationLeaseName, metav1.GetOptions{}); err != nil {
+		t.Fatalf("lease was lost: %v", err)
 	}
 }

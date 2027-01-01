@@ -836,17 +836,19 @@ const ACTIONS = {
   dropRange: d => setRanges(state.choices.kubernetesRanges.filter(r => r !== d.i)),
   apply: () => run('Turning on your rules…', applyPlan),
   undo: () => run('Undoing…', async () => {
-    await call('undo', {});
+    const { warning } = await call('undo', {});
     forget();
     const log = [{ level: 'ok', message: 'Undone. Your cluster has the rules it had before.' }];
+    if (warning) log.push({ level: 'error', message: warning });
     if (state.savedTo) log.push({ level: 'info', message: `${state.savedTo} still describes the rules you undid. Restore the earlier version from Git.` });
     Object.assign(state, { applied: null, canUndo: false, savedTo: '', zipped: '', exported: null, proof: null, runtimeProof: null, networkProof: null, percent: 0, log });
   }),
   remove: () => confirm('Remove every policy this wizard made in this cluster? This also removes the watcher and the learner. What it learned stays.') && run('Removing…', async () => {
-    await call('remove', {});
+    const { warning } = await call('remove', {});
     forget();
     Object.assign(state, { applied: null, canUndo: false, proof: null, runtimeProof: null, networkProof: null, percent: 0, log: [] });
     await LOAD[1][1]();
+    if (warning) alert(warning);
   }),
   exportZip: () => run('Packing your setup…', async () => { state.zipped = await getZip('export-zip', 'diamondkube-infra'); }),
   keep: () => run('Saving…', async () => { state.savedTo = (await call('save', {})).path; state.exported = null; }),
