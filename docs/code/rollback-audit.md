@@ -8,12 +8,12 @@ Read [the page about applying](applying.md) first: it explains `Apply()`, `Resto
 
 ## The one sentence that matters
 
-`Apply()` saves the snapshot (`before, err := c.managed(ctx)`, apply.go:168) and defines one way back: the `fail` closure (apply.go:189). **Every step after that closure is defined goes through `fail()` on error.** Every step *before* it, and every error that isn't routed through `fail()`, leaves the cluster in whatever state it reached.
+`Apply()` saves the snapshot (`before, err := c.managed(ctx)`, apply.go:168) and defines one way back: the `fail` closure (apply.go:189). **Most steps after that closure go through `fail()` on error** — every step that writes or deletes a policy object, from the first temporary rule to the last verification. Not all of them: the two list writes (apply.go:199, 206) and the pre-watch probes (`running()`, `extensions()`, `namesWork()`, apply.go:221–229) return their errors directly.
 
 So the audit splits into three groups:
 
-1. **Protected** — after `fail` exists, every error calls `fail()`, which runs `Restore()` on its own deadline (`restoreAfterFailure()`, apply.go:397, 20 minutes, context detached from apply's).
-2. **Unprotected** — steps before `fail` exists, and errors that return directly.
+1. **Protected** — after `fail` exists, a policy-object error calls `fail()`, which runs `Restore()` on its own deadline (`restoreAfterFailure()`, apply.go:397, 20 minutes, context detached from apply's).
+2. **Unprotected** — steps before `fail` exists, and errors that return directly: the two list writes, and the read-only probes (one of which creates and deletes a test namespace).
 3. **Outside the snapshot** — things `Apply()` changes that `managed()` never lists, and things a rollback deliberately can't know.
 
 ## The steps, one by one
@@ -28,7 +28,7 @@ So the audit splits into three groups:
 | Write the refused-images list (`saveRefused()`) | 199–203 | **No** — returns directly | **The list stays** (see "The lists" below) |
 | Write the scanned-images list (`saveScanned()`) | 206–210 | **No** — returns directly | **The list stays** |
 | Split strays, plan the passage, watch apps, probe names | 213–235 | n/a — read-only, except… | … |
-| `namesWork()` creates and deletes a test namespace | 229 | n/a | Its namespace is deleted with `defer`, even on failure |
+| `namesWork()` creates and deletes a test namespace | 229 | n/a | The delete is attempted with `defer`, but its error is ignored (system.go:412–416): a test namespace can be left behind, and nothing reports it |
 | Temporary passage rules (`way.temporary`) | 237–247 | Yes — `fail()` | Restored: they never enter `before` (apply.go:214), and `Restore()` deletes every leftover temporary rule (`isTemporary()`, apply.go:706 in `Restore`'s removal pass) |
 | Apply the new policies, one by one | 254–266 | Yes | `Restore()` re-puts each `before` object, then removes ours |
 | Remove old policies | 276–286 | Yes | Re-put from `before` |
@@ -40,13 +40,13 @@ So the audit splits into three groups:
 
 ## The lists: written first, deliberately, and never rolled back
 
-`saveRefused()` (refuse.go:226) and `saveScanned()` (gate.go:244) write the two config maps **before** any policy is applied, and their failures return directly — not through `fail()`. That is intentional and it is the right trade, but the consequences deserve saying out loud:
+`saveRefused()` (refuse.go:226) and `saveScanned()` (gate.go:244) write the two config maps **before** any policy is applied, and their failures return directly — not through `fail()`. That is intentional, but the consequences deserve saying out loud:
 
-- **On failure, the list stays in the cluster.** It is marked with our label, carries no rules that read it, and is inert: nothing enforces it, the watcher only refreshes it if the setup already asked for it. `reviewRefused()` (refuse.go:328) reports a *missing* list as Broken but says nothing about an *extra* one. So a failed apply can leave `diamondkube-exploited` or `diamondkube-scanned` sitting in the `diamondkube` namespace with no owner.
+- **On failure, the list stays — and it may not be inert.** If the cluster already runs a policy that reads the list — an earlier successful apply installed the exploited-images or scanned-images rule, and both read the config map live at admission time (`dyn(resource.List(...))`, refuse.go:464, gate.go:637) — then a failed update that rewrote the list leaves that active policy enforcing **the new data**. The rule is the same; the lines it reads are not. This holds on both failure paths: when the list write itself fails partway, nothing is restored at all; and when a later step fails and `fail()` runs, `Restore()` puts the policy objects back but the config map is outside the snapshot, so its new contents stay. An unsuccessful update can therefore change effective enforcement even though every policy object is restored.
 - **A later apply overwrites, not merges.** `saveRefused()` recomputes the whole list from the scanner's reports plus the old list's entries seen in the last 180 days (`forgetAfter`). A stale list from a failed apply is therefore *folded into* the next apply's list — mostly harmless, because `refusals()` (refuse.go:84) drops entries whose scans have gone and whose age exceeds the window.
 - **The write order is load-bearing.** The list must exist before the policy that reads it. That's why the list write is first, outside the transaction: rolling it back would mean re-deleting a policy that already references it. The asymmetry is the cost.
 
-**Verdict:** acceptable, but the audit should record it as a known residue. The cheapest honest fix is one line in the two failure paths at apply.go:200 and apply.go:208 — either delete the list we just wrote, or say in the error message that it stayed.
+**Verdict:** a known residue, and it has teeth when a policy already reads the list. The honest fix is to remember the list's prior contents before writing and restore them on failure. Deleting the config map we just wrote is *not* a safe cleanup: an active policy reads it, and a missing or emptied list changes what gets enforced — the exploited-images rule refuses nothing without its list (refuse.go:423 comment), and the scan-wait rule lets everything start without one (gate.go:640 comment). Any cleanup must first determine whether active policies reference the list.
 
 ## The gate: covered in both directions
 
@@ -75,17 +75,19 @@ This is not a rollback bug — it doesn't corrupt a rollback — but the audit w
 These are outside `managed()`, so `Restore()` can neither restore nor damage them. Listed so nobody has to re-derive it:
 
 - **Config maps of the lists** — by design (above).
-- **The watcher deployment, its RBAC, its secret, ServiceMonitors** — installed by `InstallWatcher()`, a separate call. A failed `Apply` leaves them untouched; the server calls `PauseWatcher()` before apply and `end()` after, so the watcher is paused (25-minute lease, watcher.go:687) during the whole transaction and resumed with the old setup on failure (web/server.go:716–720).
-- **The test namespace and test pods** of `namesWork()` — deleted with `defer` in the function itself (system.go:407–445), never part of any snapshot.
+- **The watcher deployment, its RBAC, its secret, ServiceMonitors** — installed by `InstallWatcher()`, a separate call. A failed `Apply` leaves them untouched; the server calls `PauseWatcher()` before apply and `end()` after, so the watcher is paused for the lease's duration (25 minutes, watcher.go:687 — which a worst-case apply plus rollback can outlive, see "Concurrency") and resumed with the old setup on failure (web/server.go:716–720).
+- **The test namespace and test pods** of `namesWork()` — its namespace deletion is attempted with `defer`, but the error is ignored (system.go:412–416), so a leftover test namespace is possible. Never part of any snapshot.
 - **Stand-in pods** — created by the watcher's `release()` loop, not by apply. `settleGate`'s gate-off branch deletes them; a failed apply that never reached that branch leaves them, and the watcher's own 1-hour `standInFor` window retires them.
 - **Kyverno's own generated namespace labels** — `put()` takes over objects Kyverno generated (`byKyverno()` → `asOurs()`, apply.go:411–437). On rollback, `Restore()` re-puts the snapshot objects; if the snapshot object was ours and Kyverno had regenerated its copy, the UID-preconditioned delete in `put()` handles the swap again. Covered.
 - **The `Record` file on disk** — written by the caller (`web/server.go`), only after a successful apply. A failed apply returns `nil, nil`, so nothing is saved and nothing old is overwritten (`Record.Save()` refuses to replace a file for a different cluster anyway, record.go:150).
 
-## Concurrency: two applies can't interleave, and the watcher is told
+## Concurrency: one process at a time, and the watcher is told
 
-`web/server.go` guards every mutating endpoint with `s.mu.TryLock()` (apply at 650, restore at 831): a second change gets "another change is still running" instead of queueing. The rollback therefore always sees the same world it rolled into. The `undo` state (`s.before, s.undo = before, true`, server.go:724) is only set on success, so `undoLast` can't restore a snapshot from an apply that failed — the server would say "there is nothing to undo since the wizard started". Correct.
+`web/server.go` guards every mutating endpoint with `s.mu.TryLock()` (apply at 650, restore at 831). But `s.mu` is a plain `sync.Mutex` on the `Server` struct (web/server.go:43), so this serializes changes **within one process**: a second change from the same server gets "another change is still running" instead of queueing. It says nothing about a second DiamondKube process pointed at the same cluster — the CLI, another wizard instance — and Kubernetes has no lock of its own to keep two applies from interleaving. Within one process, the rollback sees the same world it rolled into. The `undo` state (`s.before, s.undo = before, true`, server.go:724) is only set on success, so `undoLast` can't restore a snapshot from an apply that failed — the server would say "there is nothing to undo since the wizard started". Correct.
 
-The watcher is told, twice over. Before every apply, the server calls `PauseWatcher()` (watcher.go:676), which writes the `changing-until` key with a 25-minute lease (watcher.go:687); the watcher honors it while `0 < until < 1h` (watcher.go:604), so the lease covers apply's own 20-minute ceiling (web/server.go:704) with margin. After apply, `end()` clears the key — and on failure passes the *old* setup, so the watcher resumes comparing the cluster with the rules that were there before. A crash mid-apply costs the watcher at most 25 minutes of silence, after which it reports the residue it finds.
+The watcher is told. Before every apply, the server calls `PauseWatcher()` (watcher.go:676), which writes the `changing-until` key with a 25-minute lease (watcher.go:687); the watcher honors it while `0 < until < 1h` (watcher.go:604). After apply, `end()` clears the key — and on failure passes the *old* setup, so the watcher resumes comparing the cluster with the rules that were there before.
+
+The lease does not cover the worst case. Apply has its own 20-minute deadline (web/server.go:704), and a failed apply rolls back on a second, independent 20-minute deadline (`restoreAfterFailure()`, apply.go:397–401). An apply that uses its full ceiling and then rolls back for as long can run past the 25 minutes, so the pause can expire **while recovery is still running**: the watcher would resume against a half-rolled-back cluster and raise the alarm on transient state until `end()` clears the key. The undo endpoint has the same shape — its own deadline, up to 20 minutes (`undoLimit()`, web/server.go:847–849). So the pause is best-effort quiet, not a guarantee the watcher stays quiet for the whole transaction.
 
 One caveat worth writing down: the undo snapshot lives in the server's memory only — restarting between a successful apply and an undo loses it, and the cluster keeps the new rules. That is a known and documented limit, not a gap: `docs/limits.md:27` says "Undo works until you close the program."
 
@@ -106,9 +108,12 @@ What is **not** tested today:
 
 ## Summary
 
-The rollback is stronger than it looks — the 20-minute detached deadline, the deliberately swapped `settleGate` arguments in `Restore()`, the stray-temporary-rule cleanup, the UID-preconditioned take-over, and the 40-second post-apply app watch are all deliberate, and the protected section covers everything from the first temporary rule to the last verification. Both gate directions roll back cleanly; a failed apply can't strand waiting pods or lose the watcher's release right. The honest gaps, in the order they'd bite:
+The rollback is stronger than it looks — the 20-minute detached deadline, the deliberately swapped `settleGate` arguments in `Restore()`, the stray-temporary-rule cleanup, the UID-preconditioned take-over, and the 40-second post-apply app watch are all deliberate, and every policy-object write from the first temporary rule to the last verification goes through `fail()`. `TestScanFirst` pins the gate in both directions. But the promise has edges, and this audit should not overstate it:
 
-1. **List residue from a direct-return failure** is silent: no error mentions it, no check reports it. This is the only real residue a failed apply leaves.
-2. **The brand** is written unbranded and read branded on the watcher side — an inconsistency that predates any rollback question but was found by this audit.
+1. **A failed apply can change effective enforcement without touching a policy.** The two lists are outside the snapshot: a rewrite that then fails leaves an active policy enforcing new data, on both failure paths. Nothing reports it.
+2. **The watcher pause is best-effort.** A 25-minute lease against a worst case of apply (20 minutes) plus rollback (another 20 minutes) can expire mid-recovery, and the watcher would alarm on transient state.
+3. **Test-namespace cleanup is best-effort.** The deferred delete ignores its error, so a leftover test namespace is possible.
+4. **The mutex is per-process.** Two DiamondKube processes against one cluster have no guard against interleaving.
+5. **The brand** is written unbranded and read branded on the watcher side — an inconsistency that predates any rollback question but was found by this audit.
 
-The in-memory undo snapshot is a known, documented limit (`docs/limits.md:27`), not a gap. Nothing a failed apply leaves can corrupt the rules themselves.
+The in-memory undo snapshot is a known, documented limit (`docs/limits.md:27`), not a gap. Policy objects themselves are restored on every protected failure; what the rollback cannot promise is that everything *around* the policies — the lists, the watcher's silence, the test namespaces — ends where it started.
