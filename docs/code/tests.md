@@ -21,6 +21,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | File | What it makes sure of |
 |---|---|
 | [`guard_test.go`](../../internal/guard/guard_test.go) | Each attack breaks its own rule and no other, so step 6 can't credit the wrong one. The digest changes when the effect does |
+| [`name_brand_test.go`](../../internal/guard/name_brand_test.go) | A setup can say what to call what it makes: every policy carries the brand and keeps the mark, the default plan stays byte-identical, a bad name is refused, and a refusal message is explained whatever the brand |
 | [`metrics_test.go`](../../internal/guard/metrics_test.go) | Prometheus label values escape `\r`, `\t`, `\n`, `\` and `"`, so one odd value can't break a whole scrape |
 | [`exceptions_test.go`](../../internal/guard/exceptions_test.go) | An exception stays narrow. With the makers' own files, it also checks that no tool on the nodes is refused |
 | [`proofs_test.go`](../../internal/guard/proofs_test.go) | Every answer about signers, branches and proofs, look-alikes of a branch, and what signed statements say |

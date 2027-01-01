@@ -36,7 +36,9 @@ type Refusal struct {
 }
 
 var (
-	ownRefusal = regexp.MustCompile(`\b` + policyPrefix + `([a-z0-9-]+)`)
+	// Any brand can prefix a policy name, so the match is any label followed by a rule's id.
+	// The ruleByID check below rejects what isn't one of ours.
+	ownRefusal = regexp.MustCompile(`\b([a-z0-9][a-z0-9-]*?)-([a-z0-9-]+)`)
 	podLevel   = regexp.MustCompile(`violates PodSecurity "(baseline|restricted):`)
 	// podOf finds the deployment in the name that Kubernetes makes up for a pod.
 	podOf = regexp.MustCompile(`^(.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$`)
@@ -90,7 +92,7 @@ func WhyRefused(said string) (by string, out []Reason) {
 		}
 	}
 	for _, m := range ownRefusal.FindAllStringSubmatch(said, -1) {
-		id := strings.TrimSuffix(strings.TrimSuffix(m[1], "-debug"), "-report")
+		id := strings.TrimSuffix(strings.TrimSuffix(m[2], "-debug"), "-report")
 		if r := ruleByID(id); r != nil {
 			by = "A rule of DiamondKube"
 			add(r.reason())
