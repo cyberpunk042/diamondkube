@@ -176,3 +176,18 @@ func TestMutationLockRecoveryNeedsExplicitConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestMutationLockReconcileFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"-reconcile"},
+		{"-reconcile", "-context", "one", "-holder", "holder"},
+		{"-reconcile", "-context", "one", "-uid", "uid"},
+		{"-reconcile", "-context", "one", "-holder", "holder", "-uid", "uid", "-confirm-stopped"},
+		{"-reconcile", "-context", "one", "-holder", "holder", "-uid", "uid", "-resource-version", "1"},
+		{"-reconcile", "-recover"},
+	} {
+		if err := mutationLock(args); err == nil || !strings.Contains(err.Error(), "reconcile") {
+			t.Errorf("invalid reconciliation flags %v: %v", args, err)
+		}
+	}
+}

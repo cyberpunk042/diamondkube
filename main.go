@@ -28,7 +28,7 @@ import (
 
 const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
-  diamondkube mutation-lock  inspect or explicitly recover an orphaned mutation lock
+  diamondkube mutation-lock  inspect, reconcile evidence, or explicitly recover a mutation lock
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
@@ -471,8 +471,9 @@ func check(args []string) int {
 func mutationLock(args []string) error {
 	f := flag.NewFlagSet("diamondkube mutation-lock", flag.ContinueOnError)
 	kubeconfig := f.String("kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
-	clusterContext := f.String("context", "", "cluster context (required for recovery)")
+	clusterContext := f.String("context", "", "cluster context (required for reconciliation and recovery)")
 	recoverLock := f.Bool("recover", false, "request deletion of an inspected orphaned lock")
+	reconcile := f.Bool("reconcile", false, "compare a recorded mutation checkpoint with live state (read-only)")
 	holder := f.String("holder", "", "exact inspected holder")
 	uid := f.String("uid", "", "exact inspected UID")
 	version := f.String("resource-version", "", "exact inspected resource version")
@@ -486,12 +487,19 @@ func mutationLock(args []string) error {
 	if f.NArg() != 0 {
 		return errors.New("unexpected mutation-lock argument")
 	}
-	if *recoverLock {
+	if *recoverLock && *reconcile {
+		return errors.New("-reconcile and -recover are mutually exclusive")
+	}
+	if *reconcile {
+		if *clusterContext == "" || *holder == "" || *uid == "" || *version != "" || *confirmed {
+			return errors.New("-reconcile requires -context, -holder and -uid, without recovery confirmation or resource version")
+		}
+	} else if *recoverLock {
 		if *clusterContext == "" || *holder == "" || *uid == "" || *version == "" || !*confirmed {
 			return errors.New("recovery requires -context, -holder, -uid, -resource-version and -confirm-stopped")
 		}
 	} else if *holder != "" || *uid != "" || *version != "" || *confirmed {
-		return errors.New("recovery options require -recover")
+		return errors.New("recovery options require -recover or -reconcile")
 	}
 	c, err := guard.Connect(*kubeconfig, *clusterContext)
 	if err != nil {
@@ -499,6 +507,13 @@ func mutationLock(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *reconcile {
+		report, err := c.ReconcileMutation(ctx, *holder, *uid)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
+	}
 	if *recoverLock {
 		if err := c.RecoverMutationLease(ctx, *holder, *uid, *version, *confirmed); err != nil {
 			return err
