@@ -548,6 +548,9 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	if c.denies() {
 		p.Kubernetes = f.Network.addresses()
 	}
+	if brand := prefixOf(brandOf(c)); brand != policyPrefix {
+		renamePolicies(p.policies, policyPrefix, brand)
+	}
 	var text strings.Builder
 	for i, o := range p.policies {
 		b, err := yaml.Marshal(o.Object)
@@ -563,6 +566,47 @@ func BuildPlan(ws []Workload, c Choices, f Facts) (_ *Plan, err error) {
 	sum := sha256.Sum256(append([]byte(p.YAML), effect...))
 	p.Digest = hex.EncodeToString(sum[:])
 	return p, nil
+}
+
+// renamePolicies gives every policy the default brand's name a new name, and follows the names
+// between them: a binding's policyName, a targetRef, a ServiceEntry. Only the names change; the
+// mark of ours never does.
+func renamePolicies(ps []*unstructured.Unstructured, from, to string) {
+	renames := map[string]string{}
+	for _, o := range ps {
+		if n := o.GetName(); strings.HasPrefix(n, from) {
+			renames[n] = to + strings.TrimPrefix(n, from)
+		}
+	}
+	for _, o := range ps {
+		renameRefs(o.Object, renames)
+	}
+}
+
+// renameRefs replaces, inside one object, every string that is exactly the name of a renamed policy.
+func renameRefs(x any, renames map[string]string) {
+	switch v := x.(type) {
+	case map[string]any:
+		for k, val := range v {
+			if s, ok := val.(string); ok {
+				if n, ok := renames[s]; ok {
+					v[k] = n
+					continue
+				}
+			}
+			renameRefs(val, renames)
+		}
+	case []any:
+		for i, val := range v {
+			if s, ok := val.(string); ok {
+				if n, ok := renames[s]; ok {
+					v[i] = n
+					continue
+				}
+			}
+			renameRefs(val, renames)
+		}
+	}
 }
 
 // Denies reports whether the rule blocks, rather than only reports, in a namespace.
