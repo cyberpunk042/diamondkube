@@ -133,3 +133,33 @@ func TestCompletedRestoreRetainsSuccessOnLeaseReleaseFailure(t *testing.T) {
 		t.Fatalf("missing success warning: %v", v)
 	}
 }
+
+// The HTTP surface exposes inspection but not recovery.
+func TestMutationLeaseReadOnlyEndpoint(t *testing.T) {
+	s := clusterHandler(t)
+	h := s.routes()
+	path := "/api/mutation-lock"
+	want(t, do(t, h, http.MethodGet, path, "", ""), http.StatusUnauthorized)
+	absent := do(t, h, http.MethodGet, path, "", "test-token")
+	want(t, absent, http.StatusOK)
+	if !strings.Contains(absent.Body.String(), `"exists":false`) {
+		t.Fatalf("absent lock: %s", absent.Body)
+	}
+	lease, err := s.cluster.AcquireMutationLease(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := do(t, h, http.MethodGet, path, "", "test-token")
+	want(t, held, http.StatusOK)
+	if !strings.Contains(held.Body.String(), `"exists":true`) || !strings.Contains(held.Body.String(), `"managedByUs":true`) {
+		t.Fatalf("held lock: %s", held.Body)
+	}
+	// No browser route may release an orphaned lock.
+	rec := do(t, h, http.MethodPost, path, "{}", "test-token")
+	if rec.Code >= 200 && rec.Code < 300 {
+		t.Fatalf("recovery request accepted: %s", rec.Body)
+	}
+	if err := lease.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

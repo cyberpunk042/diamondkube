@@ -31,7 +31,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`userns_test.go`](../../internal/guard/userns_test.go) | Which nodes can give a pod users of its own, and which apps can't have them |
 | [`runs_test.go`](../../internal/guard/runs_test.go) | What several looks into one job add up to, and that a changed job is a new one |
 | [`vuln_test.go`](../../internal/guard/vuln_test.go) | Reports of both scanners, the list of exploited holes, the order of urgency, which version comes next, and when a missing scan won't come by itself. It also makes the command that CI installs the scanner with |
-| [`mutation_lease_test.go`](../../internal/guard/mutation_lease_test.go) | Independent clients compete for one simulated Lease; uncertainty, ownership preconditions, cancellation independent clusters, lifecycle errors and exact permission preflight are checked without taking over a lock |
+| [`mutation_lease_test.go`](../../internal/guard/mutation_lease_test.go) | Independent clients compete for one simulated Lease; uncertainty, ownership preconditions, cancellation independent clusters, lifecycle errors and exact permission preflight are checked without taking over a lock ; orphan recovery rejects stale/foreign identities and races, and inspection distinguishes an ambiguous 404 from a named absence |
 | [`gate_test.go`](../../internal/guard/gate_test.go) | On the pretend cluster, a new image waits, is scanned and starts. Only the watcher can let it go, and Undo lets everything go. The list never gets too big for a config map |
 | [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 

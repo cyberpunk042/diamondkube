@@ -91,7 +91,7 @@ func TestExportNamesMissingSavedFile(t *testing.T) {
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
+	commands := []string{"mutation-lock", "check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)
@@ -158,6 +158,21 @@ func TestHelpNamesThePlugin(t *testing.T) {
 		got := help(started)
 		if strings.Contains(got, "\n  diamondkube") || strings.Count(got, "\n  kubectl diamondkube") != strings.Count(usage, "\n  diamondkube") {
 			t.Errorf("%s: %s", started, got)
+		}
+	}
+}
+
+// Destructive recovery options are rejected before contacting the cluster unless complete.
+func TestMutationLockRecoveryNeedsExplicitConfirmation(t *testing.T) {
+	for _, args := range [][]string{
+		{"-recover"},
+		{"-recover", "-context", "one", "-holder", "holder", "-uid", "uid", "-resource-version", "1"},
+		{"-recover", "-holder", "holder", "-uid", "uid", "-resource-version", "1", "-confirm-stopped"},
+		{"-confirm-stopped"},
+		{"-uid", "uid"},
+	} {
+		if err := mutationLock(args); err == nil || !strings.Contains(err.Error(), "recover") {
+			t.Errorf("invalid recovery flags %v: %v", args, err)
 		}
 	}
 }

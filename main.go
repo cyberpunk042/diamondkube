@@ -28,6 +28,7 @@ import (
 
 const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
+  diamondkube mutation-lock  inspect or explicitly recover an orphaned mutation lock
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
@@ -51,6 +52,13 @@ func help(started string) string {
 // main picks the subcommand. Without one, it opens DiamondKube in your browser.
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "mutation-lock" {
+		if err := mutationLock(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube mutation-lock:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "check" {
 		os.Exit(check(args[1:]))
 	}
@@ -116,7 +124,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report, mutation-lock and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -456,6 +464,53 @@ func check(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// mutationLock inspects the reservation without needing a saved setup. Recovery requires
+// a separate deliberate invocation with the exact observed identity and explicit context.
+func mutationLock(args []string) error {
+	f := flag.NewFlagSet("diamondkube mutation-lock", flag.ContinueOnError)
+	kubeconfig := f.String("kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
+	clusterContext := f.String("context", "", "cluster context (required for recovery)")
+	recoverLock := f.Bool("recover", false, "request deletion of an inspected orphaned lock")
+	holder := f.String("holder", "", "exact inspected holder")
+	uid := f.String("uid", "", "exact inspected UID")
+	version := f.String("resource-version", "", "exact inspected resource version")
+	confirmed := f.Bool("confirm-stopped", false, "writer and in-flight requests are stopped, live state reconciled, other writers excluded")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New("unexpected mutation-lock argument")
+	}
+	if *recoverLock {
+		if *clusterContext == "" || *holder == "" || *uid == "" || *version == "" || !*confirmed {
+			return errors.New("recovery requires -context, -holder, -uid, -resource-version and -confirm-stopped")
+		}
+	} else if *holder != "" || *uid != "" || *version != "" || *confirmed {
+		return errors.New("recovery options require -recover")
+	}
+	c, err := guard.Connect(*kubeconfig, *clusterContext)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *recoverLock {
+		if err := c.RecoverMutationLease(ctx, *holder, *uid, *version, *confirmed); err != nil {
+			return err
+		}
+		fmt.Println("Deletion requested for the inspected lock. Inspect again before resuming; no policies were restored.")
+		return nil
+	}
+	info, err := c.InspectMutationLease(ctx)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(info)
 }
 
 // watch checks again and again, and tells people what it finds.

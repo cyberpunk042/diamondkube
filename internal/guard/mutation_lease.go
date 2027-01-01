@@ -58,14 +58,24 @@ func (c *Cluster) InspectMutationLease(ctx context.Context) (*MutationLeaseInfo,
 	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
 	defer cancel()
 	got, err := c.kube.CoordinationV1().Leases(mutationLeaseNamespace).Get(ctx, mutationLeaseName, metav1.GetOptions{})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if apierrors.IsNotFound(err) {
-		return &MutationLeaseInfo{Namespace: mutationLeaseNamespace, Name: mutationLeaseName}, nil
+		// A missing endpoint can also return 404. Only a named Lease NotFound proves absence.
+		var status apierrors.APIStatus
+		if errors.As(err, &status) {
+			d := status.Status().Details
+			if d != nil && d.Name == mutationLeaseName && d.Group == "coordination.k8s.io" && d.Kind == "leases" {
+				return &MutationLeaseInfo{Namespace: mutationLeaseNamespace, Name: mutationLeaseName}, nil
+			}
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("inspect mutation lease %s/%s: %w", mutationLeaseNamespace, mutationLeaseName, err)
 	}
-	if got == nil {
-		return nil, fmt.Errorf("inspect mutation lease %s/%s: empty API response", mutationLeaseNamespace, mutationLeaseName)
+	if got == nil || got.Namespace != mutationLeaseNamespace || got.Name != mutationLeaseName {
+		return nil, fmt.Errorf("inspect mutation lease %s/%s: empty or mismatched API response", mutationLeaseNamespace, mutationLeaseName)
 	}
 	info := &MutationLeaseInfo{
 		Namespace:       got.Namespace,
@@ -91,6 +101,40 @@ func (c *Cluster) InspectMutationLease(ctx context.Context) (*MutationLeaseInfo,
 		info.Age = age.String()
 	}
 	return info, nil
+}
+
+// RecoverMutationLease requests deletion of an explicitly inspected orphaned Lease.
+// Confirmation is the operator's assertion that the writer and in-flight requests have stopped,
+// live state was reconciled, and other writers are excluded. It does not restore policies.
+func (c *Cluster) RecoverMutationLease(ctx context.Context, holder, uid, version string, confirmed bool) error {
+	if !confirmed || holder == "" || uid == "" || version == "" {
+		return errors.New("recovery requires the inspected holder, UID, resource version and explicit stopped-writer confirmation")
+	}
+	if err := c.beginMutation(ctx); err != nil {
+		return err
+	}
+	defer c.mutation.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
+	defer cancel()
+	info, err := c.InspectMutationLease(ctx)
+	if err != nil {
+		return err
+	}
+	if !info.Exists || !info.ManagedByUs || info.Terminating || info.HasExpiry ||
+		info.Holder != holder || info.UID != uid || info.ResourceVersion != version {
+		return errors.New("the inspected lock is no longer an exact, non-expiring, non-terminating DiamondKube Lease; inspect again without deleting anything")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id := types.UID(uid)
+	err = c.kube.CoordinationV1().Leases(mutationLeaseNamespace).Delete(ctx, mutationLeaseName, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &id, ResourceVersion: &version},
+	})
+	if err != nil {
+		return fmt.Errorf("orphan lock deletion was not confirmed; inspect again: %w", err)
+	}
+	return nil
 }
 
 // mutationLeasePermissions checks both the ability to reserve the lock and the ability to
