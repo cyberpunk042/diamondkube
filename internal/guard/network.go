@@ -169,6 +169,8 @@ type Facts struct {
 	Refused []refusedImage
 	// Scanned are the images that were scanned, if new ones have to wait for that.
 	Scanned []scannedImage
+	// The image-list baselines belong to this read, not to the public plan or its digest.
+	refusedBaseline, scannedBaseline imageListBaseline
 	// Exempt are the policies of ours that an exception of Kyverno's is about. Kubernetes knows no such exceptions, so it
 	// would refuse what they let in.
 	Exempt []string
@@ -215,12 +217,12 @@ func (c *Cluster) Facts(ctx context.Context, ws []Workload, ch Choices) (Facts, 
 		}
 	}
 	if ch.refusesExploited() {
-		if f.Refused, err = c.refused(ctx); err != nil {
+		if f.Refused, f.refusedBaseline, err = c.refused(ctx); err != nil {
 			return f, err
 		}
 	}
 	if ch.scansFirst() {
-		if f.Scanned, err = c.scanned(ctx); err != nil {
+		if f.Scanned, f.scannedBaseline, err = c.scanned(ctx); err != nil {
 			return f, err
 		}
 	}

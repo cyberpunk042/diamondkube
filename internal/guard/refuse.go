@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 )
 
@@ -194,19 +195,21 @@ func first(s []string) string {
 	return ""
 }
 
-// refused works out the list for today. It changes nothing.
-func (c *Cluster) refused(ctx context.Context) ([]refusedImage, error) {
-	_, old, err := c.refusedList(ctx)
+// refused works out the list for today and remembers the exact list it read. It changes nothing.
+func (c *Cluster) refused(ctx context.Context) ([]refusedImage, imageListBaseline, error) {
+	// Apply writes the default list, and admission reads it even with branded policy names.
+	m, old, err := c.refusedList(ctx, brandDefault)
 	if err != nil {
-		return nil, err
+		return nil, imageListBaseline{}, err
 	}
+	baseline := listBaseline(refusedListKind, m)
 	s, err := c.scans(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the scanner's reports: %w", err)
+		return nil, imageListBaseline{}, fmt.Errorf("read the scanner's reports: %w", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return refusals(withSeen(old, c.seen), s, time.Now()), nil
+	return refusals(withSeen(old, c.seen), s, time.Now()), baseline, nil
 }
 
 // withSeen adds what the program saw earlier. Otherwise someone who first replaces an image, and then
@@ -247,6 +250,30 @@ func (kind imageListKind) keys() [3]string {
 	return [3]string{refusedKey, reasonsKey, updatedKey}
 }
 
+// imageListBaseline identifies the object from which the plan's list data was derived.
+// exists distinguishes a confirmed absence from an existing list, even if the latter has no data.
+type imageListBaseline struct {
+	namespace string
+	name      string
+	uid       types.UID
+	version   string
+	exists    bool
+}
+
+// listBaseline captures the identity of the default list read during planning, including its absence.
+func listBaseline(kind imageListKind, m *corev1.ConfigMap) imageListBaseline {
+	name := RefusedList
+	if kind == scannedListKind {
+		name = ScannedList
+	}
+	b := imageListBaseline{namespace: WatcherSpace, name: name}
+	if m != nil {
+		b.namespace, b.name = m.Namespace, m.Name
+		b.uid, b.version, b.exists = m.UID, m.ResourceVersion, true
+	}
+	return b
+}
+
 // imageListChange remembers the list before and after a write. A nil after means the write outcome is unconfirmed.
 type imageListChange struct {
 	kind   imageListKind
@@ -255,7 +282,7 @@ type imageListChange struct {
 }
 
 // saveRefused puts the list in the cluster, before the rule that reads it, and returns recovery information.
-func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration) (*imageListChange, error) {
+func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.Duration, baseline imageListBaseline) (*imageListChange, error) {
 	data, err := listData(l, grace, time.Now())
 	if err != nil {
 		return nil, err
@@ -275,7 +302,7 @@ func (c *Cluster) saveRefused(ctx context.Context, l []refusedImage, grace time.
 	if err := c.write(ctx, parts[0]); err != nil {
 		return nil, err
 	}
-	return c.writeImageList(ctx, &wanted, refusedListKind)
+	return c.writeImageList(ctx, &wanted, refusedListKind, baseline)
 }
 
 // ownsImageList checks both ownership and the label the admission policy uses to find the list.
@@ -297,14 +324,24 @@ func copyImageListData(to, from *corev1.ConfigMap, kind imageListKind) {
 	}
 }
 
-// writeImageList uses a resource-version-checked update rather than force-applying over another writer.
-func (c *Cluster) writeImageList(ctx context.Context, wanted *corev1.ConfigMap, kind imageListKind) (*imageListChange, error) {
+// writeImageList verifies the planning baseline, then uses a resource-version-checked write.
+func (c *Cluster) writeImageList(ctx context.Context, wanted *corev1.ConfigMap, kind imageListKind, baseline imageListBaseline) (*imageListChange, error) {
+	stale := fmt.Errorf("%w: the %s-image list %s/%s no longer matches the planning read", ErrChanged, kind.name(), wanted.Namespace, wanted.Name)
+	if baseline.namespace != wanted.Namespace || baseline.name != wanted.Name {
+		return nil, stale
+	}
 	configMaps := c.kube.CoreV1().ConfigMaps(wanted.Namespace)
 	before, err := configMaps.Get(ctx, wanted.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		if baseline.exists {
+			return nil, stale
+		}
 		change := &imageListChange{kind: kind}
 		// Create, rather than apply, so a concurrent creation cannot be overwritten.
 		after, err := configMaps.Create(ctx, wanted, metav1.CreateOptions{FieldManager: managedBy})
+		if apierrors.IsAlreadyExists(err) {
+			return nil, errors.Join(stale, err)
+		}
 		if err == nil {
 			change.after = after
 		}
@@ -313,6 +350,9 @@ func (c *Cluster) writeImageList(ctx context.Context, wanted *corev1.ConfigMap, 
 	if err != nil {
 		return nil, err
 	}
+	if !baseline.exists || baseline.uid != before.UID || baseline.version != before.ResourceVersion {
+		return nil, stale
+	}
 	if !ownsImageList(before, kind) || before.UID == "" || before.ResourceVersion == "" {
 		return nil, fmt.Errorf("the list %s/%s cannot be identified as ours, so it was left alone", wanted.Namespace, wanted.Name)
 	}
@@ -320,6 +360,10 @@ func (c *Cluster) writeImageList(ctx context.Context, wanted *corev1.ConfigMap, 
 	next := before.DeepCopy()
 	copyImageListData(next, wanted, kind)
 	after, err := configMaps.Update(ctx, next, metav1.UpdateOptions{FieldManager: managedBy})
+	if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+		// The server explicitly rejected this write; there is nothing from it to recover.
+		return nil, errors.Join(stale, err)
+	}
 	if err == nil {
 		change.after = after
 	}

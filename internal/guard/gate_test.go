@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http/httptest"
@@ -51,6 +52,18 @@ func report(t *testing.T, c *Cluster, ns, name, server, repository, tag string) 
 			"updateTimestamp": time.Now().UTC().Format(time.RFC3339), "scanner": map[string]any{"name": "Trivy", "version": "0.77.0"},
 			"registry": map[string]any{"server": server}, "artifact": map[string]any{"repository": repository, "tag": tag}, "vulnerabilities": []any{}}}}
 	if _, err := c.dyn.Resource(trivyGVR).Namespace(ns).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// saveEmptyScanned initializes the list for the gate tests using an explicit read baseline.
+func saveEmptyScanned(t *testing.T, c *Cluster, ctx context.Context) {
+	t.Helper()
+	m, _, err := c.scannedList(ctx, brandDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.saveScanned(ctx, nil, listBaseline(scannedListKind, m)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -110,6 +123,26 @@ func TestApplyRecoversBothImageLists(t *testing.T) {
 	}
 	if !maps.Equal(read(ScannedList).Data, scanned.Data) || !maps.Equal(read(RefusedList).Data, refused.Data) {
 		t.Error("failed apply left changed list data behind")
+	}
+
+	// A watcher can write after the planning read and even after Apply has written the first list.
+	// The second write must be rejected, while the first must be recovered.
+	var competing *corev1.ConfigMap
+	_, _, err = c.Apply(ctx, ch, plan(), func(e Event) {
+		if strings.HasPrefix(e.Message, "Wrote the list of refused images.") {
+			next := read(ScannedList)
+			next.Data[scannedKey] += "registry.example.com/concurrent:1\n"
+			competing, err = lists.Update(ctx, next, metav1.UpdateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if !errors.Is(err, ErrChanged) || competing == nil || strings.Contains(err.Error(), "recovery incomplete") {
+		t.Fatalf("stale reapply did not reject the new evidence: %v", err)
+	}
+	if !maps.Equal(read(ScannedList).Data, competing.Data) || !maps.Equal(read(RefusedList).Data, refused.Data) {
+		t.Error("stale reapply overwrote scanner evidence or left the first list changed")
 	}
 }
 
@@ -304,9 +337,7 @@ func TestScanFirst(t *testing.T) {
 	if waits("blind") || !said(Broken, "New images start without a scan") {
 		t.Error("a missing list isn't reported, or stops everything")
 	}
-	if _, err := c.saveScanned(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
+	saveEmptyScanned(t, c, ctx)
 
 	// Undo lets go what still waits, and takes the watcher's right back.
 	start("last", nil, "registry.example.com/last:1")

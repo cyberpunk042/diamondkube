@@ -202,7 +202,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 		applyErr = c.finishImageListChanges(ctx, applyErr, refusedChange, scannedChange)
 	}()
 	if p.Choices.refusesExploited() {
-		refusedChange, err = c.saveRefused(ctx, p.refused, p.Choices.grace())
+		refusedChange, err = c.saveRefused(ctx, p.refused, p.Choices.grace(), facts.refusedBaseline)
 		if err != nil {
 			return nil, nil, fmt.Errorf("write the list of refused images: %w", err)
 		}
@@ -210,7 +210,7 @@ func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emi
 	}
 
 	if p.Choices.scansFirst() {
-		scannedChange, err = c.saveScanned(ctx, p.scanned)
+		scannedChange, err = c.saveScanned(ctx, p.scanned, facts.scannedBaseline)
 		if err != nil {
 			return nil, nil, fmt.Errorf("write the list of scanned images: %w", err)
 		}
