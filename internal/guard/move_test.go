@@ -123,6 +123,7 @@ func TestEveryAnswerMoves(t *testing.T) {
 	full.Images, full.SignedPlaces, full.SignGitHub = ImagesKnown, []string{"ghcr.io/acme/"}, "acme/shop"
 	full.SignFrom, full.Proofs = "refs/heads/main", []string{ProofBuild}
 	full.Sandboxes = []string{"gvisor"}
+	full.Name = "acme-guard"
 	shown := func(c Choices) (s string) {
 		for _, x := range c.levels() {
 			s += x.title + x.value + "\n"
