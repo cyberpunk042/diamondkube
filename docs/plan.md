@@ -6,6 +6,8 @@ The wizard that exists today becomes one of its features.
 
 **Status:** leaps 1 to 12 are built and tested on real clusters, and [the example shop](https://github.com/cyberpunk042/diamondkube-example#zero-trust) reaches zero trust on all eight sides. Two things from this page are missing: skipping a facet, and a test on a managed cloud cluster, which needs an account. [The tools it knows](tools.md) lists what else it doesn't cover.
 
+**Control-plane evolution:** The original requirements and leaps below are preserved. For the mutation/recovery foundation, declarative intent, reconciliation, governance, fleet planning, implementation boundaries and remaining roadmap, see [the security control plane](control-plane.md).
+
 - [What was asked](#what-was-asked)
 - [The diamond](#the-diamond)
 - [Detect and adjust](#detect-and-adjust)
