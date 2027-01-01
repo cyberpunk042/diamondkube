@@ -644,8 +644,8 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 func TestRemoveAllHoldsMutationGuardThroughCleanup(t *testing.T) {
 	t.Parallel()
 	kube := (&leaseTestAPI{}).client(
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: RefusedList}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: ScannedList}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: RefusedList, UID: "refused", ResourceVersion: "1"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: ScannedList, UID: "scanned", ResourceVersion: "1"}},
 	)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		networkGVR: "NetworkPolicyList",

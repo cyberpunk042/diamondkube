@@ -295,8 +295,10 @@ type Mutation struct{ state *mutationState }
 
 // mutationState is shared by copies of a session and cleared before releasing the Lease.
 type mutationState struct {
-	mu      sync.Mutex
-	cluster *Cluster
+	mu           sync.Mutex
+	cluster      *Cluster
+	intent       *mutationJournalReceipt
+	checkpointed bool
 }
 
 // run serializes session operations and rejects calls after the session has expired.
@@ -342,7 +344,7 @@ func (c *Cluster) WithMutationOperation(ctx context.Context, operation string, d
 	completed := false
 	defer func() {
 		state.mu.Lock()
-		state.cluster = nil
+		state.cluster, state.intent = nil, nil
 		state.mu.Unlock()
 		if intent != nil {
 			if _, journalErr := c.finishMutationJournal(ctx, intent, completed); journalErr != nil {
@@ -363,7 +365,7 @@ func (c *Cluster) WithMutationOperation(ctx context.Context, operation string, d
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	state.cluster = c
+	state.cluster, state.intent = c, intent
 	err = do(&Mutation{state: state})
 	completed = err == nil
 	return err
@@ -373,7 +375,9 @@ func (c *Cluster) WithMutationOperation(ctx context.Context, operation string, d
 func (m *Mutation) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (before Snapshot, record *Record, err error) {
 	err = m.run(func(c *Cluster) error {
 		var applyErr error
-		before, record, applyErr = c.apply(ctx, choices, digest, emit)
+		before, record, applyErr = c.apply(ctx, choices, digest, emit, func(ctx context.Context, before Snapshot, lists []imageListBaseline) error {
+			return m.capturePolicyCheckpoint(ctx, c, before, digest, lists)
+		})
 		return applyErr
 	})
 	return
@@ -381,15 +385,55 @@ func (m *Mutation) Apply(ctx context.Context, choices Choices, digest string, em
 
 // Restore restores policies within the already-held mutation session.
 func (m *Mutation) Restore(ctx context.Context, before Snapshot) error {
-	return m.run(func(c *Cluster) error { return c.restore(ctx, before) })
+	return m.run(func(c *Cluster) error {
+		return c.restoreWithCheckpoint(ctx, before, func(ctx context.Context, now Snapshot) error {
+			return m.capturePolicyCheckpoint(ctx, c, now, "", nil)
+		})
+	})
 }
 
 // RemoveAll removes policies and their auxiliary records within the session.
 func (m *Mutation) RemoveAll(ctx context.Context) error {
-	return m.run(func(c *Cluster) error { return c.removeAll(ctx) })
+	return m.run(func(c *Cluster) error {
+		return c.removeAll(ctx, func(ctx context.Context, now Snapshot) error {
+			lists, err := c.removeListBaselines(ctx)
+			if err != nil {
+				return err
+			}
+			return m.capturePolicyCheckpoint(ctx, c, now, "", lists)
+		})
+	})
 }
 
 // PutBack repairs missing policies within the session.
 func (m *Mutation) PutBack(ctx context.Context, v *Review, say func(string)) error {
-	return m.run(func(c *Cluster) error { return c.putBack(ctx, v, say) })
+	return m.run(func(c *Cluster) error {
+		observed, err := c.repairObservations(ctx, v)
+		if err != nil {
+			return err
+		}
+		if err := m.captureCheckpoint(ctx, c, "repair-target-observation", "", observed, nil); err != nil {
+			return err
+		}
+		return c.putBack(ctx, v, say)
+	})
+}
+
+// capturePolicyCheckpoint records the existing managed-policy observation, not a new discovery pass.
+func (m *Mutation) capturePolicyCheckpoint(ctx context.Context, c *Cluster, before Snapshot, plan string, lists []imageListBaseline) error {
+	observed, err := policyObservations(before)
+	if err != nil {
+		return err
+	}
+	return m.captureCheckpoint(ctx, c, "managed-policy-observation", plan, observed, lists)
+}
+
+// captureCheckpoint permits one checkpoint attempt per mutation session, while run holds the
+// session mutex. A retry after an uncertain Create cannot overwrite or adopt the first checkpoint.
+func (m *Mutation) captureCheckpoint(ctx context.Context, c *Cluster, scope, plan string, observed []policyObservation, lists []imageListBaseline) error {
+	if m.state.checkpointed {
+		return errors.New("mutation session already attempted a policy checkpoint; start a new mutation")
+	}
+	m.state.checkpointed = true
+	return c.persistMutationCheckpoint(ctx, m.state.intent, scope, plan, observed, lists)
 }

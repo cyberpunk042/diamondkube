@@ -85,6 +85,7 @@
 //   - apply.go: Apply, Restore, the passage, and the unsafe pods of step 6
 //   - mutation_lease.go: the cluster-wide mutation Lease and protected mutation lifecycle
 //   - mutation_journal.go: immutable mutation intent and outcome storage
+//   - mutation_checkpoint.go: durable before-state policy fingerprints and list identities
 //   - images_proof.go, network_proof.go, mesh_proof.go: real tries, each with a control
 //
 // Afterwards:
