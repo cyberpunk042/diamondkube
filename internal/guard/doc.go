@@ -93,7 +93,7 @@
 //
 // Afterwards:
 //
-//   - record.go, review.go: the saved setup, and the check
+//   - record.go, revision.go, review.go: the saved setup, immutable revision chain, and the check
 //   - watch.go, watcher.go: the check that never sleeps, and putting it into the cluster
 //   - hear.go, denied.go, turned.go: who reports refused connections, and what the watcher says about those and refused pods
 //   - history.go: how the diamond changed over time
