@@ -15,6 +15,7 @@ type ExecuteRequest struct {
 	Approval         *PlanApproval
 	Policy           AuthorizationPolicy
 	PreviousEvidence string
+	EvidenceDir      string
 	Exceptions       []ExceptionEvaluation
 	Apply            func(context.Context, *Mutation) error
 	Verify           func(context.Context) (*ThreeWayReport, *EffectivePosture, error)
@@ -29,10 +30,12 @@ type ExecuteResult struct {
 	PostReport    *ThreeWayReport      `json:"postReport,omitempty"`
 	Posture       *EffectivePosture    `json:"posture,omitempty"`
 	Evidence      *EvidenceBundle      `json:"evidence"`
+	EvidenceEntry *EvidenceEntry       `json:"evidenceEntry,omitempty"`
 }
 
 // ExecuteApprovedPlan gates req.Apply behind AuthorizeRemediation, executes inside
-// WithMutationOperation, optionally verifies convergence, and always seals an EvidenceBundle.
+// WithMutationOperation, links the mutation journal reference, optionally verifies
+// convergence, seals an EvidenceBundle, and appends it when req.EvidenceDir is set.
 func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (*ExecuteResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -51,21 +54,50 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 	if err != nil {
 		return nil, err
 	}
+
+	prevEvidence := req.PreviousEvidence
+	if req.EvidenceDir != "" {
+		existing, err := LoadEvidenceChain(req.EvidenceDir)
+		if err != nil {
+			return nil, fmt.Errorf("load evidence chain: %w", err)
+		}
+		if len(existing) == 0 {
+			if prevEvidence != "" {
+				return nil, errors.New("evidence store is empty but PreviousEvidence was provided")
+			}
+		} else {
+			last := existing[len(existing)-1]
+			if clusterID != last.Cluster {
+				return nil, fmt.Errorf("evidence store belongs to another cluster (%q != %q)", clusterID, last.Cluster)
+			}
+			if prevEvidence == "" {
+				prevEvidence = last.Digest
+			} else if prevEvidence != last.Digest {
+				return nil, errors.New("PreviousEvidence does not match latest entry in evidence store")
+			}
+			if now.Before(last.At) {
+				return nil, errors.New("execution timestamp precedes latest entry in evidence store")
+			}
+		}
+	}
+
 	auth, err := AuthorizeRemediation(req.Plan, clusterID, req.Approval, now, req.Policy)
 	if err != nil {
 		return nil, err
 	}
 	result := &ExecuteResult{Authorization: auth}
+	journalRef := ""
 	seal := func(reconciliation, outcome, level string) error {
 		bundle, sErr := SealEvidence(EvidenceBundle{
 			Cluster:           clusterID,
 			At:                now,
-			PreviousDigest:    req.PreviousEvidence,
+			PreviousDigest:    prevEvidence,
 			IntentDigest:      req.IntentDigest,
 			Reconciliation:    reconciliation,
 			PlanDigest:        req.Plan.Digest,
 			ApprovalDigest:    auth.ApprovalDigest,
 			MutationOutcome:   outcome,
+			JournalRef:        journalRef,
 			VerificationLevel: level,
 			Exceptions:        req.Exceptions,
 		})
@@ -73,6 +105,13 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			return sErr
 		}
 		result.Evidence = bundle
+		if req.EvidenceDir != "" {
+			entry, aErr := AppendEvidence(req.EvidenceDir, bundle)
+			if aErr != nil {
+				return aErr
+			}
+			result.EvidenceEntry = entry
+		}
 		return nil
 	}
 
@@ -97,6 +136,7 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 	}
 
 	if execErr := c.WithMutationOperation(ctx, "apply", func(m *Mutation) error {
+		journalRef = m.JournalRef()
 		return req.Apply(ctx, m)
 	}); execErr != nil {
 		if sErr := seal(ThreeWayUnknownState, "uncertain", AssuranceUnknown); sErr != nil {

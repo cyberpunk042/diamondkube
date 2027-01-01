@@ -301,6 +301,20 @@ type mutationState struct {
 	checkpointed bool
 }
 
+// JournalRef returns the active mutation's "holder/leaseUID" journal identity,
+// or an empty string if the session is inactive or has no confirmed intent.
+func (m *Mutation) JournalRef() string {
+	if m == nil || m.state == nil {
+		return ""
+	}
+	m.state.mu.Lock()
+	defer m.state.mu.Unlock()
+	if m.state.intent == nil || m.state.intent.entry.Holder == "" || m.state.intent.entry.LeaseUID == "" {
+		return ""
+	}
+	return m.state.intent.entry.Holder + "/" + string(m.state.intent.entry.LeaseUID)
+}
+
 // run serializes session operations and rejects calls after the session has expired.
 func (m *Mutation) run(do func(*Cluster) error) error {
 	if m == nil || m.state == nil {
