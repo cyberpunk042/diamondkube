@@ -32,6 +32,67 @@ type MutationLease struct {
 	version string
 }
 
+// MutationLeaseInfo describes the current cluster-wide mutation lock without modifying it.
+// An existing lock's age alone never proves the holder stopped.
+type MutationLeaseInfo struct {
+	Namespace       string     `json:"namespace"`
+	Name            string     `json:"name"`
+	Exists          bool       `json:"exists"`
+	Holder          string     `json:"holder,omitempty"`
+	AcquireTime     *time.Time `json:"acquireTime,omitempty"`
+	Age             string     `json:"age,omitempty"`
+	UID             string     `json:"uid,omitempty"`
+	ResourceVersion string     `json:"resourceVersion,omitempty"`
+	ManagedBy       string     `json:"managedBy,omitempty"`
+	ManagedByUs     bool       `json:"managedByUs"`
+	Terminating     bool       `json:"terminating,omitempty"`
+	HasExpiry       bool       `json:"hasExpiry,omitempty"`
+}
+
+// InspectMutationLease performs a read-only Get of the cluster-wide mutation lock.
+// It never creates, updates, renews or deletes the Lease.
+func (c *Cluster) InspectMutationLease(ctx context.Context) (*MutationLeaseInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
+	defer cancel()
+	got, err := c.kube.CoordinationV1().Leases(mutationLeaseNamespace).Get(ctx, mutationLeaseName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return &MutationLeaseInfo{Namespace: mutationLeaseNamespace, Name: mutationLeaseName}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect mutation lease %s/%s: %w", mutationLeaseNamespace, mutationLeaseName, err)
+	}
+	if got == nil {
+		return nil, fmt.Errorf("inspect mutation lease %s/%s: empty API response", mutationLeaseNamespace, mutationLeaseName)
+	}
+	info := &MutationLeaseInfo{
+		Namespace:       got.Namespace,
+		Name:            got.Name,
+		Exists:          true,
+		UID:             string(got.UID),
+		ResourceVersion: got.ResourceVersion,
+		ManagedBy:       got.Labels[managedByLabel],
+		ManagedByUs:     got.Labels[managedByLabel] == managedBy,
+		Terminating:     got.DeletionTimestamp != nil,
+		HasExpiry:       got.Spec.LeaseDurationSeconds != nil || got.Spec.RenewTime != nil,
+	}
+	if got.Spec.HolderIdentity != nil {
+		info.Holder = *got.Spec.HolderIdentity
+	}
+	if got.Spec.AcquireTime != nil {
+		at := got.Spec.AcquireTime.Time.UTC()
+		info.AcquireTime = &at
+		age := time.Since(at).Round(time.Second)
+		if age < 0 {
+			age = 0
+		}
+		info.Age = age.String()
+	}
+	return info, nil
+}
+
 // mutationLeasePermissions checks both the ability to reserve the lock and the ability to
 // release it. Create cannot be restricted by resource name; Delete can. The review is
 // advisory about current access, not a guarantee that access will remain unchanged.
