@@ -262,7 +262,7 @@ func (c *Cluster) answer(a asked, r *http.Request) (any, int, error) {
 		}
 		if a.Kind == "SelfSubjectAccessReview" { // may I?
 			x := at(o, "spec", "resourceAttributes")
-			set(o, c.may(r.Header.Get("Impersonate-User"), text(x, "verb"), text(x, "group"), text(x, "resource"), text(x, "namespace")), "status", "allowed")
+			set(o, c.may(r.Header.Get("Impersonate-User"), text(x, "verb"), text(x, "group"), text(x, "resource"), text(x, "namespace"), text(x, "name")), "status", "allowed")
 			return o, http.StatusCreated, nil
 		}
 		m := meta(o)

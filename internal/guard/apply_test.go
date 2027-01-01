@@ -620,7 +620,7 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 	if err := <-result; !errors.Is(err, failure) {
 		t.Fatalf("first Restore: %v", err)
 	}
-	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 2 {
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 4 {
 		t.Error("rejected operations reached the cluster")
 	}
 	// Cancellation before acquisition must not touch the API or leave the lock held.
@@ -631,7 +631,7 @@ func TestMutationGuardRejectsOverlappingOperations(t *testing.T) {
 			t.Errorf("%s: got %v, want context.Canceled", call.name, err)
 		}
 	}
-	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 2 {
+	if len(dyn.Actions()) != 1 || len(kube.Actions()) != 4 {
 		t.Error("cancelled operations reached the cluster")
 	}
 	if err := c.beginMutation(t.Context()); err != nil {

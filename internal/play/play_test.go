@@ -44,6 +44,11 @@ func TestDemoCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !slices.ContainsFunc(items, func(i guard.CheckItem) bool {
+		return i.Title == "Mutation lock permissions" && i.Status == "pass"
+	}) {
+		t.Error("the wizard did not confirm mutation lock permissions")
+	}
 	for _, i := range items {
 		if i.Status != "pass" && i.Title != "Policies of an old kind" { // see legacy_test.go
 			t.Errorf("%s: %s: %s", i.Status, i.Title, i.Detail)
