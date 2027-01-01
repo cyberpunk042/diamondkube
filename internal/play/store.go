@@ -40,6 +40,7 @@ var builtIn = func() (out []kind) {
 		"apps/v1 deployments/Deployment statefulsets/StatefulSet daemonsets/DaemonSet replicasets/ReplicaSet",
 		"batch/v1 jobs/Job cronjobs/CronJob",
 		"networking.k8s.io/v1 networkpolicies/NetworkPolicy ingresses/Ingress *ingressclasses/IngressClass",
+		"coordination.k8s.io/v1 leases/Lease",
 		"rbac.authorization.k8s.io/v1 roles/Role rolebindings/RoleBinding *clusterroles/ClusterRole *clusterrolebindings/ClusterRoleBinding",
 		"policy/v1 poddisruptionbudgets/PodDisruptionBudget",
 		"discovery.k8s.io/v1 endpointslices/EndpointSlice",

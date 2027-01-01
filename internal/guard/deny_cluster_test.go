@@ -74,7 +74,7 @@ spec:
 		t.Fatal(err)
 	}
 	_, _, err = c.Apply(ctx, ch, p.Digest, func(Event) {})
-	if err == nil || !strings.Contains(err.Error(), "deny-hidden/hidden stopped working") || !strings.Contains(err.Error(), "Everything was put back") {
+	if err == nil || !strings.Contains(err.Error(), "deny-hidden/hidden stopped working") || !strings.Contains(err.Error(), "Policy rollback completed") {
 		t.Fatalf("it didn't notice the broken app: %v", err)
 	}
 	kubectl(t, "", "rollout", "status", "-n", "deny-hidden", "deployment/hidden", "--timeout=30s")

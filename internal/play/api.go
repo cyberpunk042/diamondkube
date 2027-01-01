@@ -222,6 +222,23 @@ func (c *Cluster) answer(a asked, r *http.Request) (any, int, error) {
 		if a.name == "" {
 			return nil, 0, apierrors.NewMethodNotSupported(gr, "deletecollection")
 		}
+		if a.Kind == "Lease" {
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, 0, err
+			}
+			if len(b) != 0 {
+				opts, err := read(b)
+				if err != nil {
+					return nil, 0, apierrors.NewBadRequest(err.Error())
+				}
+				for _, field := range []string{"uid", "resourceVersion"} {
+					if want := text(opts, "preconditions", field); want != "" && want != text(cur, "metadata", field) {
+						return nil, 0, apierrors.NewConflict(gr, a.name, fmt.Errorf("lease %s precondition failed", field))
+					}
+				}
+			}
+		}
 		if !a.dry {
 			if a.Kind == "Namespace" { // it takes a moment, because everything in it goes first
 				set(cur, stamp(c.now()), "metadata", "deletionTimestamp")

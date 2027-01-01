@@ -48,7 +48,7 @@ The guide: what each file does, and what the package doesn't claim.
 
 The Kubernetes API. `ServeHTTP()` takes a request, `route()` finds what it's about, and `answer()` does it. It knows what DiamondKube and `kubectl` need: lists, changes, four kinds of patches, dry runs, watching, logs, and programs in a pod.
 
-**Good to know:** DiamondKube sends some requests in Kubernetes' own binary form instead of JSON. `read()` understands both.
+**Good to know:** DiamondKube sends some requests in Kubernetes' own binary form instead of JSON. `read()` understands both. The pretend API also reserves Lease names atomically and checks UID and resource-version deletion preconditions so mutation locking runs unchanged in the demo.
 
 ### store.go
 

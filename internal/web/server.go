@@ -707,30 +707,38 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	out, flush := json.NewEncoder(w), http.NewResponseController(w)
 	emit := func(e guard.Event) { _ = out.Encode(e); _ = flush.Flush() }
-	// Otherwise the watcher would raise the alarm about the wizard's own changes.
-	setup, end, err := s.cluster.PauseWatcher(ctx)
-	if err != nil {
-		_ = out.Encode(map[string]any{"done": true, "error": err.Error()})
-		return
-	}
-	before, record, err := s.cluster.Apply(ctx, in.Choices, in.Digest, emit)
-	if err != nil {
-		if stuck := end(nil); stuck != nil {
-			err = errors.Join(err, stuck)
+	err := s.cluster.WithMutation(ctx, func(m *guard.Mutation) error {
+		// Otherwise the watcher would raise the alarm about the wizard's own changes.
+		setup, end, err := s.cluster.PauseWatcher(ctx)
+		if err != nil {
+			return err
 		}
-		_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
-		return
-	}
-	s.before, s.undo, s.record, s.setup = before, true, record, setup
-	s.took = time.Since(started)
-	now, err := record.Bytes()
-	if err == nil {
-		err = end(now)
-	}
+		before, record, err := m.Apply(ctx, in.Choices, in.Digest, emit)
+		if err != nil {
+			return errors.Join(err, end(nil))
+		}
+		s.before, s.undo, s.record, s.setup = before, true, record, setup
+		s.took = time.Since(started)
+		now, err := record.Bytes()
+		if err == nil {
+			err = end(now)
+		} else {
+			err = errors.Join(err, end(nil))
+		}
+		if err != nil {
+			emit(guard.Event{Level: "error", Message: "Your rules are on, but the watcher still has the earlier ones: " + err.Error(), Percent: 100})
+		} else if setup != nil {
+			emit(guard.Event{Level: "ok", Message: "The watcher now compares your cluster with these rules.", Percent: 100})
+		}
+		return nil
+	})
 	if err != nil {
-		emit(guard.Event{Level: "error", Message: "Your rules are on, but the watcher still has the earlier ones: " + err.Error(), Percent: 100})
-	} else if setup != nil {
-		emit(guard.Event{Level: "ok", Message: "The watcher now compares your cluster with these rules.", Percent: 100})
+		var release *guard.MutationReleaseError
+		if !errors.As(err, &release) || !release.Completed {
+			_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
+			return
+		}
+		emit(guard.Event{Level: "error", Message: err.Error(), Percent: 100})
 	}
 	_ = out.Encode(map[string]any{"done": true})
 }
@@ -792,10 +800,7 @@ func (s *Server) watcherTest(r *http.Request) (any, error) {
 // undoLast goes back to the rules that were there before the last change, if this program made one. The
 // watcher pauses meanwhile, so that it doesn't report the old rules as missing protection.
 func (s *Server) undoLast(r *http.Request) (any, error) {
-	return s.restore(r, func(ctx context.Context) error {
-		if !s.undo {
-			return errors.New("there is nothing to undo since the wizard started")
-		}
+	return s.restore(r, true, func(ctx context.Context, m *guard.Mutation) error {
 		if err := s.cluster.CanRestore(ctx, s.before); err != nil {
 			return err
 		}
@@ -803,7 +808,7 @@ func (s *Server) undoLast(r *http.Request) (any, error) {
 		if err != nil {
 			return err
 		}
-		if err := s.cluster.Restore(ctx, s.before); err != nil {
+		if err := m.Restore(ctx, s.before); err != nil {
 			return errors.Join(err, end(nil))
 		}
 		return end(s.setup)
@@ -812,7 +817,7 @@ func (s *Server) undoLast(r *http.Request) (any, error) {
 
 // remove takes out every policy, and our programs with them. What was learned stays, as that took days.
 func (s *Server) remove(r *http.Request) (any, error) {
-	return s.restore(r, func(ctx context.Context) error {
+	return s.restore(r, false, func(ctx context.Context, m *guard.Mutation) error {
 		if err := s.cluster.CanRestore(ctx, nil); err != nil {
 			return err
 		}
@@ -822,23 +827,33 @@ func (s *Server) remove(r *http.Request) (any, error) {
 		if err := s.cluster.StopLearning(ctx, false); err != nil {
 			return err
 		}
-		return s.cluster.RemoveAll(ctx)
+		return m.RemoveAll(ctx)
 	})
 }
 
 // restore does one step backwards, one at a time. It finishes even if you close the page halfway.
-func (s *Server) restore(r *http.Request, do func(context.Context) error) (any, error) {
+func (s *Server) restore(r *http.Request, requireUndo bool, do func(context.Context, *guard.Mutation) error) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change is still running")
 	}
 	defer s.mu.Unlock()
+	if requireUndo && !s.undo {
+		return nil, errors.New("there is nothing to undo since the wizard started")
+	}
 	// Undoing a change takes about as long as making it, so give it at least double that, up to apply's own ceiling.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.undoLimit())
 	defer cancel()
-	if err := do(ctx); err != nil {
-		return nil, err
+	err := s.cluster.WithMutation(ctx, func(m *guard.Mutation) error { return do(ctx, m) })
+	if err != nil {
+		var release *guard.MutationReleaseError
+		if !errors.As(err, &release) || !release.Completed {
+			return nil, err
+		}
 	}
 	s.before, s.undo, s.record, s.setup = nil, false, nil, nil
+	if err != nil {
+		return map[string]any{"ok": true, "warning": err.Error()}, nil
+	}
 	return map[string]bool{"ok": true}, nil
 }
 

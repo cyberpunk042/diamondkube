@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -90,4 +91,97 @@ func (l *MutationLease) Release(ctx context.Context) error {
 			mutationLeaseNamespace, mutationLeaseName, l.holder, err)
 	}
 	return nil
+}
+
+// MutationReleaseError distinguishes an unsuccessful lock release from the operation itself.
+// Completed means the operation callback returned successfully.
+type MutationReleaseError struct {
+	Completed bool
+	Err       error
+}
+
+// Error describes whether the operation completed before the release failure.
+func (e *MutationReleaseError) Error() string {
+	if e.Completed {
+		return "mutation completed, but lease release failed: " + e.Err.Error()
+	}
+	return "lease release failed after unsuccessful mutation: " + e.Err.Error()
+}
+
+// Unwrap preserves the original API error for errors.Is and errors.As.
+func (e *MutationReleaseError) Unwrap() error { return e.Err }
+
+// Mutation permits protected operations only during a WithMutation callback.
+type Mutation struct{ state *mutationState }
+
+// mutationState is shared by copies of a session and cleared before releasing the Lease.
+type mutationState struct {
+	mu      sync.Mutex
+	cluster *Cluster
+}
+
+// run serializes session operations and rejects calls after the session has expired.
+func (m *Mutation) run(do func(*Cluster) error) error {
+	if m == nil || m.state == nil {
+		return errors.New("mutation session is not active")
+	}
+	if !m.state.mu.TryLock() {
+		return ErrBusy
+	}
+	defer m.state.mu.Unlock()
+	if m.state.cluster == nil {
+		return errors.New("mutation session is not active")
+	}
+	return do(m.state.cluster)
+}
+
+// WithMutation holds both mutation guards across preparation, policy changes, recovery
+// and finalization. The callback must finish all its work before returning.
+func (c *Cluster) WithMutation(ctx context.Context, do func(*Mutation) error) (err error) {
+	if err = c.beginMutation(ctx); err != nil {
+		return err
+	}
+	defer c.mutation.Unlock()
+	lease, err := c.AcquireMutationLease(ctx)
+	if err != nil {
+		return err
+	}
+	state := &mutationState{cluster: c}
+	completed := false
+	defer func() {
+		state.mu.Lock()
+		state.cluster = nil
+		state.mu.Unlock()
+		if releaseErr := lease.Release(ctx); releaseErr != nil {
+			err = errors.Join(err, &MutationReleaseError{Completed: completed, Err: releaseErr})
+		}
+	}()
+	err = do(&Mutation{state: state})
+	completed = err == nil
+	return err
+}
+
+// Apply changes policies within the already-held mutation session.
+func (m *Mutation) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (before Snapshot, record *Record, err error) {
+	err = m.run(func(c *Cluster) error {
+		var applyErr error
+		before, record, applyErr = c.apply(ctx, choices, digest, emit)
+		return applyErr
+	})
+	return
+}
+
+// Restore restores policies within the already-held mutation session.
+func (m *Mutation) Restore(ctx context.Context, before Snapshot) error {
+	return m.run(func(c *Cluster) error { return c.restore(ctx, before) })
+}
+
+// RemoveAll removes policies and their auxiliary records within the session.
+func (m *Mutation) RemoveAll(ctx context.Context) error {
+	return m.run(func(c *Cluster) error { return c.removeAll(ctx) })
+}
+
+// PutBack repairs missing policies within the session.
+func (m *Mutation) PutBack(ctx context.Context, v *Review, say func(string)) error {
+	return m.run(func(c *Cluster) error { return c.putBack(ctx, v, say) })
 }
