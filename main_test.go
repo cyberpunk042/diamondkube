@@ -91,7 +91,7 @@ func TestExportNamesMissingSavedFile(t *testing.T) {
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"mutation-lock", "check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
+	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)
@@ -203,6 +203,24 @@ func TestMutationLockResolveFlags(t *testing.T) {
 	} {
 		if err := mutationLock(args); err == nil || !strings.Contains(err.Error(), "resolve") {
 			t.Errorf("invalid resolution flags %v: %v", args, err)
+		}
+	}
+}
+
+func TestMutationJournalFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"-context", "one", "-retain-days", "0"},
+		{"-context", "one", "-retain-days", "3651"},
+		{"-context", "one", "-archive", "-prune"},
+		{"-context", "one", "-archive"},
+		{"-context", "one", "-holder", "holder"},
+		{"-context", "one", "-prune", "-holder", "holder", "-uid", "uid"},
+		{"-context", "one", "-prune", "-holder", "holder", "-uid", "uid", "-archive-file", "saved.json"},
+		{"-context", "one", "-confirm-archived"},
+	} {
+		if err := mutationJournal(args); err == nil {
+			t.Errorf("invalid journal flags accepted: %v", args)
 		}
 	}
 }

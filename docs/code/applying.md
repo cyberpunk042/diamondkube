@@ -88,7 +88,7 @@ The journal stores lifecycle evidence as part of every protected mutation, befor
 
 **Lifecycle:** `mutationJournalPermissions()` reviews exact-name Lease get and namespace-scoped ConfigMap create and get before acquiring the lock. A missing or unconfirmed intent stops the callback; the exact Lease can be released because no callback ran. After a callback starts, its result must be recorded before requesting Lease deletion, including an uncertain result after a returned error or panic. If recording fails, the local guard is unlocked but no Lease release is attempted. The UI keeps a completed policy result and reports the journal failure separately. Watcher finalization failures result in uncertain evidence rather than a successful callback record.
 
-**Permissions and retention:** Journal names depend on the acquired Lease UID; the writer needs namespace-scoped `create` and `get` for ConfigMaps in `kube-system`, but no list, patch, update or delete permission for journal records. No grants are installed. Two lifecycle objects and one policy checkpoint are kept per operation (or fewer if startup, policy preparation or finalization failed), plus an immutable resolution if the operator explicitly resolves it; no automatic retention or garbage collection runs. Administrators should archive reconciled completed records according to their cluster's retention policy, and leave unresolved or unconfirmed evidence intact. The lifecycle journal and policy checkpoint do not authorize automated replay or bypass the manual orphan-recovery procedure.
+**Permissions and retention:** Journal names depend on the acquired Lease UID; the writer needs namespace-scoped `create` and `get` for ConfigMaps in `kube-system`, but no list, patch, update or delete permission for journal records. No grants are installed. Two lifecycle objects and one policy checkpoint are kept per operation (or fewer if startup, policy preparation or finalization failed), plus an immutable resolution if the operator explicitly resolves it; no automatic retention or garbage collection runs; explicit guarded pruning is available. Administrators may use the explicit archive and prune workflow below according to their retention policy; unresolved and unconfirmed evidence is protected. The lifecycle journal and policy checkpoint do not authorize automated replay or bypass the manual orphan-recovery procedure.
 
 ### mutation_checkpoint.go
 
@@ -146,6 +146,35 @@ diamondkube mutation-lock -context my-cluster -resolve \
 - The immutable `-resolution` ConfigMap records the operator's stopped-and-reconciled attestation, evidence digest, journal identities, observed outcome, and timestamp. The record does not claim the human's identity or that deletion succeeded. Kubernetes audit logs, if configured, identify the API caller.
 - Journal identities are rechecked before and after appending the resolution, then the Lease is rechecked and deleted once with UID and resource-version preconditions. An unconfirmed Create never permits deletion; a failed or unconfirmed Delete retains the attestation. No automatic retry or adoption of an existing resolution occurs. Reconcile and inspect again; manual recovery remains a separate fallback for older, incomplete or already-attested operations, with all original independent confirmation requirements.
 - The command uses existing journal ConfigMap create/get and named Lease get/delete permissions plus reconciliation policy and list read access; it installs no grants and never writes policies or replays a mutation. The resolution remains discoverable via `-reconcile` after Lease deletion. Reconciliation and resolution are bounded sequential observations, not fencing against outside writers.
+
+
+
+### mutation_retention.go
+
+[`internal/guard/mutation_retention.go`](../../internal/guard/mutation_retention.go)
+
+Historical evidence is retained indefinitely unless an operator explicitly archives and prunes one operation. No background collector runs. The default minimum age is 30 days; an operator may choose 1–3650 days, according to the cluster's retention policy.
+
+```bash
+# Read-only discovery and classification
+diamondkube mutation-journal -context my-cluster -retain-days 30
+
+# Export validated exact record JSON and server identities. Keep this file securely.
+diamondkube mutation-journal -context my-cluster -archive \
+  -holder 'HOLDER' -uid 'LEASE_UID' > mutation-archive.json
+
+# After verifying the archive is safely stored and reviewing the inventory:
+diamondkube mutation-journal -context my-cluster -prune \
+  -holder 'HOLDER' -uid 'LEASE_UID' -retain-days 30 \
+  -archive-file mutation-archive.json -confirm-archived
+```
+
+- `ListMutationJournal()` reads labeled ConfigMaps in `kube-system` (including unknown journal versions), groups deterministic names, validates links and reports completed, resolved, active, unresolved, incomplete or invalid states. Unknown names and slots are never cleanup candidates. A list is an observation, not a deletion authorization.
+- `ArchiveMutationJournal()` independently confirms the selected operation's exact named slots, matches them to the list, and exports validated raw journal JSON, name, UID, resource version and server creation timestamp. The archive SHA-256 covers these deterministic contents, not the current age or Lease. Unresolved but valid records may be archived; invalid or orphaned records without an intent require independent manual preservation. The archive contains operational metadata, not full manifests; treat it as sensitive.
+- `PruneMutationJournal()` requires the saved archive file (digest verified against fresh live evidence), an explicit cluster/holder/UID, confirmation, the retention threshold, and absence of **any** mutation Lease. Only a completed outcome with a linked checkpoint, or an explicit resolution matching the recorded outcome and checkpoint, is eligible. All recorded event and server creation times must meet the age threshold; absent server timestamps, finalizers, owner references, invalid or incomplete evidence and unknown slots block cleanup. Completed means callback success, not proof of protection; a resolution is an operator attestation, not proof of deletion.
+- The operator must grant journal ConfigMap list/get for inspection and archive; prune additionally needs delete permission for the selected journal ConfigMaps. No new grants are installed and no permission is added to normal mutation or watcher identities. The command uses named get access to the mutation Lease, never Lease write access.
+- Prune checks absence of a Lease before each individual Delete, uses exact UID and resource-version preconditions and orphan propagation, and confirms named absence before continuing. Resolution/result/checkpoint are removed before intent. This is not transactional: a failure, terminating object, changed identity, new Lease or uncertain response stops immediately and may leave a partially pruned group protected by its remaining evidence. Do not blindly retry; inspect and preserve the saved archive and remaining records. Nothing is automatically replayed or removed in bulk.
+- Archive digest validation proves the selected contents match, not backup availability or authenticity. Store the archive independently before confirming cleanup. The command does not create or modify policies, acquire a Lease, or recover an orphaned lock.
 
 
 ### network_proof.go

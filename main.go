@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -29,6 +30,7 @@ import (
 const usage = `Usage:
   diamondkube          open the assistant, with your diamond and the wizard
   diamondkube mutation-lock  inspect, reconcile, resolve, or explicitly recover a mutation lock
+  diamondkube mutation-journal  inspect, archive or explicitly prune historical mutation evidence
   diamondkube check    see whether the cluster is still protected the way you saved it
   diamondkube export   write your saved setup as files for an infrastructure repository
   diamondkube watch    keep checking, and tell you by Slack or email
@@ -52,6 +54,13 @@ func help(started string) string {
 // main picks the subcommand. Without one, it opens DiamondKube in your browser.
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "mutation-journal" {
+		if err := mutationJournal(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube mutation-journal:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "mutation-lock" {
 		if err := mutationLock(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube mutation-lock:", err)
@@ -124,7 +133,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report, mutation-lock and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report, mutation-lock, mutation-journal and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -464,6 +473,101 @@ func check(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// loadMutationArchive reads a bounded local archive file. Its digest and exact live
+// identities are verified by PruneMutationJournal before any deletion.
+func loadMutationArchive(path string) (*guard.MutationJournalArchive, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	const maxArchive = 4 * 1024 * 1024
+	b, err := io.ReadAll(io.LimitReader(f, maxArchive+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxArchive {
+		return nil, errors.New("mutation journal archive exceeds size limit")
+	}
+	var a guard.MutationJournalArchive
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// mutationJournal lists or archives read-only evidence. Pruning is a separate explicit
+// single-operation action with a saved archive, retention window and confirmation.
+func mutationJournal(args []string) error {
+	f := flag.NewFlagSet("diamondkube mutation-journal", flag.ContinueOnError)
+	kubeconfig := f.String("kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
+	clusterContext := f.String("context", "", "explicit cluster context")
+	archive := f.Bool("archive", false, "export a selected operation's validated journal to stdout")
+	prune := f.Bool("prune", false, "prune a selected old terminal operation")
+	holder := f.String("holder", "", "exact operation holder")
+	uid := f.String("uid", "", "exact operation Lease UID")
+	days := f.Int("retain-days", 30, "minimum retention in days (1–3650)")
+	archiveFile := f.String("archive-file", "", "saved archive file (required for pruning)")
+	confirmed := f.Bool("confirm-archived", false, "archive was safely saved and cleanup is intended")
+	if err := f.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if f.NArg() != 0 || *clusterContext == "" || *days < 1 || *days > 3650 {
+		return errors.New("mutation-journal requires -context and retention of 1–3650 days")
+	}
+	if *archive && *prune {
+		return errors.New("-archive and -prune are mutually exclusive")
+	}
+	if (*archive || *prune) && (*holder == "" || *uid == "") {
+		return errors.New("-archive and -prune require -holder and -uid")
+	}
+	if !*archive && !*prune && (*holder != "" || *uid != "") {
+		return errors.New("operation identity requires -archive or -prune")
+	}
+	if *prune && (*archiveFile == "" || !*confirmed) {
+		return errors.New("-prune requires -archive-file and -confirm-archived")
+	}
+	if !*prune && (*archiveFile != "" || *confirmed) {
+		return errors.New("-archive-file and -confirm-archived require -prune")
+	}
+	var saved *guard.MutationJournalArchive
+	if *prune {
+		var err error
+		saved, err = loadMutationArchive(*archiveFile)
+		if err != nil {
+			return fmt.Errorf("read saved archive: %w", err)
+		}
+	}
+	c, err := guard.Connect(*kubeconfig, *clusterContext)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *prune {
+		if err := c.PruneMutationJournal(ctx, *holder, *uid, *days, saved, *confirmed); err != nil {
+			return err
+		}
+		fmt.Println("Archived mutation journal removed. No Lease or policy was changed.")
+		return nil
+	}
+	if *archive {
+		a, err := c.ArchiveMutationJournal(ctx, *holder, *uid)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(a)
+	}
+	r, err := c.ListMutationJournal(ctx, *days)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(r)
 }
 
 // mutationLock inspects the reservation without needing a saved setup. Recovery requires
