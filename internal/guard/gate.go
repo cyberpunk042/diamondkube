@@ -166,8 +166,12 @@ func scannedData(l []scannedImage, now time.Time) (map[string]string, error) {
 }
 
 // scannedList reads the config map. It returns nil if there is none.
-func (c *Cluster) scannedList(ctx context.Context) (*corev1.ConfigMap, []scannedImage, error) {
-	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, ScannedList, metav1.GetOptions{})
+func (c *Cluster) scannedList(ctx context.Context, brand ...string) (*corev1.ConfigMap, []scannedImage, error) {
+	ns, name := WatcherSpace, ScannedList
+	if b := cmp.Or(first(brand), c.brandName()); b != brandDefault {
+		ns, name = b, b+"-scanned"
+	}
+	m, err := c.kube.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil, nil
 	}
@@ -177,7 +181,7 @@ func (c *Cluster) scannedList(ctx context.Context) (*corev1.ConfigMap, []scanned
 	var l []scannedImage
 	if s := m.Data[imagesKey]; s != "" {
 		if err := json.Unmarshal([]byte(s), &l); err != nil {
-			return nil, nil, fmt.Errorf("the list of scanned images is damaged. Delete the config map %s in %s, and run the wizard again: %w", ScannedList, WatcherSpace, err)
+			return nil, nil, fmt.Errorf("the list of scanned images is damaged. Delete the config map %s in %s, and run the wizard again: %w", name, ns, err)
 		}
 	}
 	return m, l, nil
@@ -197,8 +201,8 @@ func (c *Cluster) scanned(ctx context.Context) ([]scannedImage, error) {
 }
 
 // gateParts returns the namespace, the list, and the watcher's right to let pods start.
-func gateParts() ([]*unstructured.Unstructured, error) {
-	all, err := watcherParts("", "", WatcherWish{})
+func gateParts(brand ...string) ([]*unstructured.Unstructured, error) {
+	all, err := watcherParts("", "", WatcherWish{}, brand...)
 	if err != nil {
 		return nil, err
 	}
@@ -211,14 +215,17 @@ func gateParts() ([]*unstructured.Unstructured, error) {
 		} else if err != nil {
 			return nil, err
 		}
+		if len(brand) > 0 && brand[0] != "" && brand[0] != brandDefault {
+			renameBrand(o, brandDefault, brand[0])
+		}
 		mark(o)
 		out = append(out, o)
 	}
 }
 
 // gateFile is the same as YAML, for the export. The list is empty there: the watcher fills it, and until then nothing waits.
-func gateFile() (string, error) {
-	parts, err := gateParts()
+func gateFile(brand ...string) (string, error) {
+	parts, err := gateParts(brand...)
 	if err != nil {
 		return "", err
 	}

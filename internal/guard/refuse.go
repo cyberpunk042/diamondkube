@@ -259,10 +259,10 @@ func (c *Cluster) ownSpace(ctx context.Context) error {
 }
 
 // refusedListParts returns the namespace and the config map of the list, without its lines.
-func refusedListParts() (out []*unstructured.Unstructured, err error) {
-	parts, err := watcherParts("", "", WatcherWish{})
+func refusedListParts(brand ...string) (out []*unstructured.Unstructured, err error) {
+	parts, err := watcherParts("", "", WatcherWish{}, brand...)
 	for _, o := range parts {
-		if o.GetKind() == "Namespace" || o.GetName() == RefusedList {
+		if o.GetKind() == "Namespace" || strings.HasSuffix(o.GetName(), "-exploited") {
 			out = append(out, o)
 		}
 	}
@@ -270,8 +270,8 @@ func refusedListParts() (out []*unstructured.Unstructured, err error) {
 }
 
 // refusedListFile is the list as YAML for the export. It's empty there: the watcher fills it.
-func refusedListFile() (string, error) {
-	parts, err := refusedListParts()
+func refusedListFile(brand ...string) (string, error) {
+	parts, err := refusedListParts(brand...)
 	if err != nil {
 		return "", err
 	}
