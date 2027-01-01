@@ -662,7 +662,7 @@ func (s *Server) propose(r *http.Request) (any, error) {
 	return s.cluster.ProposeSetup(r.Context(), record, in.Repository, in.Folder, filepath.Join(filepath.Dir(s.file), FixesFolder), s.fixes, in.Digest)
 }
 
-// save writes what was applied to the file, for the check later.
+// save writes what was applied to the file and appends an immutable revision alongside it.
 func (s *Server) save(*http.Request) (any, error) {
 	if !s.mu.TryLock() {
 		return nil, errors.New("another change is still running")
@@ -674,7 +674,11 @@ func (s *Server) save(*http.Request) (any, error) {
 	if err := s.record.Save(s.file); err != nil {
 		return nil, err
 	}
-	return map[string]string{"path": s.file}, nil
+	rev, err := guard.SaveRevision(guard.RevisionsNextTo(s.file), s.record, "saved from wizard")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"path": s.file, "revision": rev.Seq, "digest": rev.Digest}, nil
 }
 
 // export writes the saved setup as files, or only says what it would write.

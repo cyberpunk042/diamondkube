@@ -1,11 +1,19 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 // revisionRecord builds a minimal valid Record for revision-store tests.
@@ -212,5 +220,51 @@ func TestDiffRevisions(t *testing.T) {
 	other := &Revision{Cluster: "cluster-b", Record: revisionRecord("cluster-b", policyPrefix+"x")}
 	if _, err := DiffRevisions(a, other); err == nil || !strings.Contains(err.Error(), "different clusters") {
 		t.Fatalf("expected cross-cluster rejection, got %v", err)
+	}
+}
+
+func TestRestoreRevisionChecksClusterAndRestores(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	saved, err := SaveRevision(dir, revisionRecord("cluster-a", policyPrefix+"deny"), "baseline")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := (&Cluster{}).RestoreRevision(cancelled, dir, saved.Seq); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+
+	wrongKube := kubefake.NewClientset(&corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "cluster-b"},
+	})
+	if _, err := (&Cluster{kube: wrongKube}).RestoreRevision(t.Context(), dir, saved.Seq); err == nil || !strings.Contains(err.Error(), "another cluster") {
+		t.Fatalf("expected wrong cluster rejection, got %v", err)
+	}
+
+	// Matching cluster executes Restore through the full Lease + journaled lifecycle.
+	kube := (&leaseTestAPI{}).client(&corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "cluster-a"},
+	})
+	kube.Resources = []*metav1.APIResourceList{{
+		GroupVersion: networkGVR.GroupVersion().String(),
+		APIResources: []metav1.APIResource{{Name: networkGVR.Resource}},
+	}}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		networkGVR: "NetworkPolicyList",
+	})
+	c := &Cluster{kube: kube, dyn: dyn}
+	rev, err := c.RestoreRevision(t.Context(), dir, saved.Seq)
+	if err != nil {
+		t.Fatalf("RestoreRevision failed: %v", err)
+	}
+	if rev.Digest != saved.Digest {
+		t.Fatalf("restored wrong digest: %s vs %s", rev.Digest, saved.Digest)
+	}
+	got, err := dyn.Resource(networkGVR).Namespace("shop").Get(t.Context(), policyPrefix+"deny", metav1.GetOptions{})
+	if err != nil || got == nil {
+		t.Fatalf("expected restored policy in shop, got %v err=%v", got, err)
 	}
 }

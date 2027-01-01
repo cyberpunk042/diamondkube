@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyberpunk042/diamondkube/internal/guard"
 )
 
 // testHandler builds the real routes on a Server whose cluster is nil. The
@@ -157,6 +159,29 @@ func TestSaveWhileAnotherChangeRunsSaysSo(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "another change") {
 		t.Errorf("body does not say another change is running: %s", rec.Body.String())
+	}
+}
+
+func TestSaveAppendsImmutableRevision(t *testing.T) {
+	s := testHandler(t)
+	s.file = filepath.Join(t.TempDir(), "diamondkube.yaml")
+	s.record = &guard.Record{
+		Version:  1,
+		Cluster:  "cluster-one",
+		Answers:  guard.Choices{Profile: guard.Dev, Strictness: guard.Enforce, Runtime: "Off", Network: "Off", Images: "Off"},
+		Places:   []string{},
+		Policies: []map[string]any{},
+	}
+	rec := do(t, s.routes(), http.MethodPost, "/api/save", "", "test-token")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"revision":1`) || !strings.Contains(rec.Body.String(), `"digest":"`) {
+		t.Fatalf("missing revision metadata in response: %s", rec.Body.String())
+	}
+	list, err := guard.ListRevisions(guard.RevisionsNextTo(s.file))
+	if err != nil || len(list) != 1 || list[0].Seq != 1 || list[0].Note != "saved from wizard" {
+		t.Fatalf("unexpected revision store: %+v err=%v", list, err)
 	}
 }
 
