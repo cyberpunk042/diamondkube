@@ -231,7 +231,7 @@ Compares the cluster with that file, and finds what's missing or weaker. This is
 
 [`internal/guard/revision.go`](../../internal/guard/revision.go)
 
-Stores an append-only chain of immutable `Record` revisions alongside `diamondkube.yaml` (`diamondkube-revisions/`). `SaveRevision()` validates the record strictly, links each entry to its predecessor by SHA-256 digest, refuses to mix clusters or overwrite existing files, and writes atomically with owner-only permissions. `ListRevisions()` and `LoadRevision()` read through `os.Root`, refuse symlinks and unexpected files, and verify every digest, filename, and chain link.
+Stores an append-only chain of immutable `Record` revisions alongside `diamondkube.yaml` (`diamondkube-revisions/`). `SaveRevision()` validates the record strictly, links each entry to its predecessor by SHA-256 digest, refuses to mix clusters or overwrite existing files, and writes atomically with owner-only permissions. `ListRevisions()` and `LoadRevision()` read through `os.Root`, refuse symlinks and unexpected files, and verify every digest, filename, and chain link. `DiffRevisions()` compares answers via `Compare()` and policy contents via `policyContentDigest()` fingerprints.
 
 ### export.go
 

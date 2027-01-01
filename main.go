@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +38,7 @@ const usage = `Usage:
   diamondkube learn    listen to which apps really connect to each other
   diamondkube clusters see all your clusters side by side, the weakest first
   diamondkube compare  see where two saved setups differ
+  diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -98,6 +100,9 @@ func main() {
 	if len(args) > 0 && args[0] == "compare" {
 		os.Exit(compare(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "revisions" {
+		os.Exit(revisions(args[1:]))
+	}
 	if len(args) > 0 && args[0] == "report" {
 		if err := report(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
@@ -133,7 +138,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, report, mutation-lock, mutation-journal and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, report, mutation-lock, mutation-journal and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -294,6 +299,110 @@ func compare(args []string) int {
 	}
 	if len(l) > 0 {
 		return 1
+	}
+	return 0
+}
+
+// revisions lists, inspects or diffs immutable revisions from the local revision store.
+// Exit codes match compare: 0 when identical/ok, 1 when a diff exists, 2 on error.
+func revisions(args []string) int {
+	f := flag.NewFlagSet("diamondkube revisions", flag.ContinueOnError)
+	file := f.String("file", "diamondkube.yaml", "the file with your saved setup (used to locate diamondkube-revisions)")
+	dir := f.String("dir", "", "explicit revision store directory (default: diamondkube-revisions next to -file)")
+	show := f.Int("show", 0, "show the full revision with this sequence number")
+	diffSpec := f.String("diff", "", "compare two revisions as FROM:TO")
+	asJSON := f.Bool("json", false, "write JSON")
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "diamondkube revisions:", err)
+		return 2
+	}
+	if err := f.Parse(args); err != nil {
+		return 2
+	}
+	if f.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
+	}
+	if *show > 0 && *diffSpec != "" {
+		return fail(errors.New("use either -show or -diff, not both"))
+	}
+	store := *dir
+	if store == "" {
+		store = guard.RevisionsNextTo(*file)
+	}
+	writeJSON := func(v any) int {
+		e := json.NewEncoder(os.Stdout)
+		e.SetIndent("", "  ")
+		if err := e.Encode(v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	if *show > 0 {
+		rev, err := guard.LoadRevision(store, *show)
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			return writeJSON(rev)
+		}
+		fmt.Printf("Revision %d (%s)\n  Cluster: %s\n  Digest:  %s\n  Parent:  %s\n  Note:    %s\n  Policies: %d\n",
+			rev.Seq, rev.At.Format(time.RFC3339), rev.Cluster, rev.Digest, rev.ParentDigest, rev.Note, len(rev.Record.Policies))
+		return 0
+	}
+	if *diffSpec != "" {
+		fromRaw, toRaw, ok := strings.Cut(*diffSpec, ":")
+		if !ok {
+			return fail(fmt.Errorf("invalid -diff %q: use FROM:TO", *diffSpec))
+		}
+		fromSeq, err1 := strconv.Atoi(fromRaw)
+		toSeq, err2 := strconv.Atoi(toRaw)
+		if err1 != nil || err2 != nil || fromSeq < 1 || toSeq < 1 {
+			return fail(fmt.Errorf("invalid -diff %q: sequence numbers must be positive integers", *diffSpec))
+		}
+		a, err := guard.LoadRevision(store, fromSeq)
+		if err != nil {
+			return fail(err)
+		}
+		b, err := guard.LoadRevision(store, toSeq)
+		if err != nil {
+			return fail(err)
+		}
+		diff, err := guard.DiffRevisions(a, b)
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			if code := writeJSON(diff); code != 0 {
+				return code
+			}
+		} else {
+			fmt.Print(diff.Text())
+		}
+		if !diff.Empty() {
+			return 1
+		}
+		return 0
+	}
+	list, err := guard.ListRevisions(store)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		if list == nil {
+			list = []guard.RevisionSummary{}
+		}
+		return writeJSON(list)
+	}
+	if len(list) == 0 {
+		fmt.Println("No revisions saved.")
+		return 0
+	}
+	for _, s := range list {
+		note := ""
+		if s.Note != "" {
+			note = "  " + s.Note
+		}
+		fmt.Printf("#%-4d %s  %s  (%d policies)%s\n", s.Seq, s.At.Format(time.RFC3339), s.Digest[:12], s.Policies, note)
 	}
 	return 0
 }

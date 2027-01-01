@@ -150,3 +150,67 @@ func TestRevisionStoreRejectsInvalidState(t *testing.T) {
 		}
 	})
 }
+
+func TestDiffRevisions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r1 := revisionRecord("cluster-a", policyPrefix+"deny")
+	r1.Policies = append(r1.Policies, map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata": map[string]any{
+			"name":      policyPrefix + "keep",
+			"namespace": "shop",
+			"labels":    map[string]any{managedByLabel: managedBy},
+		},
+		"spec": map[string]any{"podSelector": map[string]any{}},
+	})
+	if _, err := SaveRevision(dir, r1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	r2 := revisionRecord("cluster-a", policyPrefix+"new")
+	r2.Answers.Profile = Production
+	r2.Policies = append(r2.Policies, map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata": map[string]any{
+			"name":      policyPrefix + "keep",
+			"namespace": "shop",
+			"labels":    map[string]any{managedByLabel: managedBy},
+		},
+		"spec": map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "web"}}},
+	})
+	if _, err := SaveRevision(dir, r2, "second"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := LoadRevision(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadRevision(dir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	same, err := DiffRevisions(a, a)
+	if err != nil || !same.Empty() || same.Unchanged != 2 {
+		t.Fatalf("identical diff: %+v err=%v", same, err)
+	}
+	diff, err := DiffRevisions(a, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff.Empty() || len(diff.Answers) == 0 || len(diff.Added) != 1 || len(diff.Removed) != 1 || len(diff.Changed) != 1 || diff.Unchanged != 0 {
+		t.Fatalf("unexpected diff: %+v", diff)
+	}
+	if text := diff.Text(); !strings.Contains(text, "Added") || !strings.Contains(text, "Removed") || !strings.Contains(text, "Changed") {
+		t.Fatalf("unexpected diff text:\n%s", text)
+	}
+	if _, err := DiffRevisions(a, nil); err == nil {
+		t.Fatal("expected nil revision rejection")
+	}
+	other := &Revision{Cluster: "cluster-b", Record: revisionRecord("cluster-b", policyPrefix+"x")}
+	if _, err := DiffRevisions(a, other); err == nil || !strings.Contains(err.Error(), "different clusters") {
+		t.Fatalf("expected cross-cluster rejection, got %v", err)
+	}
+}
