@@ -26,23 +26,27 @@ const (
 
 // ObservedPolicy captures the read-only live state of one policy object for three-way comparison.
 type ObservedPolicy struct {
-	Key         string `json:"key"`
-	Exists      bool   `json:"exists"`
-	Managed     bool   `json:"managed"`
-	Terminating bool   `json:"terminating,omitempty"`
-	SHA256      string `json:"sha256,omitempty"`
-	Err         string `json:"err,omitempty"`
+	Key             string `json:"key"`
+	Exists          bool   `json:"exists"`
+	Managed         bool   `json:"managed"`
+	Terminating     bool   `json:"terminating,omitempty"`
+	UID             string `json:"uid,omitempty"`
+	ResourceVersion string `json:"resourceVersion,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	Err             string `json:"err,omitempty"`
 }
 
 // ThreeWayItem reports the classification and required action for one policy key.
 type ThreeWayItem struct {
-	Key            string `json:"key"`
-	Status         string `json:"status"`
-	Action         string `json:"action"` // none, create, update, delete, or review
-	DesiredSHA256  string `json:"desiredSHA256,omitempty"`
-	AppliedSHA256  string `json:"appliedSHA256,omitempty"`
-	ObservedSHA256 string `json:"observedSHA256,omitempty"`
-	Reason         string `json:"reason,omitempty"`
+	Key             string `json:"key"`
+	Status          string `json:"status"`
+	Action          string `json:"action"` // none, create, update, delete, or review
+	DesiredSHA256   string `json:"desiredSHA256,omitempty"`
+	AppliedSHA256   string `json:"appliedSHA256,omitempty"`
+	ObservedSHA256  string `json:"observedSHA256,omitempty"`
+	ObservedUID     string `json:"observedUID,omitempty"`
+	ObservedVersion string `json:"observedVersion,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 // ThreeWayReport summarizes desired vs applied vs observed reconciliation for one cluster.
@@ -105,10 +109,12 @@ func (c *Cluster) ObserveThreeWay(ctx context.Context, desired *Plan, applied *R
 	for _, o := range managed {
 		k := key(o)
 		obs := ObservedPolicy{
-			Key:         k,
-			Exists:      true,
-			Managed:     ours(o),
-			Terminating: o.GetDeletionTimestamp() != nil,
+			Key:             k,
+			Exists:          true,
+			Managed:         ours(o),
+			Terminating:     o.GetDeletionTimestamp() != nil,
+			UID:             string(o.GetUID()),
+			ResourceVersion: o.GetResourceVersion(),
 		}
 		if d, err := policyContentDigest(o); err != nil {
 			obs.Err = err.Error()
@@ -133,10 +139,12 @@ func (c *Cluster) ObserveThreeWay(ctx context.Context, desired *Plan, applied *R
 			out[k] = ObservedPolicy{Key: k, Err: "empty API response"}
 		default:
 			obs := ObservedPolicy{
-				Key:         k,
-				Exists:      true,
-				Managed:     ours(live),
-				Terminating: live.GetDeletionTimestamp() != nil,
+				Key:             k,
+				Exists:          true,
+				Managed:         ours(live),
+				Terminating:     live.GetDeletionTimestamp() != nil,
+				UID:             string(live.GetUID()),
+				ResourceVersion: live.GetResourceVersion(),
 			}
 			if d, dErr := policyContentDigest(live); dErr != nil {
 				obs.Err = dErr.Error()
@@ -211,6 +219,8 @@ func ReconcileThreeWay(desired *Plan, applied *Record, observed map[string]Obser
 		item := ThreeWayItem{Key: k, DesiredSHA256: d, AppliedSHA256: a}
 		if hasObs && obs.Exists {
 			item.ObservedSHA256 = obs.SHA256
+			item.ObservedUID = obs.UID
+			item.ObservedVersion = obs.ResourceVersion
 		}
 		switch {
 		case !hasObs || obs.Err != "":
