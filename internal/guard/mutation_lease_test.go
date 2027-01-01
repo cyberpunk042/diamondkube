@@ -1,0 +1,349 @@
+package guard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	coordinationv1 "k8s.io/api/coordination/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	coordinationclient "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
+)
+
+// leaseTestAPI models the atomic name reservation and delete preconditions of the API server.
+// Ordinary client-go fakes do not assign identities or enforce those preconditions. Each
+// client below is independent but all share this simulated API state.
+type leaseTestAPI struct {
+	mu      sync.Mutex
+	current *coordinationv1.Lease
+	serial  int
+}
+
+func (s *leaseTestAPI) client() *kubefake.Clientset {
+	kube := kubefake.NewClientset()
+	kube.PrependReactor("create", "leases", s.create)
+	kube.PrependReactor("get", "leases", s.get)
+	kube.PrependReactor("delete", "leases", s.delete)
+	return kube
+}
+
+func (s *leaseTestAPI) create(a clienttesting.Action) (bool, runtime.Object, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := a.(clienttesting.CreateAction).GetObject().(*coordinationv1.Lease).DeepCopy()
+	if a.GetNamespace() != mutationLeaseNamespace || m.Namespace != mutationLeaseNamespace || m.Name != mutationLeaseName {
+		return true, nil, errors.New("wrong lease location")
+	}
+	if s.current != nil {
+		return true, nil, apierrors.NewAlreadyExists(coordinationv1.Resource("leases"), m.Name)
+	}
+	s.serial++
+	m.UID = types.UID(fmt.Sprintf("lease-%d", s.serial))
+	m.ResourceVersion = fmt.Sprint(s.serial)
+	s.current = m
+	return true, m.DeepCopy(), nil
+}
+
+func (s *leaseTestAPI) get(a clienttesting.Action) (bool, runtime.Object, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil {
+		return true, nil, apierrors.NewNotFound(coordinationv1.Resource("leases"), a.(clienttesting.GetAction).GetName())
+	}
+	return true, s.current.DeepCopy(), nil
+}
+
+func (s *leaseTestAPI) delete(a clienttesting.Action) (bool, runtime.Object, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	action := a.(clienttesting.DeleteAction)
+	if s.current == nil {
+		return true, nil, apierrors.NewNotFound(coordinationv1.Resource("leases"), action.GetName())
+	}
+	p := action.GetDeleteOptions().Preconditions
+	if action.GetNamespace() != mutationLeaseNamespace || action.GetName() != mutationLeaseName ||
+		p == nil || p.UID == nil || p.ResourceVersion == nil ||
+		*p.UID != s.current.UID || *p.ResourceVersion != s.current.ResourceVersion {
+		return true, nil, apierrors.NewConflict(coordinationv1.Resource("leases"), action.GetName(), errors.New("lease identity changed"))
+	}
+	s.current = nil
+	return true, nil, nil
+}
+
+// leaseDeleteProbe verifies that release really uses a detached, bounded context, rather
+// than relying on the fake client's ignoring cancellation.
+type leaseDeleteProbe struct {
+	coordinationclient.LeaseInterface
+	checked bool
+}
+
+func (p *leaseDeleteProbe) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
+	p.checked = true
+	deadline, ok := ctx.Deadline()
+	if err := ctx.Err(); err != nil || !ok || time.Until(deadline) > mutationLeaseTimeout {
+		return fmt.Errorf("release context was cancelled or unbounded: %v", err)
+	}
+	return p.LeaseInterface.Delete(ctx, name, opts)
+}
+
+// Two independently constructed clients must compete using the server, not a local mutex.
+func TestMutationLeaseContention(t *testing.T) {
+	t.Parallel()
+	server := &leaseTestAPI{}
+	kubes := []*kubefake.Clientset{server.client(), server.client()}
+	type result struct {
+		lease *MutationLease
+		err   error
+	}
+	begin := make(chan struct{})
+	results := make(chan result, len(kubes))
+	for _, kube := range kubes {
+		go func() {
+			c := &Cluster{kube: kube}
+			<-begin
+			l, err := c.AcquireMutationLease(t.Context())
+			results <- result{l, err}
+		}()
+	}
+	close(begin)
+	var winner *MutationLease
+	busy := 0
+	for range kubes {
+		r := <-results
+		switch {
+		case r.err == nil && r.lease != nil:
+			if winner != nil {
+				t.Fatal("two clients acquired the same lock")
+			}
+			winner = r.lease
+		case errors.Is(r.err, ErrBusy) && r.lease == nil && apierrors.IsAlreadyExists(r.err):
+			busy++
+		default:
+			t.Fatalf("unexpected acquisition: %v, %v", r.lease, r.err)
+		}
+	}
+	if winner == nil || busy != 1 {
+		t.Fatalf("winner %v, busy %d", winner, busy)
+	}
+	holders := map[string]bool{}
+	for _, kube := range kubes {
+		actions := kube.Actions()
+		if len(actions) != 1 || !actions[0].Matches("create", "leases") {
+			t.Fatalf("acquisition attempted something other than Create: %v", actions)
+		}
+		m := actions[0].(clienttesting.CreateAction).GetObject().(*coordinationv1.Lease)
+		if m.Spec.HolderIdentity == nil || *m.Spec.HolderIdentity == "" || m.Spec.AcquireTime == nil ||
+			m.Spec.LeaseDurationSeconds != nil || m.Spec.RenewTime != nil || m.Labels[managedByLabel] != managedBy {
+			t.Fatalf("unexpected lock specification: %+v", m)
+		}
+		holders[*m.Spec.HolderIdentity] = true
+	}
+	if len(holders) != 2 {
+		t.Fatal("acquisition attempts reused a holder identity")
+	}
+	if server.current == nil || *server.current.Spec.HolderIdentity != winner.holder {
+		t.Fatal("losing client changed the winner's lock")
+	}
+	probe := &leaseDeleteProbe{LeaseInterface: winner.client}
+	winner.client = probe
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := winner.Release(ctx); err != nil || !probe.checked {
+		t.Fatalf("release after cancellation: %v", err)
+	}
+	if server.current != nil {
+		t.Fatal("lock not deleted")
+	}
+	next, err := (&Cluster{kube: server.client()}).AcquireMutationLease(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.holder == winner.holder || next.uid == winner.uid {
+		t.Fatal("new owner reused the previous identity")
+	}
+	if err := winner.Release(t.Context()); !apierrors.IsConflict(err) {
+		t.Fatalf("old receipt deleted a new lock: %v", err)
+	}
+	if err := next.Release(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A changed or replaced Lease must survive a release attempted with the old receipt.
+func TestMutationLeaseReleasePreconditions(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"modified", "replaced", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := &leaseTestAPI{}
+			kube := server.client()
+			c := &Cluster{kube: kube}
+			l, err := c.AcquireMutationLease(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "modified":
+				server.current.ResourceVersion = "updated"
+			case "replaced":
+				server.current.UID = "replacement"
+			case "missing":
+				server.current = nil
+			}
+			if err := l.Release(t.Context()); err == nil ||
+				(scenario == "missing" && !apierrors.IsNotFound(err)) ||
+				(scenario != "missing" && !apierrors.IsConflict(err)) {
+				t.Fatalf("release did not report changed identity: %v", err)
+			}
+			if scenario != "missing" && server.current == nil {
+				t.Fatal("another lease was deleted")
+			}
+			actions := kube.Actions()
+			if len(actions) != 2 || !actions[1].Matches("delete", "leases") {
+				t.Errorf("release retried or tried another operation: %v", actions)
+			}
+		})
+	}
+}
+
+// A lock may already exist, even without our label or with an ancient acquisition time.
+// The primitive never takes it over or cleans it up.
+func TestMutationLeaseLeavesExistingObjectAlone(t *testing.T) {
+	t.Parallel()
+	old := metav1.NewMicroTime(time.Unix(0, 0))
+	holder := "other-writer"
+	duration := int32(1)
+	server := &leaseTestAPI{current: &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Namespace: mutationLeaseNamespace, Name: mutationLeaseName, UID: "older", ResourceVersion: "1"},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder, AcquireTime: &old, LeaseDurationSeconds: &duration},
+	}}
+	kube := server.client()
+	if l, err := (&Cluster{kube: kube}).AcquireMutationLease(t.Context()); !errors.Is(err, ErrBusy) || l != nil {
+		t.Fatalf("existing lease was not respected: %v, %v", l, err)
+	}
+	if actions := kube.Actions(); len(actions) != 1 || !actions[0].Matches("create", "leases") {
+		t.Fatalf("existing lock was touched: %v", actions)
+	}
+	if server.current == nil || server.current.UID != "older" || *server.current.Spec.HolderIdentity != holder {
+		t.Fatal("existing lease changed")
+	}
+}
+
+// Permission denial and uncertain Create responses must never grant a mutation receipt.
+func TestMutationLeaseAcquireFailures(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"forbidden", "transport error", "response lost", "invalid response", "cancelled"} {
+		t.Run(scenario, func(t *testing.T) {
+			server := &leaseTestAPI{}
+			kube := server.client()
+			failure := errors.New("connection lost")
+			kube.PrependReactor("create", "leases", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				switch scenario {
+				case "forbidden":
+					return true, nil, apierrors.NewForbidden(coordinationv1.Resource("leases"), mutationLeaseName, failure)
+				case "response lost", "invalid response":
+					_, obj, err := server.create(a)
+					if err != nil {
+						return true, nil, err
+					}
+					if scenario == "response lost" {
+						return true, nil, failure
+					}
+					obj.(*coordinationv1.Lease).UID = ""
+					return true, obj, nil
+				default:
+					return true, nil, failure
+				}
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if scenario == "cancelled" {
+				cancel()
+			}
+			l, err := (&Cluster{kube: kube}).AcquireMutationLease(ctx)
+			if l != nil || err == nil || errors.Is(err, ErrBusy) {
+				t.Fatalf("failed acquisition was accepted or mistaken for contention: %v, %v", l, err)
+			}
+			switch scenario {
+			case "cancelled":
+				if !errors.Is(err, context.Canceled) || len(kube.Actions()) != 0 {
+					t.Errorf("cancelled acquisition reached the API: %v", err)
+				}
+			case "forbidden":
+				if !apierrors.IsForbidden(err) {
+					t.Errorf("permission failure lost: %v", err)
+				}
+			default:
+				if !strings.Contains(err.Error(), "unconfirmed") {
+					t.Errorf("acquisition uncertainty was not reported: %v", err)
+				}
+				if scenario != "invalid response" && !errors.Is(err, failure) {
+					t.Errorf("underlying failure lost: %v", err)
+				}
+			}
+			wantRetained := scenario == "response lost" || scenario == "invalid response"
+			if (server.current != nil) != wantRetained {
+				t.Fatalf("unexpected lock state: %v", server.current)
+			}
+			if wantRetained && !strings.Contains(err.Error(), *server.current.Spec.HolderIdentity) {
+				t.Errorf("uncertain holder identity missing: %v", err)
+			}
+			for _, a := range kube.Actions() {
+				if !a.Matches("create", "leases") {
+					t.Errorf("failed acquisition attempted cleanup: %v", a)
+				}
+			}
+		})
+	}
+}
+
+// Failure to release a confirmed lock is explicit; no fallback deletion is attempted.
+func TestMutationLeaseReleaseFailure(t *testing.T) {
+	t.Parallel()
+	server := &leaseTestAPI{}
+	kube := server.client()
+	l, err := (&Cluster{kube: kube}).AcquireMutationLease(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kube.PrependReactor("delete", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(coordinationv1.Resource("leases"), mutationLeaseName, errors.New("denied"))
+	})
+	if err := l.Release(t.Context()); !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), l.holder) {
+		t.Errorf("release failure lost: %v", err)
+	}
+	if server.current == nil || len(kube.Actions()) != 2 {
+		t.Error("failed release tried to remove the lock another way")
+	}
+	if err := (&MutationLease{}).Release(t.Context()); err == nil {
+		t.Error("invalid receipt was accepted")
+	}
+}
+
+// Fixed names coordinate within a cluster, not across independent Kubernetes clusters.
+func TestMutationLeaseIndependentClusters(t *testing.T) {
+	t.Parallel()
+	a, b := &leaseTestAPI{}, &leaseTestAPI{}
+	for _, server := range []*leaseTestAPI{a, b} {
+		l, err := (&Cluster{kube: server.client()}).AcquireMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := l.Release(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	if a.current == nil || b.current == nil {
+		t.Fatal("independent clusters did not both acquire a lock")
+	}
+}

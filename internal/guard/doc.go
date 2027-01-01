@@ -83,6 +83,7 @@
 // Turning them on and trying them:
 //
 //   - apply.go: Apply, Restore, the passage, and the unsafe pods of step 6
+//   - mutation_lease.go: the standalone cluster-wide mutation lock primitive, not yet used by Apply
 //   - images_proof.go, network_proof.go, mesh_proof.go: real tries, each with a control
 //
 // Afterwards:
