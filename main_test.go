@@ -132,11 +132,53 @@ func TestRevisionsCLI(t *testing.T) {
 	}
 }
 
+func TestReconcileCLIOfflineValidation(t *testing.T) {
+	dir := t.TempDir()
+	goodPath := filepath.Join(dir, "intent.yaml")
+	good := `apiVersion: diamondkube.io/v1alpha1
+kind: SecurityIntent
+metadata:
+  name: prod
+spec:
+  scope:
+    namespaces: [payments, orders]
+  protection:
+    admission: strict
+    network: default-deny
+  remediation:
+    mode: approval-required
+`
+	if err := os.WriteFile(goodPath, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := reconcile([]string{"-intent", goodPath, "-validate"}); got != 0 {
+		t.Fatalf("valid intent: got %d, want 0", got)
+	}
+	if got := reconcile([]string{"-intent", goodPath, "-validate", "-json"}); got != 0 {
+		t.Fatalf("valid intent json: got %d, want 0", got)
+	}
+	badPath := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badPath, []byte("apiVersion: wrong/v1\nkind: SecurityIntent\nmetadata: {name: x}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{
+		{"-validate"},
+		{"-intent", badPath, "-validate"},
+		{"-intent", filepath.Join(dir, "missing.yaml"), "-validate"},
+		{"-file", filepath.Join(dir, "no-such.yaml")},
+		{"extra"},
+	} {
+		if got := reconcile(bad); got != 2 {
+			t.Errorf("reconcile(%v): got %d, want 2", bad, got)
+		}
+	}
+}
+
 // The usage text, the unknown-command error, and the dispatch in main()
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "report", "version"}
+	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "reconcile", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)

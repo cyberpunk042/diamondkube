@@ -61,6 +61,11 @@ func CapabilitiesFromFacts(f Facts, scanner string) IntentCapabilities {
 	return caps
 }
 
+// Capabilities derives IntentCapabilities from pre-read Facts and this cluster's installed scanner.
+func (c *Cluster) Capabilities(f Facts) IntentCapabilities {
+	return CapabilitiesFromFacts(f, c.scanner())
+}
+
 // hasSigningConfig reports whether Choices supplies a complete signature-verification configuration.
 func hasSigningConfig(c Choices) bool {
 	return c.SignKey != "" || c.SignGitHub != "" || c.SignCert != ""
