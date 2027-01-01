@@ -172,7 +172,7 @@ func readHistory(path, cluster string) (*History, error) {
 
 // watched reads what the watcher in the cluster noted.
 func (c *Cluster) watched(ctx context.Context) ([]Shift, error) {
-	m, err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	m, err := c.kube.CoreV1().ConfigMaps(c.brandName()).Get(ctx, c.watcherName(WatcherNotes), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, nil
 	}
