@@ -39,6 +39,12 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 - `tryPod()` asks the real cluster about a pod in a dry run. Every check runs, but nothing is stored or started. `Prove()` uses it for the attacks of step 6.
 - A policy with one of our names but without our label isn't ours. Then `Apply()` stops before it changes anything.
 
+### execute.go
+
+[`internal/guard/execute.go`](../../internal/guard/execute.go)
+
+Bridges `AuthorizeRemediation()`, `WithMutationOperation()`, optional post-execution verification, and `SealEvidence()` into one fail-closed call (`ExecuteApprovedPlan()`). Refuses unauthorized plans before acquiring a Lease, skips mutations on empty plans, runs approved changes inside the protected mutation lifecycle, and always returns a sealed, tamper-evident `EvidenceBundle`.
+
 ### mutation_lease.go
 
 [`internal/guard/mutation_lease.go`](../../internal/guard/mutation_lease.go)
