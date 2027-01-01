@@ -671,6 +671,13 @@ func (c *Cluster) testing(ctx context.Context) func() {
 	}
 }
 
+// watcherPauseDuration covers one apply or rollback phase (each capped at 20 minutes)
+// without keeping the watcher blind for 45 minutes if the wizard crashes early.
+const (
+	watcherPauseDuration = 25 * time.Minute
+	watcherPauseTimeout  = 20 * time.Second
+)
+
 // PauseWatcher keeps the watcher quiet while the wizard changes things. The returned function ends
 // that, and gives it the new setup if there is one. It returns the setup from before, if any.
 func (c *Cluster) PauseWatcher(ctx context.Context) (before []byte, end func([]byte) error, err error) {
@@ -684,7 +691,7 @@ func (c *Cluster) PauseWatcher(ctx context.Context) (before []byte, end func([]b
 	if before, err = setupOf(m); err != nil {
 		return nil, nil, err
 	}
-	if err := c.note(ctx, map[string]string{changingKey: soon(25 * time.Minute)}); err != nil {
+	if err := c.note(ctx, map[string]string{changingKey: soon(watcherPauseDuration)}); err != nil {
 		return nil, nil, fmt.Errorf("pause the watcher: %w", err)
 	}
 	return before, func(now []byte) error {
@@ -699,13 +706,29 @@ func (c *Cluster) PauseWatcher(ctx context.Context) (before []byte, end func([]b
 				v = map[string]any{"data": map[string]any{changingKey: nil, setupKey: nil}, "binaryData": map[string]any{packedKey: packed}}
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), watcherPauseTimeout)
 		defer cancel()
 		if err := c.patchSetup(ctx, v); err != nil {
 			return fmt.Errorf("tell the watcher: %w", err)
 		}
 		return nil
 	}, nil
+}
+
+// renewWatcherPause extends an active or recently expired watcher pause before rollback begins.
+// It uses a short bounded timeout so a watcher ConfigMap error cannot consume the rollback budget.
+func (c *Cluster) renewWatcherPause(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, watcherPauseTimeout)
+	defer cancel()
+	m, err := c.setup(ctx)
+	if err != nil || m == nil || m.Data[changingKey] == "" {
+		return err
+	}
+	t, err := time.Parse(time.RFC3339, m.Data[changingKey])
+	if err != nil || time.Since(t) >= time.Hour || time.Until(t) >= time.Hour {
+		return nil
+	}
+	return c.patchSetup(ctx, map[string]any{"data": map[string]any{changingKey: soon(watcherPauseDuration)}})
 }
 
 // Bytes is the setup as a file.

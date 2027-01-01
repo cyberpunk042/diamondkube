@@ -213,7 +213,7 @@ How the diamond changed. Only changes are kept, one for each facet that moved, s
 
 [`internal/guard/watcher.go`](../../internal/guard/watcher.go)
 
-Puts the watcher into the cluster, updates it, and tells the page how it's doing. `InstallWatcher()` first asks the cluster whether your own rules would accept the pod. `PauseWatcher()` keeps it quiet while the wizard changes something, and gives it the new setup afterwards.
+Puts the watcher into the cluster, updates it, and tells the page how it's doing. `InstallWatcher()` first asks the cluster whether your own rules would accept the pod. `PauseWatcher()` keeps it quiet while the wizard changes something, and gives it the new setup afterwards. Before an extended rollback starts, `renewWatcherPause()` refreshes an active or recently expired pause on a short bounded timeout so a slow apply followed by rollback does not outlast the initial 25-minute lease; if renewal fails, rollback still runs and reports the warning.
 
 **Good to know**
 

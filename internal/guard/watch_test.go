@@ -14,8 +14,12 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 
 	mail "github.com/cyberpunk042/diamondkube/internal/alert"
@@ -419,4 +423,111 @@ func TestImageTag(t *testing.T) {
 			t.Errorf("our own rule would refuse %s", image)
 		}
 	}
+}
+
+func TestPauseWatcherAndRenew(t *testing.T) {
+	t.Parallel()
+	setup := func(data map[string]string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: WatcherSetup, Namespace: WatcherSpace},
+			Data:       data,
+		}
+	}
+	readPause := func(t *testing.T, kube *kubefake.Clientset) time.Time {
+		t.Helper()
+		cm, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), WatcherSetup, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := time.Parse(time.RFC3339, cm.Data[changingKey])
+		if err != nil {
+			t.Fatalf("pause timestamp %q: %v", cm.Data[changingKey], err)
+		}
+		return got
+	}
+
+	t.Run("pause renew and end", func(t *testing.T) {
+		kube := kubefake.NewClientset(setup(map[string]string{setupKey: "version: 1\n"}))
+		c := &Cluster{kube: kube}
+		before, end, err := c.PauseWatcher(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(before) != "version: 1\n" {
+			t.Fatalf("before = %q", string(before))
+		}
+		first := readPause(t, kube)
+		if wait := time.Until(first); wait < watcherPauseDuration-time.Minute || wait > watcherPauseDuration+time.Minute {
+			t.Fatalf("initial pause = %v, want ~%v", wait, watcherPauseDuration)
+		}
+
+		// Simulate an apply that ran long enough that the pause is nearly gone or just expired.
+		for _, offset := range []time.Duration{time.Minute, -30 * time.Second} {
+			cm, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), WatcherSetup, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cm.Data[changingKey] = soon(offset)
+			if _, err := kube.CoreV1().ConfigMaps(WatcherSpace).Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.renewWatcherPause(t.Context()); err != nil {
+				t.Fatalf("renew with offset %v: %v", offset, err)
+			}
+			renewed := readPause(t, kube)
+			if wait := time.Until(renewed); wait < watcherPauseDuration-time.Minute || wait > watcherPauseDuration+time.Minute {
+				t.Fatalf("renewed pause with offset %v = %v, want ~%v", offset, wait, watcherPauseDuration)
+			}
+		}
+
+		if err := end(nil); err != nil {
+			t.Fatal(err)
+		}
+		cm, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), WatcherSetup, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cm.Data[changingKey] != "" {
+			t.Fatalf("end did not clear pause: %q", cm.Data[changingKey])
+		}
+	})
+
+	t.Run("no-op when absent unpaused malformed or stale", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			cm   *corev1.ConfigMap
+		}{
+			{name: "no watcher"},
+			{name: "not paused", cm: setup(map[string]string{setupKey: "version: 1\n"})},
+			{name: "malformed", cm: setup(map[string]string{changingKey: "not-a-time"})},
+			{name: "stale", cm: setup(map[string]string{changingKey: soon(-2 * time.Hour)})},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var objs []runtime.Object
+				if tc.cm != nil {
+					objs = append(objs, tc.cm)
+				}
+				kube := kubefake.NewClientset(objs...)
+				if err := (&Cluster{kube: kube}).renewWatcherPause(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range kube.Actions() {
+					if a.GetVerb() == "patch" {
+						t.Fatalf("unexpected patch: %v", a)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("patch failure is returned", func(t *testing.T) {
+		kube := kubefake.NewClientset(setup(map[string]string{changingKey: soon(time.Minute)}))
+		want := errors.New("patch denied")
+		kube.PrependReactor("patch", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+			return true, nil, want
+		})
+		if err := (&Cluster{kube: kube}).renewWatcherPause(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	})
 }
