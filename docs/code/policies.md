@@ -41,6 +41,12 @@ Separates reading live state (`ObserveThreeWay()`) from pure three-way compariso
 
 Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` with impact-based risk levels (`low`, `moderate`, `high`, `critical`, `unknown`) and authorization decisions (`none`, `auto-eligible`, `approval-required`, `elevated-approval`, `stop`). `observe` mode stops every change, `controlled` mode permits `auto-eligible` only for low-risk monitoring restores, and `unknown`/conflicting states always stop for manual review.
 
+### approval.go
+
+[`internal/guard/approval.go`](../../internal/guard/approval.go)
+
+Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. `AuthorizeRemediation()` fails closed on `stop` decisions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
