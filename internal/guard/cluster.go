@@ -542,6 +542,12 @@ func (c *Cluster) Check(ctx context.Context) ([]CheckItem, error) {
 	}
 	out = append(out, lock)
 
+	journal := CheckItem{Title: "Mutation journal permissions", Status: "pass", Detail: "You can write and inspect the immutable mutation journal."}
+	if err := c.mutationJournalPermissions(ctx); err != nil {
+		journal.Status, journal.Detail = "fail", err.Error()
+	}
+	out = append(out, journal)
+
 	state := CheckItem{Title: "Mutation lock status", Status: "pass", Detail: "The mutation lock was absent when checked. Acquisition still has to succeed."}
 	if info, err := c.InspectMutationLease(ctx); err != nil {
 		state.Status, state.Detail = "warn", "The mutation lock could not be inspected: "+err.Error()

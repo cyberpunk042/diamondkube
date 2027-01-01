@@ -159,21 +159,32 @@ func (c *Cluster) mutationLeasePermissions(ctx context.Context) error {
 			attr.Name = mutationLeaseName
 			where += "/" + mutationLeaseName
 		}
-		r, err := c.kube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
-			Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: attr},
-		}, metav1.CreateOptions{})
-		if err != nil {
-			return fmt.Errorf("check mutation lease permission to %s leases in %s: %w", verb, where, err)
+		if err := c.reviewMutationPermission(ctx, attr, where); err != nil {
+			return err
 		}
-		if r == nil {
-			return fmt.Errorf("mutation lease permission to %s leases in %s is unconfirmed: empty authorization response", verb, where)
-		}
-		if r.Status.EvaluationError != "" {
-			return fmt.Errorf("mutation lease permission to %s leases in %s is unconfirmed: %s", verb, where, r.Status.EvaluationError)
-		}
-		if !r.Status.Allowed || r.Status.Denied {
-			return fmt.Errorf("mutation lease permission to %s leases in %s was not granted", verb, where)
-		}
+	}
+	return ctx.Err()
+}
+
+// reviewMutationPermission fails closed on denial, contradictory or indeterminate reviews.
+func (c *Cluster) reviewMutationPermission(ctx context.Context, attr *authv1.ResourceAttributes, where string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r, err := c.kube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+		Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: attr},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return fmt.Errorf("check mutation permission to %s %s in %s: %w", attr.Verb, attr.Resource, where, err)
+	}
+	if r == nil {
+		return fmt.Errorf("mutation permission to %s %s in %s is unconfirmed: empty authorization response", attr.Verb, attr.Resource, where)
+	}
+	if r.Status.EvaluationError != "" {
+		return fmt.Errorf("mutation permission to %s %s in %s is unconfirmed: %s", attr.Verb, attr.Resource, where, r.Status.EvaluationError)
+	}
+	if !r.Status.Allowed || r.Status.Denied {
+		return fmt.Errorf("mutation permission to %s %s in %s was not granted", attr.Verb, attr.Resource, where)
 	}
 	return ctx.Err()
 }
@@ -261,6 +272,24 @@ func (e *MutationReleaseError) Error() string {
 // Unwrap preserves the original API error for errors.Is and errors.As.
 func (e *MutationReleaseError) Unwrap() error { return e.Err }
 
+// MutationJournalError describes an outcome record that could not be confirmed after work ran.
+// No release is attempted; the operator must inspect the Lease. Completed means the callback succeeded.
+type MutationJournalError struct {
+	Completed bool
+	Err       error
+}
+
+// Error reports the unconfirmed outcome separately from policy operation errors.
+func (e *MutationJournalError) Error() string {
+	if e.Completed {
+		return "mutation completed, but journal outcome was not confirmed; no lease release attempted; inspect the mutation lock: " + e.Err.Error()
+	}
+	return "journal outcome was not confirmed after unsuccessful mutation; no lease release attempted; inspect the mutation lock: " + e.Err.Error()
+}
+
+// Unwrap preserves the underlying API error.
+func (e *MutationJournalError) Unwrap() error { return e.Err }
+
 // Mutation permits protected operations only during a WithMutation callback.
 type Mutation struct{ state *mutationState }
 
@@ -287,25 +316,54 @@ func (m *Mutation) run(do func(*Cluster) error) error {
 
 // WithMutation holds both mutation guards across preparation, policy changes, recovery
 // and finalization. The callback must finish all its work before returning.
-func (c *Cluster) WithMutation(ctx context.Context, do func(*Mutation) error) (err error) {
+func (c *Cluster) WithMutation(ctx context.Context, do func(*Mutation) error) error {
+	return c.WithMutationOperation(ctx, "unspecified", do)
+}
+
+// WithMutationOperation writes the journal intent before preparation or policy changes.
+// The result must be confirmed before requesting Lease release; an unknown outcome skips release.
+func (c *Cluster) WithMutationOperation(ctx context.Context, operation string, do func(*Mutation) error) (err error) {
+	if !validMutationOperation(operation) {
+		return errors.New("unknown mutation operation")
+	}
 	if err = c.beginMutation(ctx); err != nil {
 		return err
 	}
 	defer c.mutation.Unlock()
+	if err = c.mutationJournalPermissions(ctx); err != nil {
+		return err
+	}
 	lease, err := c.AcquireMutationLease(ctx)
 	if err != nil {
 		return err
 	}
-	state := &mutationState{cluster: c}
+	state := &mutationState{}
+	var intent *mutationJournalReceipt
 	completed := false
 	defer func() {
 		state.mu.Lock()
 		state.cluster = nil
 		state.mu.Unlock()
+		if intent != nil {
+			if _, journalErr := c.finishMutationJournal(ctx, intent, completed); journalErr != nil {
+				err = errors.Join(err, &MutationJournalError{Completed: completed, Err: journalErr})
+				// No confirmed outcome: do not allow a new writer to hide the interrupted evidence.
+				return
+			}
+		}
 		if releaseErr := lease.Release(ctx); releaseErr != nil {
 			err = errors.Join(err, &MutationReleaseError{Completed: completed, Err: releaseErr})
 		}
 	}()
+	intent, err = c.beginMutationJournal(ctx, lease, operation)
+	if err != nil {
+		return err
+	}
+	// The intent is confirmed, but cancellation may have arrived before the callback.
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	state.cluster = c
 	err = do(&Mutation{state: state})
 	completed = err == nil
 	return err

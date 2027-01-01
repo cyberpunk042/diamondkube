@@ -27,6 +27,7 @@ type leaseTestAPI struct {
 	mu      sync.Mutex
 	current *coordinationv1.Lease
 	serial  int
+	journal journalTestStore
 }
 
 func (s *leaseTestAPI) client(objects ...runtime.Object) *kubefake.Clientset {
@@ -39,6 +40,8 @@ func (s *leaseTestAPI) client(objects ...runtime.Object) *kubefake.Clientset {
 	kube.PrependReactor("create", "leases", s.create)
 	kube.PrependReactor("get", "leases", s.get)
 	kube.PrependReactor("delete", "leases", s.delete)
+	kube.PrependReactor("create", "configmaps", s.journal.create)
+	kube.PrependReactor("get", "configmaps", s.journal.get)
 	return kube
 }
 
@@ -412,7 +415,7 @@ func TestMutationLifecycleAcquisitionFailure(t *testing.T) {
 		t.Error("unconfirmed acquisition allowed the callback")
 		return nil
 	})
-	if !errors.Is(err, failure) || len(kube.Actions()) != 3 {
+	if !errors.Is(err, failure) || len(kube.Actions()) != 6 {
 		t.Fatalf("acquisition: %v, actions: %v", err, kube.Actions())
 	}
 	if err := c.beginMutation(t.Context()); err != nil {
@@ -445,6 +448,11 @@ func TestMutationLeasePermissionPreflight(t *testing.T) {
 			kube.PrependReactor("create", "selfsubjectaccessreviews", func(a clienttesting.Action) (bool, runtime.Object, error) {
 				r := a.(clienttesting.CreateAction).GetObject().(*authv1.SelfSubjectAccessReview).DeepCopy()
 				attr := r.Spec.ResourceAttributes
+				// Journal scope is tested separately; exercise Lease authorization here.
+				if attr != nil && (attr.Resource == "configmaps" || attr.Verb == "get") {
+					r.Status.Allowed = true
+					return true, r, nil
+				}
 				if attr == nil || attr.Namespace != mutationLeaseNamespace || attr.Group != "coordination.k8s.io" ||
 					attr.Version != "v1" || attr.Resource != "leases" {
 					t.Fatalf("wrong authorization scope: %+v", attr)

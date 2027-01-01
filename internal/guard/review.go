@@ -1059,7 +1059,7 @@ func few(s []string) string {
 
 // PutBack restores the saved policies that a review found missing or changed, and nothing else.
 func (c *Cluster) PutBack(ctx context.Context, v *Review, say func(string)) error {
-	return c.WithMutation(ctx, func(m *Mutation) error { return m.PutBack(ctx, v, say) })
+	return c.WithMutationOperation(ctx, "put-back", func(m *Mutation) error { return m.PutBack(ctx, v, say) })
 }
 
 // putBack repairs policies and waits for readiness while the caller holds both mutation guards.

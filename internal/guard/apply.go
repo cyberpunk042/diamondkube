@@ -129,7 +129,7 @@ func key(o *unstructured.Unstructured) string {
 // Apply applies the previewed plan and attempts recovery if a change fails.
 // It returns what was there before, and a record of what is on now.
 func (c *Cluster) Apply(ctx context.Context, choices Choices, digest string, emit func(Event)) (before Snapshot, record *Record, err error) {
-	err = c.WithMutation(ctx, func(m *Mutation) error {
+	err = c.WithMutationOperation(ctx, "apply", func(m *Mutation) error {
 		var applyErr error
 		before, record, applyErr = m.Apply(ctx, choices, digest, emit)
 		return applyErr
@@ -747,7 +747,7 @@ func spaceGone(err error) bool {
 // Restore puts the wizard's policies back to the snapshot. It never touches other policies.
 // A namespace that was deleted since then needs no rules, and mustn't keep the others from getting theirs.
 func (c *Cluster) Restore(ctx context.Context, before Snapshot) error {
-	return c.WithMutation(ctx, func(m *Mutation) error { return m.Restore(ctx, before) })
+	return c.WithMutationOperation(ctx, "restore", func(m *Mutation) error { return m.Restore(ctx, before) })
 }
 
 // restore puts the policies back while the calling operation already holds the mutation guard.
@@ -900,7 +900,7 @@ func asWanted(want, have *unstructured.Unstructured) bool {
 
 // RemoveAll takes away every policy, and the lists that they read.
 func (c *Cluster) RemoveAll(ctx context.Context) error {
-	return c.WithMutation(ctx, func(m *Mutation) error { return m.RemoveAll(ctx) })
+	return c.WithMutationOperation(ctx, "remove", func(m *Mutation) error { return m.RemoveAll(ctx) })
 }
 
 func (c *Cluster) removeAll(ctx context.Context) error {

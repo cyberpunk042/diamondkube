@@ -143,7 +143,7 @@ It ends up in `~/go/bin`, unless you told Go otherwise.
 
 You need access to a cluster, as for `kubectl`, and [Kyverno](https://kyverno.io) 1.20 in it. If Kyverno isn't there, the wizard shows the command that installs it.
 
-For policy changes, the operator needs permission to create Leases (`coordination.k8s.io`) in `kube-system` and delete the named Lease `diamondkube-mutation` there. DiamondKube checks both permissions through SelfSubjectAccessReview before acquiring the lock and reports them in step 2; it does not grant itself these permissions. Read-only review does not require Lease write access. For lock inspection and controlled orphan recovery, see [manual orphan recovery](code/applying.md#mutation_leasego). The inspection command requires named Lease get access and does not change anything.
+For policy changes, the operator needs permission to create Leases (`coordination.k8s.io`) in `kube-system`, get and delete the named Lease `diamondkube-mutation` there, and create and get ConfigMaps in `kube-system` for the immutable mutation journal. The journal names depend on the acquired Lease UID, so its create and get permissions are namespace-scoped. DiamondKube checks these permissions through SelfSubjectAccessReview before acquiring the lock and reports them in step 2; it does not grant itself these permissions or grant the watcher journal access. Records remain in the cluster after release; there is no automatic retention or deletion. Read-only review does not require Lease write access. For lock inspection and controlled orphan recovery, see [manual orphan recovery](code/applying.md#mutation_leasego). The inspection command requires named Lease get access and does not change anything.
 
 ```bash
 diamondkube
