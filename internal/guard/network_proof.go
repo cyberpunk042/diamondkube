@@ -374,16 +374,31 @@ func (c *Cluster) attackApps(ctx context.Context, base Proof, outside, guest *co
 			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": guest.Namespace}},
 			"podSelector":       map[string]any{"matchLabels": map[string]any{guestLabel: "yes"}}}}}}})
 	policies := c.dyn.Resource(networkGVR).Namespace(base.Namespace)
-	remove := func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	remove := func() error {
+		delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
-		_ = policies.Delete(ctx, let.GetName(), metav1.DeleteOptions{})
+		if err := policies.Delete(delCtx, let.GetName(), metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("remove temporary network policy %s/%s: %w", base.Namespace, let.GetName(), err)
+		}
+		return nil
 	}
-	remove() // from a run that was interrupted
+	if err := remove(); err != nil { // from a run that was interrupted
+		return all("invalid", "We couldn't clear an old temporary test rule: "+shorten(err.Error()))
+	}
 	if _, err := policies.Create(ctx, let, metav1.CreateOptions{}); err != nil {
 		return all("invalid", "We couldn't let our own test pod in: "+shorten(err.Error()))
 	}
-	defer remove()
+	defer func() {
+		if err := remove(); err != nil {
+			out = append(out, Proof{
+				Namespace: base.Namespace,
+				Rule:      "cleanup",
+				Name:      "Remove temporary network test rule",
+				Outcome:   "invalid",
+				Detail:    "Could not remove temporary network policy " + base.Namespace + "/" + let.GetName() + ": " + shorten(err.Error()),
+			})
+		}
+	}()
 	for _, t := range targets {
 		answers := false
 		for try := 0; try < 8 && !answers; try++ {

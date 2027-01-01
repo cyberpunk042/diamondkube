@@ -1,14 +1,20 @@
 package guard
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func TestSystemNamespaces(t *testing.T) {
@@ -71,5 +77,54 @@ func TestSystemNamespaces(t *testing.T) {
 	}
 	if got := nameServerPorts(".:53 {\n  forward . tls://1.1.1.1 10.0.0.2:5353 /etc/resolv.conf {\n    max 1\n  }\n}"); !slices.Equal(got, []int32{53, 853, 5353}) {
 		t.Error(got)
+	}
+}
+
+func TestNamesWorkReportsCleanupFailure(t *testing.T) {
+	t.Parallel()
+	cleanupErr := errors.New("delete denied")
+	for _, tc := range []struct {
+		name      string
+		deleteErr error
+		wantClean bool
+	}{
+		{name: "not found ignored", deleteErr: apierrors.NewNotFound(corev1.Resource("namespaces"), "test")},
+		{name: "delete failure joined", deleteErr: cleanupErr, wantClean: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := kubefake.NewClientset()
+			created := ""
+			kube.PrependReactor("create", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				ns := a.(clienttesting.CreateAction).GetObject().(*corev1.Namespace).DeepCopy()
+				ns.Name = testPrefix + "dns"
+				created = ns.Name
+				return true, ns, nil
+			})
+			kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				return true, nil, errors.New("pod start failed")
+			})
+			deleted := false
+			kube.PrependReactor("delete", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				deleted = true
+				if got := a.(clienttesting.DeleteAction).GetName(); got != created {
+					t.Errorf("deleted %q, want %q", got, created)
+				}
+				return true, nil, tc.deleteErr
+			})
+			err := (&Cluster{kube: kube}).namesWork(context.Background())
+			if err == nil || !deleted {
+				t.Fatalf("err = %v, deleted = %v", err, deleted)
+			}
+			if !strings.Contains(err.Error(), "pod start failed") {
+				t.Fatalf("probe error lost: %v", err)
+			}
+			if tc.wantClean {
+				if !errors.Is(err, cleanupErr) || !strings.Contains(err.Error(), created) {
+					t.Fatalf("cleanup failure lost: %v", err)
+				}
+			} else if strings.Contains(err.Error(), "remove test namespace") {
+				t.Fatalf("unexpected cleanup error for NotFound: %v", err)
+			}
+		})
 	}
 }
