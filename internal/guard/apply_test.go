@@ -1,10 +1,12 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -101,5 +103,56 @@ func TestWatcherKeepsItsSecret(t *testing.T) {
 		if _, there := s.Data["email-to"]; there != refuse || s.Data["slack-webhook"] == nil {
 			t.Errorf("refused %v: %v", refuse, s.Data)
 		}
+	}
+}
+
+// A failed apply must be able to restore after its original context has ended.
+func TestRestoreAfterFailure(t *testing.T) {
+	t.Parallel()
+	type key struct{}
+	parent := context.WithValue(t.Context(), key{}, "apply")
+	for _, name := range []string{"cancelled", "expired"} {
+		t.Run(name, func(t *testing.T) {
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if name == "cancelled" {
+				ctx, cancel = context.WithCancel(parent)
+			} else {
+				ctx, cancel = context.WithDeadline(parent, time.Now().Add(-time.Second))
+			}
+			defer cancel()
+			if name == "cancelled" {
+				cancel()
+			}
+			if ctx.Err() == nil {
+				t.Fatal("apply context must have ended")
+			}
+			before := Snapshot{{}}
+			restoreErr := errors.New("restore failed")
+			var recovery context.Context
+			start := time.Now()
+			err := restoreAfterFailure(ctx, before, func(ctx context.Context, got Snapshot) error {
+				recovery = ctx
+				if ctx.Err() != nil {
+					t.Errorf("rollback inherited apply cancellation: %v", ctx.Err())
+				}
+				if ctx.Value(key{}) != "apply" {
+					t.Error("rollback lost the apply context values")
+				}
+				if deadline, ok := ctx.Deadline(); !ok || deadline.Before(start.Add(20*time.Minute)) || deadline.After(time.Now().Add(20*time.Minute)) {
+					t.Errorf("rollback deadline is not independently bounded: %v", deadline)
+				}
+				if len(got) != 1 || got[0] != before[0] {
+					t.Error("rollback received the wrong snapshot")
+				}
+				return restoreErr
+			})
+			if !errors.Is(err, restoreErr) {
+				t.Errorf("got %v, want restore error", err)
+			}
+			if recovery == nil || recovery.Err() != context.Canceled {
+				t.Error("rollback did not release its context")
+			}
+		})
 	}
 }
