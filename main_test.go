@@ -191,3 +191,18 @@ func TestMutationLockReconcileFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestMutationLockResolveFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"-resolve"},
+		{"-resolve", "-context", "one", "-holder", "holder", "-uid", "uid", "-resource-version", "1", "-confirm-stopped"},
+		{"-resolve", "-context", "one", "-holder", "holder", "-uid", "uid", "-resource-version", "1", "-evidence", "digest"},
+		{"-resolve", "-reconcile"},
+		{"-resolve", "-recover"},
+		{"-evidence", "digest"},
+	} {
+		if err := mutationLock(args); err == nil || !strings.Contains(err.Error(), "resolve") {
+			t.Errorf("invalid resolution flags %v: %v", args, err)
+		}
+	}
+}

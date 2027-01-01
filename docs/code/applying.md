@@ -73,7 +73,7 @@ If the command fails, the lock state is unknown. JSON with `"exists":false` mean
 
 `RecoverMutationLease()` obtains the local mutation guard, makes a fresh bounded GET, rejects foreign, expired-style, terminating, missing or changed locks, then sends a single Delete with both UID and resource-version preconditions. It does not restore any policies, auto-release on age, take ownership, or grant permissions. A successful deletion request does not prove the object has disappeared. The operator needs named get and delete rights; the browser intentionally has no recovery endpoint.
 
-This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and journal-based policy recovery remain outside this command.
+This is cooperative mutual exclusion, not Kubernetes-enforced fencing. External writers, old clients and the watcher can still change resources; automatic takeover and policy replay remain outside this command.
 
 ### mutation_journal.go
 
@@ -88,7 +88,7 @@ The journal stores lifecycle evidence as part of every protected mutation, befor
 
 **Lifecycle:** `mutationJournalPermissions()` reviews exact-name Lease get and namespace-scoped ConfigMap create and get before acquiring the lock. A missing or unconfirmed intent stops the callback; the exact Lease can be released because no callback ran. After a callback starts, its result must be recorded before requesting Lease deletion, including an uncertain result after a returned error or panic. If recording fails, the local guard is unlocked but no Lease release is attempted. The UI keeps a completed policy result and reports the journal failure separately. Watcher finalization failures result in uncertain evidence rather than a successful callback record.
 
-**Permissions and retention:** Journal names depend on the acquired Lease UID; the writer needs namespace-scoped `create` and `get` for ConfigMaps in `kube-system`, but no list, patch, update or delete permission for journal records. No grants are installed. Two lifecycle objects and one policy checkpoint are kept per operation (or fewer if startup, policy preparation or finalization failed); no automatic retention or garbage collection runs. Administrators should archive reconciled completed records according to their cluster's retention policy, and leave unresolved or unconfirmed evidence intact. The lifecycle journal and policy checkpoint do not authorize automated replay or bypass the manual orphan-recovery procedure.
+**Permissions and retention:** Journal names depend on the acquired Lease UID; the writer needs namespace-scoped `create` and `get` for ConfigMaps in `kube-system`, but no list, patch, update or delete permission for journal records. No grants are installed. Two lifecycle objects and one policy checkpoint are kept per operation (or fewer if startup, policy preparation or finalization failed), plus an immutable resolution if the operator explicitly resolves it; no automatic retention or garbage collection runs. Administrators should archive reconciled completed records according to their cluster's retention policy, and leave unresolved or unconfirmed evidence intact. The lifecycle journal and policy checkpoint do not authorize automated replay or bypass the manual orphan-recovery procedure.
 
 ### mutation_checkpoint.go
 
@@ -125,6 +125,27 @@ diamondkube mutation-lock -context my-cluster -reconcile \
 - Managed-policy scope also compares the count and digest of the same observable inventory used by the checkpoint; additions to a retained inventory are newly-observed, not proof of creation by that mutation. Optional API discovery may skip types. A digest-only checkpoint can compare managed-inventory fingerprints but cannot identify individual removed resources; a digest-only repair scope has no recoverable target identities. The report explicitly identifies whether details were retained in each inventory.
 - Image lists are compared by UID and resource version only. A version change does not establish a payload change.
 - The command makes read-only GET, LIST and discovery calls with a bounded context, needs journal/Lease get access plus relevant policy get/list and image-list get access, and never requests a Lease deletion or modifies a resource. Reads are sequential, not transactionally consistent. A matching digest is not a guarantee of correct protection, a stopped writer, absence of auxiliary changes or permission to unlock. Follow manual orphan recovery independently.
+
+
+
+### mutation_resolution.go
+
+[`internal/guard/mutation_resolution.go`](../../internal/guard/mutation_resolution.go)
+
+For an interrupted operation with a confirmed checkpoint, prefer explicit resolution over the legacy manual unlock. First follow the independent stopped-writer and reconciliation checks above. Review the JSON from `-reconcile`, including the exact Lease identity and `evidenceSHA256`. Once the intended live state has been verified manually:
+
+```bash
+diamondkube mutation-lock -context my-cluster -resolve \
+  -holder 'INSPECTED_HOLDER' -uid 'INSPECTED_UID' \
+  -resource-version 'INSPECTED_VERSION' \
+  -evidence 'REVIEWED_EVIDENCE_SHA256' -confirm-stopped
+```
+
+- `ResolveMutation()` holds the local mutation guard and rereads reconciliation. It requires the exact non-expiring, non-terminating Lease from the intent and a matching fresh evidence digest. The digest includes the validated intent, outcome and checkpoint identities, the checkpoint JSON hash, and reported policy/list observations; it excludes Lease age and any later resolution record. Differences may be accepted only by the operator: this is not automatic rollback.
+- Missing evidence, digest-only inventories, unconfirmed or terminating resources, changed evidence, and an existing resolution stop the explicit resolution path. Optional discovery can still omit types; a matching digest is not a cluster-wide safety proof.
+- The immutable `-resolution` ConfigMap records the operator's stopped-and-reconciled attestation, evidence digest, journal identities, observed outcome, and timestamp. The record does not claim the human's identity or that deletion succeeded. Kubernetes audit logs, if configured, identify the API caller.
+- Journal identities are rechecked before and after appending the resolution, then the Lease is rechecked and deleted once with UID and resource-version preconditions. An unconfirmed Create never permits deletion; a failed or unconfirmed Delete retains the attestation. No automatic retry or adoption of an existing resolution occurs. Reconcile and inspect again; manual recovery remains a separate fallback for older, incomplete or already-attested operations, with all original independent confirmation requirements.
+- The command uses existing journal ConfigMap create/get and named Lease get/delete permissions plus reconciliation policy and list read access; it installs no grants and never writes policies or replays a mutation. The resolution remains discoverable via `-reconcile` after Lease deletion. Reconciliation and resolution are bounded sequential observations, not fencing against outside writers.
 
 
 ### network_proof.go

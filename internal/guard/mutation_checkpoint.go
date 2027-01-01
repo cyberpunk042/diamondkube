@@ -64,6 +64,8 @@ type mutationCheckpoint struct {
 	InventoryRetained bool                `json:"inventoryRetained"`
 	Policies          []policyObservation `json:"policies,omitempty"`
 	Lists             []listObservation   `json:"imageLists,omitempty"`
+	storageUID        types.UID
+	storageDigest     string
 }
 
 // observationKey orders distinct complete policy identities, including their API version.
@@ -238,6 +240,8 @@ func decodeMutationCheckpoint(m *corev1.ConfigMap, intent *mutationJournalReceip
 	if err := cp.validate(intent); err != nil {
 		return nil, err
 	}
+	cp.storageUID = m.UID
+	cp.storageDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(b)))
 	return &cp, nil
 }
 
