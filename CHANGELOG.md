@@ -4,6 +4,10 @@ What changed for people who use DiamondKube, the newest version first. The numbe
 
 ## Next
 
+- Fixed: the demo cluster could be made to crash. A pod without a `spec`, a deployment without a `spec.template`, or `cat` with no arguments reached a panic instead of the refusal a real API server gives. All three are refused now, with the reason.
+- Fixed: looking at several clusters could leak a goroutine for each one that didn't answer, for as long as the program ran. Now at most eight sign-in helpers may be stuck at once; the rest are skipped with a word.
+- Fixed: undoing a big change could time out after a minute and leave the cluster half-reverted. Undo now gets at least double the time the change took, up to the twenty minutes that applying gets.
+- Fixed: a malformed line in a streaming answer no longer ends the whole stream. The page skips it, says how many it skipped, and carries on.
 - **Fixed: a fix for a job could forget a folder that the job writes to.** If the job ended at the very moment we looked inside, DiamondKube took the missing answer for "the image has files there". So the fix left out `/tmp`, or said that a folder couldn't be fixed. Now a look that was cut short doesn't count. If you saved fixes for jobs with an earlier version, write them again, or check that they mention `/tmp`.
 - **Fixed: an app could stay "Not scanned yet" for good.** Trivy Operator tries each app once. If that scan fails, it doesn't try again, and doesn't always say so. DiamondKube told you to wait or to read the log, which didn't help. Now it notices that no scan is running, and shows the command that starts the missing ones again. The check says it too, for a new image that waits for its scan.
 

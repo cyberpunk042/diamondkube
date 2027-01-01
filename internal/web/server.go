@@ -43,6 +43,7 @@ type Server struct {
 	mu     sync.Mutex // one change at a time
 	before guard.Snapshot
 	undo   bool                         // before holds a snapshot that can be restored
+	took   time.Duration                // how long the last change took, so that undoing it gets a fair chance
 	record *guard.Record                // what is on now, if this program turned it on
 	runs   guard.Runs                   // what we saw inside jobs
 	fixes  []guard.Fix                  // the last ones written, not saved yet
@@ -699,6 +700,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.mu.Unlock()
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Minute) // a large cluster gets thousands of rules
 	defer cancel()
 
@@ -720,6 +722,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.before, s.undo, s.record, s.setup = before, true, record, setup
+	s.took = time.Since(started)
 	now, err := record.Bytes()
 	if err == nil {
 		err = end(now)
@@ -829,11 +832,18 @@ func (s *Server) restore(r *http.Request, do func(context.Context) error) (any, 
 		return nil, errors.New("another change is still running")
 	}
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+	// Undoing a change takes about as long as making it, so give it at least double that, up to apply's own ceiling.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.undoLimit())
 	defer cancel()
 	if err := do(ctx); err != nil {
 		return nil, err
 	}
 	s.before, s.undo, s.record, s.setup = nil, false, nil, nil
 	return map[string]bool{"ok": true}, nil
+}
+
+// undoLimit gives undoing a change at least double the time making it took, never less than a minute,
+// and never more than apply's own ceiling.
+func (s *Server) undoLimit() time.Duration {
+	return max(min(2*s.took, 20*time.Minute), time.Minute)
 }

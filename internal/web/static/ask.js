@@ -60,7 +60,7 @@ async function sendQuestion() {
     try {
       const r = await request('ask', { question: q, digest: ask.facts.digest }, 'POST', stop.signal);
       if (!r.ok) throw new Error((await r.json()).error);
-      end = await lines(r, e => { t.a += e.text; render(); });
+      end = await lines(r, e => { t.a += e.text; render(); }, true);
       if (!end) throw new Error('The connection was lost.');
       if (end.unseen) { ask.facts = null; ask.seen = false; }
       if (end.error) throw new Error(end.error);

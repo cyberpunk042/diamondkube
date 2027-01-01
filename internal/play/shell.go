@@ -112,6 +112,9 @@ func (c *Cluster) run(pod object, container string, cmd []string) (out, stderr s
 			}
 		}
 	case "head", "cat":
+		if len(args) == 0 {
+			return "", "", 0 // like the real thing: nothing to read, nothing printed
+		}
 		switch args[0] {
 		case "/proc/net/tcp":
 			return c.sockets(pod, ct), "", 0

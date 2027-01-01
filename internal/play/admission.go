@@ -41,9 +41,17 @@ const (
 // own policies, then Kyverno's. old is what it replaces, or nil.
 func (c *Cluster) admit(a asked, o, old object) error {
 	space := c.objects["/namespaces"]["/"+a.ns]
-	if a.Kind == "Pod" {
+	switch a.Kind { // the real API server rejects these before anything else
+	case "Pod":
+		if o["spec"] == nil {
+			return apierrors.NewBadRequest("Pod 'x' is invalid: spec: Required value")
+		}
 		if err := podLevel(a, o, space); err != nil {
 			return err
+		}
+	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job":
+		if at(o, "spec", "template") == nil {
+			return apierrors.NewBadRequest(fmt.Sprintf("%s 'x' is invalid: spec.template: Required value", strings.ToLower(a.Kind)))
 		}
 	}
 	if err := c.lock(a, o, old, space); err != nil {

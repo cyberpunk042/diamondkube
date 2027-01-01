@@ -307,7 +307,11 @@ func first(l []any) any {
 
 // newPod gives a pod its place. It starts a moment later. With a scheduling gate, both wait until that's gone.
 func (c *Cluster) newPod(p object) {
-	s := p["spec"].(object)
+	s, _ := p["spec"].(object) // a pod that arrived without one keeps what it has
+	if s == nil {
+		s = object{}
+		p["spec"] = s
+	}
 	if s["serviceAccountName"] == nil {
 		s["serviceAccountName"] = "default"
 	}
@@ -315,14 +319,17 @@ func (c *Cluster) newPod(p object) {
 		c.toNode(p)
 	}
 	set(p, "Pending", "status", "phase")
-	if p["metadata"].(object)["resourceVersion"] == nil {
+	if m, _ := p["metadata"].(object); m != nil && m["resourceVersion"] == nil {
 		c.keep(kindNamed("Pod"), p)
 	}
 }
 
 // toNode finds a node for a pod that has none yet.
 func (c *Cluster) toNode(p object) {
-	s := p["spec"].(object)
+	s, _ := p["spec"].(object)
+	if s == nil {
+		return
+	}
 	if nodes := c.all("/nodes"); text(s, "nodeName") == "" && len(nodes) > 0 {
 		// The one that has the fewest pods of this app, so that losing one hurts least
 		has := map[string]int{}
