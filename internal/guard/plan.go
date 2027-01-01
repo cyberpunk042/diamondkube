@@ -143,9 +143,6 @@ func (c Choices) Validate() error {
 		if errs := validation.IsDNS1123Label(c.Name); len(errs) > 0 {
 			return fmt.Errorf("%q can't name what we make: it must be a short name, with lower-case letters, numbers and dashes, and begin and end with a letter or number", c.Name)
 		}
-		if c.Name == brandDefault {
-			c.Name = "" // the default needs no answer
-		}
 	}
 	if !slices.Contains([]string{AuditOnly, Progressive, Enforce}, c.Strictness) {
 		return fmt.Errorf("unknown strictness %q", c.Strictness)
