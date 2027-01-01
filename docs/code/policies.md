@@ -23,6 +23,12 @@ flowchart LR
 
 Defines the versioned, provider-independent `SecurityIntent` (`diamondkube.io/v1alpha1`) declaration of what an organization wants to protect across admission, network, identity, runtime, supply chain, exceptions, and remediation mode. `ParseSecurityIntent()` decodes strictly (rejecting unknown fields), `Validate()` checks names, scopes and enums, `Normalize()` fills defaults and sorts/deduplicates namespace lists idempotently, and `Digest()` hashes the canonical JSON so semantically equivalent intents share one digest.
 
+### intent_compile.go
+
+[`internal/guard/intent_compile.go`](../../internal/guard/intent_compile.go)
+
+Compiles a `SecurityIntent` into concrete `Choices` based on detected cluster capabilities (`CapabilitiesFromFacts()`). `CompileIntent()` maps admission, network, identity, runtime, supply chain, and namespace scopes deterministically without hiding unsupported requirements: missing service meshes, runtime guards, scanners, or signing trust material are reported as explicit `IntentGap` entries with `Convergable: false`.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
