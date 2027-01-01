@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -425,4 +426,27 @@ func DiffRevisions(a, b *Revision) (*RevisionDiff, error) {
 	slices.Sort(diff.Removed)
 	slices.Sort(diff.Changed)
 	return diff, nil
+}
+
+// RestoreRevision loads and validates a saved revision, verifies it belongs to this cluster,
+// and restores its policies through the protected mutation lifecycle.
+func (c *Cluster) RestoreRevision(ctx context.Context, dir string, seq int) (*Revision, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rev, err := LoadRevision(dir, seq)
+	if err != nil {
+		return nil, err
+	}
+	same, err := c.Is(ctx, rev.Record)
+	if err != nil {
+		return nil, err
+	}
+	if !same {
+		return nil, errors.New("revision belongs to another cluster")
+	}
+	if err := c.Restore(ctx, Snapshot(rev.Record.policies())); err != nil {
+		return nil, err
+	}
+	return rev, nil
 }
