@@ -33,7 +33,7 @@ So the audit splits into three groups:
 | Apply the new policies, one by one | 254–266 | Yes | `Restore()` re-puts each `before` object, then removes ours |
 | Remove old policies | 276–286 | Yes | Re-put from `before` |
 | `waitReady()`, `waitKept()`, `ciliumTook()`, `gatewayTook()` | 291–307 | Yes | Same |
-| `settleGate()` — the watcher's release right | 309 | Yes | **Partly** (see "The gate" below) |
+| `settleGate()` — the watcher's release right | 309 | Yes | **Both directions** (see "The gate" below) |
 | `record()` — the saved setup | 322 | Yes | Nothing to restore; no record is returned on failure (`Apply` returns `nil, nil`) |
 | Temporary rules that leave last (`last`) | 326–331 | Yes | Removed by `Restore()`'s own passage |
 | `stillWorks()`, `systemWorks()` — the 40-second watch | 345–353 | Yes | Same. This is the expensive protection: an app that breaks *after* the rules are all in still triggers a full rollback |
@@ -48,16 +48,16 @@ So the audit splits into three groups:
 
 **Verdict:** acceptable, but the audit should record it as a known residue. The cheapest honest fix is one line in the two failure paths at apply.go:200 and apply.go:208 — either delete the list we just wrote, or say in the error message that it stayed.
 
-## The gate: the one protected step with a hole
+## The gate: covered in both directions
 
-`settleGate()` (gate.go:288) does two different jobs, and only one of them rolls back cleanly:
+`settleGate()` (gate.go:288) does two different jobs, and the rollback handles both:
 
-- **Gate newly on** (`hasGate(now)`): it writes the watcher's release right (`allowRelease()`). If a later step fails, `Restore()` puts the old policies back — which *doesn't* contain the gate — and `settleGate(ctx, now, before)` at the end of `Restore()` (apply.go:775) sees `hasGate(before) == false` after `hasGate(now) == true`, so it **deletes the release right and un-gates every waiting pod**. Covered. `TestScanFirst` in gate_test.go checks exactly this.
-- **Gate newly off** (`hasGate(before) && !hasGate(now)`): `settleGate` deletes the release right, deletes stand-in pods, and un-gates everything that still waits (gate.go:306–330). This runs *inside* the protected section, so a later failure triggers `Restore()` — which re-puts the old policies (gate on again), and its own `settleGate` call sees the gate is in `before`… but the release right was already deleted, and **`Restore()` does not re-run `allowRelease()`**. The re-put of the old gate policy happens, and the old snapshot's release right is *not* part of `managed()`'s policy list either — it lives in `gate.yaml`'s RBAC parts, which `managed()` never lists.
+- **Gate newly on** (`hasGate(now)`): it writes the watcher's release right (`allowRelease()`). If a later step fails, `Restore()` puts the old policies back — which *don't* contain the gate — and its closing line, `settleGate(ctx, now, before)` (apply.go:775), sees a cluster that waits but a target that doesn't. It **deletes the release right and un-gates every waiting pod**, because after the rollback nobody else would.
+- **Gate newly off** (`hasGate(before) && !hasGate(now)`): `settleGate` deletes the release right, deletes stand-in pods, and un-gates everything that still waits (gate.go:306–330). If a later step fails, `Restore()` re-puts the old policies (gate on again), and the same closing line runs with its arguments swapped — the target *does* contain the gate, so `allowRelease()` re-runs and the watcher's right to un-gate comes back.
 
-  What actually happens: after such a rollback, the old gate policy is back in the cluster (pods get gated again by the MutatingPolicy), but the watcher's right to un-gate them is gone until the next successful apply or wizard run. The check in gate.go catches this — it reports Broken, "the watcher lost its right to let them start: the role `diamondkube-release`. Run the wizard again." **So the cluster is recoverable and the check tells you, but the rollback is not self-healing here.** This is a real, narrow gap.
+The argument order at apply.go:775 is the whole trick: `Restore()` calls `settleGate(ctx, now, before)` where `now` is the cluster as it stands and `before` is the snapshot being restored, so the function's two parameters read backwards compared with apply's call. Both directions land where the snapshot says they should. `TestScanFirst` in gate_test.go pins the second one at its end: "Undo lets go what still waits, and takes the watcher's right back."
 
-**Verdict:** the "gate on → fail" direction is fully covered. The "gate off → fail" direction strands waiting pods with the check as the safety net. If this is ever fixed, the fix is in `Restore()`: after putting back a snapshot whose policies contain the gate, re-apply the release right (i.e. call the `hasGate(now)` branch of `settleGate` regardless of the *before* side).
+**Verdict:** the gate rolls back cleanly in both directions. The one thing to remember when changing this code: the swapped arguments at apply.go:775 are deliberate — renaming or "fixing" that call site would break the strand the swap prevents.
 
 ## The brand: one name, two readers
 
@@ -81,11 +81,13 @@ These are outside `managed()`, so `Restore()` can neither restore nor damage the
 - **Kyverno's own generated namespace labels** — `put()` takes over objects Kyverno generated (`byKyverno()` → `asOurs()`, apply.go:411–437). On rollback, `Restore()` re-puts the snapshot objects; if the snapshot object was ours and Kyverno had regenerated its copy, the UID-preconditioned delete in `put()` handles the swap again. Covered.
 - **The `Record` file on disk** — written by the caller (`web/server.go`), only after a successful apply. A failed apply returns `nil, nil`, so nothing is saved and nothing old is overwritten (`Record.Save()` refuses to replace a file for a different cluster anyway, record.go:150).
 
-## Concurrency: two applies can't interleave
+## Concurrency: two applies can't interleave, and the watcher is told
 
 `web/server.go` guards every mutating endpoint with `s.mu.TryLock()` (apply at 650, restore at 831): a second change gets "another change is still running" instead of queueing. The rollback therefore always sees the same world it rolled into. The `undo` state (`s.before, s.undo = before, true`, server.go:724) is only set on success, so `undoLast` can't restore a snapshot from an apply that failed — the server would say "there is nothing to undo since the wizard started". Correct.
 
-One caveat worth writing down: `s.undo` lives in the server's memory. Restart the server between a successful apply and an undo, and the in-memory snapshot is gone — the cluster keeps the new rules, and the only way back is the wizard again (or the exported record). The snapshot is *not* persisted anywhere. `docs/limits.md` should say this; it currently doesn't.
+The watcher is told, twice over. Before every apply, the server calls `PauseWatcher()` (watcher.go:676), which writes the `changing-until` key with a 25-minute lease (watcher.go:687); the watcher honors it while `0 < until < 1h` (watcher.go:604), so the lease covers apply's own 20-minute ceiling (web/server.go:704) with margin. After apply, `end()` clears the key — and on failure passes the *old* setup, so the watcher resumes comparing the cluster with the rules that were there before. A crash mid-apply costs the watcher at most 25 minutes of silence, after which it reports the residue it finds.
+
+One caveat worth writing down: the undo snapshot lives in the server's memory only — restarting between a successful apply and an undo loses it, and the cluster keeps the new rules. That is a known and documented limit, not a gap: `docs/limits.md:27` says "Undo works until you close the program."
 
 ## Tests that pin the promises
 
@@ -99,17 +101,14 @@ One caveat worth writing down: `s.undo` lives in the server's memory. Restart th
 
 What is **not** tested today:
 
-- A failed apply after `settleGate`'s gate-off branch (the strand above). No test reaches that interleaving.
 - The residue of a failed `saveRefused`/`saveScanned` — nothing asserts the list's state after a direct-return failure, because nothing defines it.
 - Brand consistency between the list writers and the list readers (the brand gap above).
 
 ## Summary
 
-The rollback is stronger than it looks — the 20-minute detached deadline, the stray-temporary-rule cleanup, the UID-preconditioned take-over, and the 40-second post-apply app watch are all deliberate, and the protected section covers everything from the first temporary rule to the last verification. The honest gaps, in the order they'd bite:
+The rollback is stronger than it looks — the 20-minute detached deadline, the deliberately swapped `settleGate` arguments in `Restore()`, the stray-temporary-rule cleanup, the UID-preconditioned take-over, and the 40-second post-apply app watch are all deliberate, and the protected section covers everything from the first temporary rule to the last verification. Both gate directions roll back cleanly; a failed apply can't strand waiting pods or lose the watcher's release right. The honest gaps, in the order they'd bite:
 
-1. **Gate-off-then-fail strands waiting pods** until the check's Broken notice or the next wizard run. Narrow, detectable, not self-healing.
-2. **List residue from a direct-return failure** is silent: no error mentions it, no check reports it.
-3. **The in-memory snapshot** dies with the server; undo is a session, not a durable promise.
-4. **The brand** is written unbranded and read branded on the watcher side — an inconsistency that predates any rollback question but was found by this audit.
+1. **List residue from a direct-return failure** is silent: no error mentions it, no check reports it. This is the only real residue a failed apply leaves.
+2. **The brand** is written unbranded and read branded on the watcher side — an inconsistency that predates any rollback question but was found by this audit.
 
-None of these can corrupt the rules themselves. Each is a state the operator must be told about, and the two that aren't (1 and 2) are the ones this document now names.
+The in-memory undo snapshot is a known, documented limit (`docs/limits.md:27`), not a gap. Nothing a failed apply leaves can corrupt the rules themselves.
