@@ -6,7 +6,7 @@ DiamondKube was built to discover, harden, verify and continuously monitor Kuber
 
 The next objective is to answer a harder question: **how do we keep an explicitly desired security posture working, across changing clusters, while making security changes safe, governed, observable and recoverable?**
 
-This guide explains the architecture added through [PR #41](https://github.com/cyberpunk042/diamondkube/pull/41), why each component exists, what operators can already use, and what is still a design or integration task. It is a snapshot of the implementation at commit [588015ae](https://github.com/cyberpunk042/diamondkube/commit/588015ae70f9549e7d3ba5c02620e67682ff719e), not a claim that every component is deployed as a production controller. The [original plan](plan.md) remains useful for its original requirements and security coverage.
+This guide explains the architecture added through [PR #42](https://github.com/cyberpunk042/diamondkube/pull/42), why each component exists, what operators can already use, and what is still a design or integration task. It is a snapshot of the implementation at commit [7850301d](https://github.com/cyberpunk042/diamondkube/commit/7850301d741864b8abb22f9e4a085624ce5839bf), not a claim that every component is deployed as a production controller. The [original plan](plan.md) remains useful for its original requirements and security coverage.
 
 ## The vision
 
@@ -29,7 +29,8 @@ flowchart TD
     K --> E["Provider readiness, observations, and proofs"]
     E --> V["Effective security assurance"]
     M --> J["Immutable mutation journal"]
-    V -. "Future durable evidence integration" .-> R
+    V -. "Future evidence collection" .-> EB["EvidenceBundle: digest-linked cycle evidence"]
+    EB -. "Future durable evidence storage" .-> R
 ```
 
 Solid arrows describe the existing responsibilities and data flow; dashed arrows identify integration work. The interactive wizard and existing protected mutation operations continue to work independently of the proposed end-to-end remediation adapter. The new read-only reconciliation command stops at the proposal. The controller core can call injected execution and verification hooks, but is not itself an installed, production-ready reconciliation service.
@@ -46,6 +47,7 @@ Solid arrows describe the existing responsibilities and data flow; dashed arrows
 | [Continuous loop and CLI](#7-continuous-reconciliation) (#37–38) | Reuse one observation/planning/authorization sequence instead of creating competing paths. | Injectable controller loop and a read-only CLI; live execution, deployment and durable controller state remain integration tasks. |
 | [Effective assurance](#8-effective-security-assurance) (#39) | A rule that exists is not the same as a rule that works. | Deterministic evaluation of supplied evidence. |
 | [Inheritance and fleet rollout](#9-policy-inheritance-and-fleet-rollout) (#40–41) | Make security baselines consistent across environments and limit rollout blast radius. | Non-weakening intent composition and a pure staged eligibility evaluator; not a fleet execution service. |
+| [Evidence bundles](#evidence-bundles) (#42) | Link a cycle's reported intent, decision, execution and verification evidence. | Digest-sealed record and optional previous-digest link; trusted collection, chain validation and storage remain integration tasks. |
 
 ## 2. Reliable mutation and recovery
 
@@ -284,6 +286,14 @@ The evaluator defaults to a 24-hour maximum proof age and reduces confidence whe
 
 See [effective.go](../internal/guard/effective.go) and [the existing security proof/report mechanisms](reports.md).
 
+### Evidence bundles
+
+PR #42 adds `EvidenceBundle` and `SealEvidence`. A bundle ties the supplied intent digest, reconciliation status, optional plan/approval digests, mutation outcome and journal reference, exception evaluations, and assurance tier to a cluster identifier and timestamp. It can optionally refer to a preceding bundle's digest. `Verify` validates the record's fields and recomputes its SHA-256 digest.
+
+This is the shape of an audit trail, not a complete evidence service. The bundle seals the caller-supplied values; it does not independently fetch the referenced intent, approval or journal, prove that they belong together, validate continuity across a series of bundles, sign an operator's identity, or persist the chain. A hash can reveal changes relative to a trusted digest; it cannot prevent a party with write access from rebuilding an entire unanchored chain. Future integration must bind real cycle artifacts, verify references and chain ordering, and store or anchor the chain independently before claiming durable assurance.
+
+See [evidence.go](../internal/guard/evidence.go).
+
 ## 9. Policy inheritance and fleet rollout
 
 ### Inheritance
@@ -330,7 +340,7 @@ We have implemented much of the domain model and the deterministic decision mach
 | Persistent controller | Wire observe-first loop into optional runtime/CLI and watcher; durable cycle state, health/metrics, bounded queues, periodic resync, cancellation and error handling. | Restart and concurrency tests show no duplicate or unauthorized writes; optional deployment remains least-privilege and read-only by default. |
 | Unified security intelligence | Extend existing attack-path and inventory capabilities into a relationship model spanning workloads, identities, permissions, network, images, vulnerabilities and evidence; add impact analysis. | Explain which controls affect a proposed change and which effects remain unknown; verify important predictions rather than treating simulation as proof. |
 | Fleet and GitOps | Persist rollout and verification status, version per-cluster compilation, enforce inheritance semantics, design Git-owned versus directly managed resources, PR-based remediation, progressive rollouts. | A failed/unverified stage prevents later changes; no two writers compete over a managed resource; fleet review stays usable with offline clusters. |
-| Continuous assurance and compliance | Feed existing discovery, readiness and tests into assurance evaluation; evidence freshness, historical control results, versioned control packs, optionally signed audit bundles and independent storage. | Every claimed assurance level links to evidence, scope, timestamp and limits; compliance support is not certification. |
+| Continuous assurance and compliance | Feed existing discovery, readiness and tests into assurance evaluation; assemble bundles from real cycle artifacts, validate references and chain continuity; durable independently anchored storage, evidence freshness, historical control results and versioned control packs. | Every claimed assurance level links to evidence, scope, timestamp and limits; compliance support is not certification. |
 | AI-assisted security | Structured evidence and proposals, safe local or optional remote LLM integration, read-only tools, untrusted-input handling. | AI can explain and recommend, but cannot bypass schema validation, authenticated authorization, mutation or verification gates. |
 | Production platform maturity | Validate EKS/GKE/AKS with access; long-running load and fault injection; provider upgrade matrix, bounded API use, RBAC, release provenance, backup/recovery and secure optional management plane. | Publish measured compatibility and failure-mode results, explicitly distinguish tested from untested environments. |
 
