@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	authv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,15 +62,44 @@ func validJournalIdentity(s string) bool {
 	return s != "" && len(s) <= 256 && !strings.ContainsRune(s, '\x00')
 }
 
+// validMutationOperation accepts only the documented mutation operation kinds.
+func validMutationOperation(operation string) bool {
+	switch operation {
+	case "apply", "restore", "remove", "put-back", "unspecified":
+		return true
+	default:
+		return false
+	}
+}
+
+// mutationJournalPermissions checks the extra rights needed by the journal before reserving
+// the Lease. ConfigMap names depend on the future Lease UID, so get and create are namespace-scoped.
+func (c *Cluster) mutationJournalPermissions(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, mutationLeaseTimeout)
+	defer cancel()
+	for _, attr := range []authv1.ResourceAttributes{
+		{Namespace: mutationLeaseNamespace, Verb: "get", Group: "coordination.k8s.io", Version: "v1", Resource: "leases", Name: mutationLeaseName},
+		{Namespace: mutationLeaseNamespace, Verb: "create", Version: "v1", Resource: "configmaps"},
+		{Namespace: mutationLeaseNamespace, Verb: "get", Version: "v1", Resource: "configmaps"},
+	} {
+		where := attr.Namespace
+		if attr.Name != "" {
+			where += "/" + attr.Name
+		}
+		if err := c.reviewMutationPermission(ctx, &attr, where); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
 // validate rejects incomplete, unknown or impossible entries rather than treating them as evidence.
 func (e mutationJournalEntry) validate() error {
 	if e.Version != mutationJournalVersion || !validJournalIdentity(e.Holder) ||
 		!validJournalIdentity(string(e.LeaseUID)) || !validJournalIdentity(e.LeaseVersion) || e.At.IsZero() {
 		return errors.New("invalid mutation journal identity, schema version or timestamp")
 	}
-	switch e.Operation {
-	case "apply", "restore", "remove", "put-back", "unspecified":
-	default:
+	if !validMutationOperation(e.Operation) {
 		return errors.New("unknown mutation journal operation")
 	}
 	switch e.Stage {

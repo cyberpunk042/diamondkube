@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cyberpunk042/diamondkube/internal/guard"
@@ -161,5 +162,35 @@ func TestMutationLeaseReadOnlyEndpoint(t *testing.T) {
 	}
 	if err := lease.Release(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A completed callback keeps its result even if the outcome journal is unavailable.
+// The operator gets a warning and the cluster-wide reservation is not released.
+func TestCompletedRestoreRetainsSuccessOnJournalFailure(t *testing.T) {
+	var writes atomic.Int32
+	s := clusterHandlerWith(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/namespaces/kube-system/configmaps") && writes.Add(1) == 2 {
+				http.Error(w, "journal result denied", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	s.undo = true
+	r := httptest.NewRequest(http.MethodPost, "/api/undo", nil)
+	v, err := s.restore(r, true, func(context.Context, *guard.Mutation) error { return nil })
+	if err != nil || s.undo {
+		t.Fatalf("successful restore was lost: result %v, err %v, undo %v", v, err, s.undo)
+	}
+	result, ok := v.(map[string]any)
+	warning, _ := result["warning"].(string)
+	if !ok || result["ok"] != true || !strings.Contains(warning, "journal outcome was not confirmed") {
+		t.Fatalf("missing success warning: %v", v)
+	}
+	info, err := s.cluster.InspectMutationLease(t.Context())
+	if err != nil || info == nil || !info.Exists {
+		t.Fatalf("unknown outcome released the Lease: %+v %v", info, err)
 	}
 }

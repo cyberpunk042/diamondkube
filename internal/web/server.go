@@ -708,7 +708,8 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	out, flush := json.NewEncoder(w), http.NewResponseController(w)
 	emit := func(e guard.Event) { _ = out.Encode(e); _ = flush.Flush() }
-	err := s.cluster.WithMutation(ctx, func(m *guard.Mutation) error {
+	applied := false
+	err := s.cluster.WithMutationOperation(ctx, "apply", func(m *guard.Mutation) error {
 		// Otherwise the watcher would raise the alarm about the wizard's own changes.
 		setup, end, err := s.cluster.PauseWatcher(ctx)
 		if err != nil {
@@ -718,6 +719,7 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return errors.Join(err, end(nil))
 		}
+		applied = true
 		s.before, s.undo, s.record, s.setup = before, true, record, setup
 		s.took = time.Since(started)
 		now, err := record.Bytes()
@@ -727,15 +729,14 @@ func (s *Server) apply(w http.ResponseWriter, r *http.Request) {
 			err = errors.Join(err, end(nil))
 		}
 		if err != nil {
-			emit(guard.Event{Level: "error", Message: "Your rules are on, but the watcher still has the earlier ones: " + err.Error(), Percent: 100})
+			return fmt.Errorf("Your rules are on, but the watcher still has the earlier ones: %w", err)
 		} else if setup != nil {
 			emit(guard.Event{Level: "ok", Message: "The watcher now compares your cluster with these rules.", Percent: 100})
 		}
 		return nil
 	})
 	if err != nil {
-		var release *guard.MutationReleaseError
-		if !errors.As(err, &release) || !release.Completed {
+		if !applied {
 			_ = out.Encode(map[string]any{"done": true, "error": err.Error(), "changed": errors.Is(err, guard.ErrChanged)})
 			return
 		}
@@ -844,10 +845,15 @@ func (s *Server) restore(r *http.Request, requireUndo bool, do func(context.Cont
 	// Undoing a change takes about as long as making it, so give it at least double that, up to apply's own ceiling.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.undoLimit())
 	defer cancel()
-	err := s.cluster.WithMutation(ctx, func(m *guard.Mutation) error { return do(ctx, m) })
+	operation := "remove"
+	if requireUndo {
+		operation = "restore"
+	}
+	err := s.cluster.WithMutationOperation(ctx, operation, func(m *guard.Mutation) error { return do(ctx, m) })
 	if err != nil {
 		var release *guard.MutationReleaseError
-		if !errors.As(err, &release) || !release.Completed {
+		var journal *guard.MutationJournalError
+		if !(errors.As(err, &release) && release.Completed) && !(errors.As(err, &journal) && journal.Completed) {
 			return nil, err
 		}
 	}
