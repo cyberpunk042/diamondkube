@@ -44,6 +44,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`remediation_test.go`](../../internal/guard/remediation_test.go) | Deterministic remediation plan risk classification, mode gating (`observe`, `approval-required`, `controlled`), digest determinism, sorting, and error rejection |
 | [`approval_test.go`](../../internal/guard/approval_test.go) | Digest-bound approval verification, expiration, cluster and namespace scoping, elevated critical-change requirement, approver allowlists, and separation-of-duties enforcement |
 | [`security_exception_test.go`](../../internal/guard/security_exception_test.go) | Strict `SecurityException` parsing, digests, and governance evaluation of active, expiring-soon, expired, unapproved, overly broad, and invalid exceptions |
+| [`controller_test.go`](../../internal/guard/controller_test.go) | Continuous control-loop modes (`observe`, `recommend`, `approval-required`), execution/verification gating, error health state, coalesced triggers, and the `ReconcileRecord()` shortcut |
 | [`gate_test.go`](../../internal/guard/gate_test.go) | On the pretend cluster, a new image waits, is scanned and starts. Only the watcher can let it go, and Undo lets everything go. The list never gets too big for a config map |
 | [`kev_test.go`](../../internal/guard/kev_test.go) | Only https, or a mirror on this computer or its own network, may supply the list; a password in the address never reaches the UI |
 

@@ -278,6 +278,12 @@ Changes a YAML file that a person wrote. Reading YAML and writing it again would
 
 ## Watching it
 
+### controller.go
+
+[`internal/guard/controller.go`](../../internal/guard/controller.go)
+
+Runs the optional persistent control loop (`Observe → Evaluate → Plan → Authorize → Execute → Verify → Record`) on top of `ReconcileThreeWay()`, `BuildRemediationPlan()`, and `AuthorizeRemediation()`. Defaults to `observe`-only, never executes in `observe` or `recommend` mode or when authorization fails, coalesces repeated `Trigger()` signals, backs off exponentially on consecutive errors, and exposes `Status()` and `Healthy()`.
+
 ### watch.go
 
 [`internal/guard/watch.go`](../../internal/guard/watch.go)
