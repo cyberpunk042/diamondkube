@@ -39,6 +39,7 @@ const usage = `Usage:
   diamondkube clusters see all your clusters side by side, the weakest first
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
+  diamondkube reconcile validate a SecurityIntent or run read-only reconciliation and remediation planning
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -103,6 +104,9 @@ func main() {
 	if len(args) > 0 && args[0] == "revisions" {
 		os.Exit(revisions(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "reconcile" {
+		os.Exit(reconcile(args[1:]))
+	}
 	if len(args) > 0 && args[0] == "report" {
 		if err := report(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
@@ -138,7 +142,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, report, mutation-lock, mutation-journal and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, reconcile, report, mutation-lock, mutation-journal and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -405,6 +409,163 @@ func revisions(args []string) int {
 		fmt.Printf("#%-4d %s  %s  (%d policies)%s\n", s.Seq, s.At.Format(time.RFC3339), s.Digest[:12], s.Policies, note)
 	}
 	return 0
+}
+
+// reconcile validates a SecurityIntent offline (-validate), or runs read-only reconciliation
+// and deterministic remediation planning against a cluster. It never modifies the cluster.
+// Exit codes: 0 converged/valid, 1 drift or conflict, 2 unknown or error.
+func reconcile(args []string) int {
+	var o options
+	f := flag.NewFlagSet("diamondkube reconcile", flag.ContinueOnError)
+	o.flags(f)
+	intentPath := f.String("intent", "", "SecurityIntent YAML/JSON file for three-way reconciliation or offline validation")
+	validateOnly := f.Bool("validate", false, "validate and normalize -intent offline without connecting to a cluster")
+	mode := f.String("mode", "", "remediation mode: observe, recommend, approval-required or controlled (default: intent mode or observe)")
+	asJSON := f.Bool("json", false, "write JSON")
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
+		return 2
+	}
+	if err := f.Parse(args); err != nil {
+		return 2
+	}
+	if f.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
+	}
+	writeJSON := func(v any) int {
+		e := json.NewEncoder(os.Stdout)
+		e.SetIndent("", "  ")
+		if err := e.Encode(v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+
+	var intent *guard.SecurityIntent
+	var intentDigest string
+	if *intentPath != "" {
+		b, err := os.ReadFile(*intentPath)
+		if err != nil {
+			return fail(err)
+		}
+		if intent, err = guard.ParseSecurityIntent(b); err != nil {
+			return fail(err)
+		}
+		if intentDigest, err = intent.Digest(); err != nil {
+			return fail(err)
+		}
+	}
+	if *validateOnly {
+		if intent == nil {
+			return fail(errors.New("-validate requires -intent FILE"))
+		}
+		if *asJSON {
+			return writeJSON(map[string]any{"digest": intentDigest, "intent": intent})
+		}
+		fmt.Printf("Valid %s %s (digest %s)\n", intent.Kind, intent.Metadata.Name, intentDigest[:12])
+		return 0
+	}
+
+	applied, err := guard.LoadRecord(o.file)
+	if err != nil && (!errors.Is(err, os.ErrNotExist) || intent == nil) {
+		return fail(err)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		applied = nil
+	}
+	c, err := guard.Connect(o.kubeconfig, o.context)
+	if err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	var (
+		compiled *guard.CompiledIntent
+		report   *guard.ThreeWayReport
+	)
+	planMode := *mode
+	if intent != nil {
+		if planMode == "" {
+			planMode = intent.Spec.Remediation.Mode
+		}
+		ws, err := c.Workloads(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		var base guard.Choices
+		if applied != nil {
+			base = applied.Answers
+		}
+		facts, err := c.Facts(ctx, ws, base)
+		if err != nil {
+			return fail(err)
+		}
+		nsSet := map[string]bool{}
+		for _, w := range ws {
+			nsSet[w.Namespace] = true
+		}
+		namespaces := make([]string, 0, len(nsSet))
+		for ns := range nsSet {
+			namespaces = append(namespaces, ns)
+		}
+		slices.Sort(namespaces)
+		compiled, err = guard.CompileIntent(intent, c.Capabilities(facts), namespaces, base)
+		if err != nil {
+			return fail(err)
+		}
+		desired, err := guard.BuildPlan(ws, compiled.Choices, facts)
+		if err != nil {
+			return fail(err)
+		}
+		observed, err := c.ObserveThreeWay(ctx, desired, applied)
+		if err != nil {
+			return fail(err)
+		}
+		report, err = guard.ReconcileThreeWay(desired, applied, observed)
+		if err != nil {
+			return fail(err)
+		}
+	} else {
+		report, err = c.ReconcileRecord(ctx, applied)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	plan, err := guard.BuildRemediationPlan(report, planMode)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		out := map[string]any{"report": report, "plan": plan}
+		if compiled != nil {
+			out["compiled"] = compiled
+		}
+		if code := writeJSON(out); code != 0 {
+			return code
+		}
+	} else {
+		if compiled != nil && len(compiled.Gaps) > 0 {
+			fmt.Printf("Capability gaps (%d):\n", len(compiled.Gaps))
+			for _, g := range compiled.Gaps {
+				fmt.Printf("  %-12s %-10s %s\n", g.Domain, g.Desired, g.Reason)
+			}
+			fmt.Println()
+		}
+		fmt.Print(report.Text())
+		fmt.Println()
+		fmt.Print(plan.Text())
+	}
+	switch report.Status {
+	case guard.ThreeWayConverged:
+		return 0
+	case guard.ThreeWayUnknownState:
+		return 2
+	default:
+		return 1
+	}
 }
 
 // clusters exits with 0, or with 1 if one is below the level you asked for, and 2 if one couldn't be read.
