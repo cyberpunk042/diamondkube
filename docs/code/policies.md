@@ -35,6 +35,12 @@ Compiles a `SecurityIntent` into concrete `Choices` based on detected cluster ca
 
 Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
 
+### remediation.go
+
+[`internal/guard/remediation.go`](../../internal/guard/remediation.go)
+
+Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` with impact-based risk levels (`low`, `moderate`, `high`, `critical`, `unknown`) and authorization decisions (`none`, `auto-eligible`, `approval-required`, `elevated-approval`, `stop`). `observe` mode stops every change, `controlled` mode permits `auto-eligible` only for low-risk monitoring restores, and `unknown`/conflicting states always stop for manual review.
+
 ### plan.go
 
 [`internal/guard/plan.go`](../../internal/guard/plan.go)
