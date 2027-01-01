@@ -326,3 +326,103 @@ func SaveRevision(dir string, r *Record, note string) (*RevisionSummary, error) 
 		File:         name,
 	}, nil
 }
+
+// RevisionDiff describes the answer and policy differences between two validated revisions.
+type RevisionDiff struct {
+	From      int          `json:"from"`
+	To        int          `json:"to"`
+	Answers   []Difference `json:"answers"`
+	Added     []string     `json:"added"`
+	Removed   []string     `json:"removed"`
+	Changed   []string     `json:"changed"`
+	Unchanged int          `json:"unchanged"`
+}
+
+// Empty reports whether both revisions have identical answers and policy contents.
+func (d *RevisionDiff) Empty() bool {
+	return len(d.Answers) == 0 && len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0
+}
+
+// Text formats the revision diff for terminal output.
+func (d *RevisionDiff) Text() string {
+	if d.Empty() {
+		return fmt.Sprintf("Revisions %d and %d are identical.\n", d.From, d.To)
+	}
+	var b strings.Builder
+	if len(d.Answers) > 0 {
+		b.WriteString(CompareText(fmt.Sprintf("revision %d", d.From), fmt.Sprintf("revision %d", d.To), d.Answers))
+		b.WriteByte('\n')
+	}
+	for _, group := range []struct {
+		label string
+		items []string
+	}{
+		{"Added", d.Added},
+		{"Removed", d.Removed},
+		{"Changed", d.Changed},
+	} {
+		for _, item := range group.items {
+			fmt.Fprintf(&b, "%-8s %s\n", group.label, item)
+		}
+	}
+	fmt.Fprintf(&b, "\n%d unchanged.\n", d.Unchanged)
+	return b.String()
+}
+
+// DiffRevisions compares answers and policy fingerprints between two validated revisions
+// from the same cluster.
+func DiffRevisions(a, b *Revision) (*RevisionDiff, error) {
+	if a == nil || b == nil || a.Record == nil || b.Record == nil {
+		return nil, errors.New("diff requires two valid revisions")
+	}
+	if a.Cluster != b.Cluster {
+		return nil, fmt.Errorf("cannot diff revisions from different clusters (%s vs %s)", a.Cluster, b.Cluster)
+	}
+	fingerprints := func(r *Record) (map[string]string, error) {
+		out := make(map[string]string, len(r.Policies))
+		for _, o := range r.policies() {
+			digest, err := policyContentDigest(o)
+			if err != nil {
+				return nil, err
+			}
+			out[key(o)] = digest
+		}
+		return out, nil
+	}
+	left, err := fingerprints(a.Record)
+	if err != nil {
+		return nil, err
+	}
+	right, err := fingerprints(b.Record)
+	if err != nil {
+		return nil, err
+	}
+	diff := &RevisionDiff{
+		From:    a.Seq,
+		To:      b.Seq,
+		Answers: Compare(a.Record, b.Record),
+		Added:   []string{},
+		Removed: []string{},
+		Changed: []string{},
+	}
+	for k, rf := range right {
+		lf, ok := left[k]
+		switch {
+		case !ok:
+			diff.Added = append(diff.Added, k)
+		case lf != rf:
+			diff.Changed = append(diff.Changed, k)
+		default:
+			diff.Unchanged++
+		}
+	}
+	for k := range left {
+		if _, ok := right[k]; !ok {
+			diff.Removed = append(diff.Removed, k)
+		}
+	}
+	slices.Sort(diff.Added)
+	slices.Sort(diff.Removed)
+	slices.Sort(diff.Changed)
+	return diff, nil
+}

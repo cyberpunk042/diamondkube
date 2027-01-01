@@ -87,11 +87,56 @@ func TestExportNamesMissingSavedFile(t *testing.T) {
 	}
 }
 
+func TestRevisionsCLI(t *testing.T) {
+	dir := t.TempDir()
+	// Empty store lists cleanly.
+	if got := revisions([]string{"-dir", dir}); got != 0 {
+		t.Fatalf("empty list: got %d, want 0", got)
+	}
+	if got := revisions([]string{"-dir", dir, "-json"}); got != 0 {
+		t.Fatalf("empty json list: got %d, want 0", got)
+	}
+	r1 := &guard.Record{
+		Version: 1, Cluster: "one",
+		Answers:  guard.Choices{Profile: guard.Dev, Strictness: guard.Enforce, Runtime: "Off", Network: "Off", Images: "Off"},
+		Places:   []string{},
+		Policies: []map[string]any{},
+	}
+	if _, err := guard.SaveRevision(dir, r1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	r2 := *r1
+	r2.Answers.Profile = guard.Production
+	if _, err := guard.SaveRevision(dir, &r2, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if got := revisions([]string{"-dir", dir, "-show", "1"}); got != 0 {
+		t.Fatalf("show: got %d, want 0", got)
+	}
+	if got := revisions([]string{"-dir", dir, "-diff", "1:1"}); got != 0 {
+		t.Fatalf("identical diff: got %d, want 0", got)
+	}
+	if got := revisions([]string{"-dir", dir, "-diff", "1:2", "-json"}); got != 1 {
+		t.Fatalf("different diff: got %d, want 1", got)
+	}
+	for _, bad := range [][]string{
+		{"-dir", dir, "-diff", "bad"},
+		{"-dir", dir, "-diff", "0:1"},
+		{"-dir", dir, "-show", "1", "-diff", "1:2"},
+		{"-dir", dir, "-show", "99"},
+		{"-dir", dir, "extra"},
+	} {
+		if got := revisions(bad); got != 2 {
+			t.Errorf("revisions(%v): got %d, want 2", bad, got)
+		}
+	}
+}
+
 // The usage text, the unknown-command error, and the dispatch in main()
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "report", "version"}
+	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)

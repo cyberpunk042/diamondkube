@@ -73,6 +73,15 @@ func observationKey(o policyObservation) string {
 	return strings.Join([]string{o.APIVersion, o.Kind, o.Namespace, o.Name}, "\x00")
 }
 
+// policyContentDigest hashes only the fields that Restore compares (spec, labels, annotations).
+func policyContentDigest(o *unstructured.Unstructured) (string, error) {
+	b, err := json.Marshal(map[string]any{"spec": o.Object["spec"], "labels": o.GetLabels(), "annotations": o.GetAnnotations()})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b)), nil
+}
+
 // observedPolicy hashes only the fields that Restore compares. It never stores raw spec,
 // labels, annotations, Secret contents or status. Missing resources have identity only.
 func observedPolicy(o *unstructured.Unstructured, exists bool) (policyObservation, error) {
@@ -81,11 +90,11 @@ func observedPolicy(o *unstructured.Unstructured, exists bool) (policyObservatio
 	}
 	v := policyObservation{APIVersion: o.GetAPIVersion(), Kind: o.GetKind(), Namespace: o.GetNamespace(), Name: o.GetName(), Exists: exists}
 	if exists {
-		b, err := json.Marshal(map[string]any{"spec": o.Object["spec"], "labels": o.GetLabels(), "annotations": o.GetAnnotations()})
+		content, err := policyContentDigest(o)
 		if err != nil {
 			return v, err
 		}
-		v.UID, v.Version, v.Content, v.Managed = o.GetUID(), o.GetResourceVersion(), fmt.Sprintf("%x", sha256.Sum256(b)), ours(o)
+		v.UID, v.Version, v.Content, v.Managed = o.GetUID(), o.GetResourceVersion(), content, ours(o)
 	}
 	return v, v.validate()
 }

@@ -17,7 +17,7 @@ Everything around the core. These packages are small on purpose, and each one ca
 
 [`main.go`](../../main.go)
 
-The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()`, `compare()`, `report()` and `mutationLock()`, with one function each. `version` says which release this is, or which commit it was built from. They read their options, call package `guard`, and print the result. [`main_test.go`](../../main_test.go) covers the cluster-free commands: `compare()`'s 0/1/2 exit codes, `clusters()`' rejection of an unknown level or missing kubeconfig, and `export()`'s argument checks. Started as a plugin of kubectl, `help()` writes `kubectl diamondkube` in the usage.
+The commands. Without one, `run()` starts the local server and prints the link. The others are `check()`, `export()`, `watch()`, `learn()`, `clusters()`, `compare()`, `revisions()`, `report()` and `mutationLock()`, with one function each. `version` says which release this is, or which commit it was built from. They read their options, call package `guard`, and print the result. [`main_test.go`](../../main_test.go) covers the cluster-free commands: `compare()`'s 0/1/2 exit codes, `revisions()`' list/show/diff flow, `clusters()`' rejection of an unknown level or missing kubeconfig, and `export()`'s argument checks. Started as a plugin of kubectl, `help()` writes `kubectl diamondkube` in the usage.
 
 **Good to know**
 
