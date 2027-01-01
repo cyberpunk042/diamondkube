@@ -167,9 +167,12 @@ func TestRefusedListRecovery(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			old := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
-					Namespace: WatcherSpace, Name: RefusedList, UID: "original", ResourceVersion: "1",
-					Labels: map[string]string{managedByLabel: managedBy, listLabel: listName},
-					Annotations: map[string]string{"other": "annotation"},
+					Namespace:       WatcherSpace,
+					Name:            RefusedList,
+					UID:             "original",
+					ResourceVersion: "1",
+					Labels:          map[string]string{managedByLabel: managedBy, listLabel: listName},
+					Annotations:     map[string]string{"other": "annotation"},
 				},
 				Data: map[string]string{refusedKey: "old refusal", reasonsKey: "old reasons", "other": "keep"},
 			}
@@ -178,8 +181,9 @@ func TestRefusedListRecovery(t *testing.T) {
 			}
 			wanted := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
-					Namespace: WatcherSpace, Name: RefusedList,
-					Labels: map[string]string{managedByLabel: managedBy, listLabel: listName},
+					Namespace: WatcherSpace,
+					Name:      RefusedList,
+					Labels:    map[string]string{managedByLabel: managedBy, listLabel: listName},
 				},
 				Data: map[string]string{refusedKey: "new refusal", reasonsKey: "new reasons", updatedKey: "new time"},
 			}
