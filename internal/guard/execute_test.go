@@ -3,6 +3,8 @@ package guard
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -110,5 +112,71 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	}
 	if _, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{IntentDigest: intentDigest}); err == nil {
 		t.Fatal("expected nil plan rejection")
+	}
+
+	// 6. EvidenceDir auto-chains, persists denied/approved/failed bundles, and links JournalRef.
+	evDir := filepath.Join(t.TempDir(), EvidenceFolder)
+	var mutRef string
+	dRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         modPlan,
+		EvidenceDir:  evDir,
+		Now:          func() time.Time { return now },
+	})
+	if err == nil || dRes.EvidenceEntry == nil || dRes.EvidenceEntry.Seq != 1 || dRes.Evidence.JournalRef != "" {
+		t.Fatalf("unexpected denied persisted evidence: res=%+v err=%v", dRes, err)
+	}
+	aRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         modPlan,
+		Approval:     approval,
+		EvidenceDir:  evDir,
+		Apply: func(_ context.Context, m *Mutation) error {
+			mutRef = m.JournalRef()
+			return nil
+		},
+		Now: func() time.Time { return now.Add(time.Minute) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutRef == "" || !strings.Contains(mutRef, "/") || aRes.Evidence.JournalRef != mutRef ||
+		aRes.EvidenceEntry == nil || aRes.EvidenceEntry.Seq != 2 || aRes.Evidence.PreviousDigest != dRes.Evidence.Digest {
+		t.Fatalf("unexpected approved persisted evidence: ref=%q res=%+v", mutRef, aRes)
+	}
+	if (*Mutation)(nil).JournalRef() != "" {
+		t.Fatal("nil Mutation should return empty JournalRef")
+	}
+	// Pre-flight rejects stale PreviousEvidence before running Apply.
+	staleCalls := 0
+	if _, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest:     intentDigest,
+		Plan:             modPlan,
+		Approval:         approval,
+		PreviousEvidence: dRes.Evidence.Digest,
+		EvidenceDir:      evDir,
+		Apply:            func(context.Context, *Mutation) error { staleCalls++; return nil },
+		Now:              func() time.Time { return now.Add(2 * time.Minute) },
+	}); err == nil || !strings.Contains(err.Error(), "PreviousEvidence") || staleCalls != 0 {
+		t.Fatalf("expected stale PreviousEvidence refusal before Apply, err=%v calls=%d", err, staleCalls)
+	}
+	chain, err := LoadEvidenceChain(evDir)
+	if err != nil || len(chain) != 2 || chain[1].JournalRef != mutRef {
+		t.Fatalf("reloaded chain mismatch: len=%d err=%v", len(chain), err)
+	}
+	// Corrupted store fails closed before running Apply.
+	if err := os.WriteFile(filepath.Join(evDir, "stray.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptCalls := 0
+	if _, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         modPlan,
+		Approval:     approval,
+		EvidenceDir:  evDir,
+		Apply:        func(context.Context, *Mutation) error { corruptCalls++; return nil },
+		Now:          func() time.Time { return now.Add(2 * time.Minute) },
+	}); err == nil || corruptCalls != 0 {
+		t.Fatalf("expected corrupted store refusal before Apply, err=%v calls=%d", err, corruptCalls)
 	}
 }
