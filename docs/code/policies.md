@@ -77,6 +77,12 @@ Plans progressive fleet rollouts across `dev → staging → canary → producti
 
 Links one cycle's intent digest, reconciliation status, remediation plan digest, approval digest, mutation outcome, journal reference, exception evaluations, and effective assurance level into a tamper-evident SHA-256 `EvidenceBundle`. `SealEvidence()` validates and seals the record (optionally chaining `PreviousDigest`), and `Verify()` detects any modification.
 
+### evidence_store.go
+
+[`internal/guard/evidence_store.go`](../../internal/guard/evidence_store.go)
+
+Verifies ordered chains of `EvidenceBundle` records and stores them in an append-only local directory (`diamondkube-evidence/`). `VerifyEvidenceChain()` enforces per-entry integrity, single-cluster scope, contiguous `PreviousDigest` links, and non-decreasing timestamps. `AppendEvidence()` and `LoadEvidenceChain()` read and write through `os.Root`, refuse symlinks and unexpected entries, strictly decode JSON, verify deterministic filenames, and never overwrite existing files.
+
 ### proposal.go
 
 [`internal/guard/proposal.go`](../../internal/guard/proposal.go)

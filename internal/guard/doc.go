@@ -106,7 +106,7 @@
 //
 // The overview:
 //
-//   - diamond.go, effective.go, evidence.go: the facets, how each one is judged, effective assurance tiers, and tamper-evident evidence bundles
+//   - diamond.go, effective.go, evidence.go, evidence_store.go: the facets, how each one is judged, effective assurance tiers, tamper-evident evidence bundles, and the append-only evidence chain store
 //   - ready.go: what else a cluster needs in production
 //   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
 //   - fleet.go, rollout.go: several clusters next to each other, and progressive fleet rollout gates
