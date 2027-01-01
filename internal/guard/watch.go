@@ -739,9 +739,10 @@ func (c *Cluster) NotesInCluster() Keeper { return notesMap{c} }
 
 // get reads the config map with the watcher's notes.
 func (k notesMap) get(ctx context.Context) (*corev1.ConfigMap, error) {
-	m, err := k.c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	space, name := k.c.brandName(), k.c.watcherName(WatcherNotes)
+	m, err := k.c.kube.CoreV1().ConfigMaps(space).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return nil, fmt.Errorf("the config map %s in %s is missing. It comes with the watcher", WatcherNotes, WatcherSpace)
+		return nil, fmt.Errorf("the config map %s in %s is missing. It comes with the watcher", name, space)
 	}
 	return m, err
 }
@@ -765,6 +766,6 @@ func (k notesMap) Save(ctx context.Context, b []byte) error {
 		m.Data = map[string]string{}
 	}
 	m.Data[notesKey] = string(b)
-	_, err = k.c.kube.CoreV1().ConfigMaps(WatcherSpace).Update(ctx, m, metav1.UpdateOptions{FieldManager: managedBy})
+	_, err = k.c.kube.CoreV1().ConfigMaps(m.Namespace).Update(ctx, m, metav1.UpdateOptions{FieldManager: managedBy})
 	return err
 }

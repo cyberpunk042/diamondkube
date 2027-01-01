@@ -418,9 +418,10 @@ func (c *Cluster) restoreImageListChange(ctx context.Context, change *imageListC
 
 // ownSpace returns an error if somebody else made a namespace with our name.
 func (c *Cluster) ownSpace(ctx context.Context) error {
-	ns, err := c.kube.CoreV1().Namespaces().Get(ctx, WatcherSpace, metav1.GetOptions{})
+	space := c.brandName()
+	ns, err := c.kube.CoreV1().Namespaces().Get(ctx, space, metav1.GetOptions{})
 	if err == nil && ns.Labels[managedByLabel] != managedBy {
-		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", WatcherSpace)
+		return fmt.Errorf("there is already a namespace called %s, and DiamondKube didn't make it", space)
 	}
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -481,7 +482,7 @@ func (c *Cluster) refreshRefused(ctx context.Context, grace time.Duration) error
 		m.Data = map[string]string{}
 	}
 	maps.Copy(m.Data, data)
-	_, err = c.kube.CoreV1().ConfigMaps(WatcherSpace).Update(ctx, m, metav1.UpdateOptions{})
+	_, err = c.kube.CoreV1().ConfigMaps(m.Namespace).Update(ctx, m, metav1.UpdateOptions{})
 	return err
 }
 
@@ -491,7 +492,7 @@ func (c *Cluster) removeRefused(ctx context.Context) error {
 	if m == nil && err == nil {
 		return nil
 	}
-	err = c.kube.CoreV1().ConfigMaps(WatcherSpace).Delete(ctx, RefusedList, metav1.DeleteOptions{})
+	err = c.kube.CoreV1().ConfigMaps(c.brandName()).Delete(ctx, c.watcherName(RefusedList), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -513,11 +514,12 @@ func (c *Cluster) reviewRefused(ctx context.Context, v *Review, r *Record, saved
 		return err
 	}
 	const title = "Images with exploited vulnerabilities aren't refused"
+	space, list := c.brandName(), c.watcherName(RefusedList)
 	switch {
 	case m == nil || m.Labels[listLabel] != listName:
-		v.add(Broken, title, "Kyverno's list of them is gone: the config map "+RefusedList+" in "+WatcherSpace+". Run the wizard again to write it.")
+		v.add(Broken, title, "Kyverno's list of them is gone: the config map "+list+" in "+space+". Run the wizard again to write it.")
 	case !strings.Contains(m.Data[refusedKey], " "+exploitedTest+"\n"):
-		v.add(Broken, title, "Kyverno's list of them is empty or was changed: the config map "+RefusedList+" in "+WatcherSpace+". Run the wizard again to write it.")
+		v.add(Broken, title, "Kyverno's list of them is empty or was changed: the config map "+list+" in "+space+". Run the wizard again to write it.")
 	default:
 		if at, err := time.Parse(time.RFC3339, m.Data[updatedKey]); err != nil || time.Since(at) > listStale {
 			v.add(Warning, "The list of refused images is out of date", "It was written on "+day0(at)+". The watcher keeps it up to date. Without the watcher, run the wizard again.")

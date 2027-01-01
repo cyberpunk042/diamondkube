@@ -1582,11 +1582,11 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 		return nil
 	case !s.Running:
 		f.say(Gap, "The watcher isn't working. %s", s.Problem)
-		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + v.c.brandName() + " deployment/" + v.c.watcherName(WatcherNotes)}
 		return nil
 	case s.Failing:
 		f.say(Gap, "The watcher runs, but its checks don't work.")
-		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + v.c.brandName() + " deployment/" + v.c.watcherName(WatcherNotes)}
 		return nil
 	}
 	told := s.Through
@@ -1600,7 +1600,7 @@ func judgeWatching(ctx context.Context, v *view, f *Facet) error {
 		return nil
 	case s.Waiting > 0:
 		f.say(Gap, "The watcher can't send its messages: %s waiting.", plural(s.Waiting, "is", "are"))
-		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + WatcherSpace + " deployment/" + WatcherNotes}
+		f.Next = &Step{Text: "Find out why.", Command: "kubectl logs -n " + v.c.brandName() + " deployment/" + v.c.watcherName(WatcherNotes)}
 		return nil
 	}
 	f.say(Good, "The watcher checks every minute, and tells you through %s.", strings.Join(told, " and "))

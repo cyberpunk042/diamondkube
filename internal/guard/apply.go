@@ -1025,7 +1025,7 @@ func (c *Cluster) Prove(ctx context.Context) ([]Proof, error) {
 			case err == nil && deny:
 				pr.Outcome, pr.Detail = "allowed", "The cluster accepted it. This rule isn't working."
 				if r.ID == exploitedRule {
-					pr.Detail = "The cluster accepted it, so Kyverno can't read the list of refused images. Look at the config map " + RefusedList + " in " + WatcherSpace + "."
+					pr.Detail = "The cluster accepted it, so Kyverno can't read the list of refused images. Look at the config map " + c.watcherName(RefusedList) + " in " + c.brandName() + "."
 				}
 			case err == nil:
 				pr.Outcome, pr.Detail = "reported", "Accepted, because this rule only reports."

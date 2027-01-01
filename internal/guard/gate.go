@@ -339,7 +339,7 @@ func (c *Cluster) settleGate(ctx context.Context, before, now []*unstructured.Un
 
 // removeScanned takes the list away, once no rule reads it any more.
 func (c *Cluster) removeScanned(ctx context.Context) error {
-	err := c.kube.CoreV1().ConfigMaps(WatcherSpace).Delete(ctx, ScannedList, metav1.DeleteOptions{})
+	err := c.kube.CoreV1().ConfigMaps(c.brandName()).Delete(ctx, c.watcherName(ScannedList), metav1.DeleteOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -609,7 +609,7 @@ func (c *Cluster) updateScanned(ctx context.Context, m *corev1.ConfigMap, l []sc
 		m.Data = map[string]string{}
 	}
 	maps.Copy(m.Data, data)
-	_, err = c.kube.CoreV1().ConfigMaps(WatcherSpace).Update(ctx, m, metav1.UpdateOptions{})
+	_, err = c.kube.CoreV1().ConfigMaps(m.Namespace).Update(ctx, m, metav1.UpdateOptions{})
 	return err
 }
 
@@ -763,7 +763,7 @@ func (c *Cluster) proveGate(ctx context.Context, pr *Proof, spec map[string]any)
 	case gateOf(p) >= 0:
 		pr.Outcome, pr.Detail = "blocked", "The pod may exist, but no node gets it before its image was scanned. The policy "+waitPolicy+" makes it wait."
 	default:
-		pr.Outcome, pr.Detail = "allowed", "It would start without a scan. Look at the config map "+ScannedList+" in "+WatcherSpace+". If it's missing or empty, nothing waits."
+		pr.Outcome, pr.Detail = "allowed", "It would start without a scan. Look at the config map "+c.watcherName(ScannedList)+" in "+c.brandName()+". If it's missing or empty, nothing waits."
 	}
 }
 
@@ -773,17 +773,18 @@ func (c *Cluster) reviewScanned(ctx context.Context, v *Review, r *Record, saved
 		return nil
 	}
 	const stuck = "New images can't start"
+	space, mapName := c.brandName(), c.watcherName(ScannedList)
 	m, list, err := c.scannedList(ctx)
 	if err != nil {
 		return err
 	}
 	if m == nil || m.Labels[listLabel] != scannedName || !strings.HasPrefix(m.Data[scannedKey], listStart) {
-		v.add(Broken, "New images start without a scan", "The list of scanned images is gone or was changed: the config map "+ScannedList+" in "+WatcherSpace+". Run the wizard again to write it.")
+		v.add(Broken, "New images start without a scan", "The list of scanned images is gone or was changed: the config map "+mapName+" in "+space+". Run the wizard again to write it.")
 	}
 	if c.scanner() != trivyOperator {
 		v.add(Broken, stuck, "They wait for a scan, and Trivy Operator isn't here any more. Install it again, or run the wizard and let new images start.")
 	}
-	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, WatcherNotes, metav1.GetOptions{})
+	d, err := c.kube.AppsV1().Deployments(space).Get(ctx, c.watcherName(WatcherNotes), metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("read the watcher: %w", err)
 	}
