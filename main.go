@@ -40,6 +40,7 @@ const usage = `Usage:
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube reconcile validate a SecurityIntent or run read-only reconciliation and remediation planning
+  diamondkube govern   evaluate intent inheritance, SecurityExceptions or AI proposals offline
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -107,6 +108,9 @@ func main() {
 	if len(args) > 0 && args[0] == "reconcile" {
 		os.Exit(reconcile(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "govern" {
+		os.Exit(govern(args[1:]))
+	}
 	if len(args) > 0 && args[0] == "report" {
 		if err := report(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
@@ -142,7 +146,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, reconcile, report, mutation-lock, mutation-journal and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, reconcile, govern, report, mutation-lock, mutation-journal and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {
@@ -566,6 +570,140 @@ func reconcile(args []string) int {
 	default:
 		return 1
 	}
+}
+
+// govern runs offline deterministic governance checks for intent inheritance, managed
+// SecurityExceptions, and untrusted AIProposals. Exit codes: 0 accepted/usable, 1 rejected/unusable, 2 error.
+func govern(args []string) int {
+	f := flag.NewFlagSet("diamondkube govern", flag.ContinueOnError)
+	inherit := f.String("inherit", "", "comma-separated SecurityIntent YAML/JSON files (organization,environment,cluster)")
+	exceptions := f.String("exceptions", "", "comma-separated SecurityException YAML/JSON files to evaluate")
+	proposal := f.String("proposal", "", "AIProposal YAML/JSON file to validate and evaluate")
+	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
+	asJSON := f.Bool("json", false, "write JSON")
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+		return 2
+	}
+	if err := f.Parse(args); err != nil {
+		return 2
+	}
+	if f.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
+	}
+	modes := 0
+	for _, s := range []string{*inherit, *exceptions, *proposal} {
+		if s != "" {
+			modes++
+		}
+	}
+	if modes != 1 {
+		return fail(errors.New("specify exactly one of -inherit, -exceptions or -proposal"))
+	}
+	writeJSON := func(v any) int {
+		e := json.NewEncoder(os.Stdout)
+		e.SetIndent("", "  ")
+		if err := e.Encode(v); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+
+	if *inherit != "" {
+		var layers []*guard.SecurityIntent
+		for _, p := range strings.Split(*inherit, ",") {
+			b, err := os.ReadFile(strings.TrimSpace(p))
+			if err != nil {
+				return fail(err)
+			}
+			in, err := guard.ParseRawSecurityIntent(b)
+			if err != nil {
+				return fail(err)
+			}
+			layers = append(layers, in)
+		}
+		merged, err := guard.InheritIntent(layers...)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		digest, err := merged.Digest()
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			return writeJSON(map[string]any{"digest": digest, "intent": merged})
+		}
+		fmt.Printf("Inherited %s %s (digest %s)\n", merged.Kind, merged.Metadata.Name, digest[:12])
+		return 0
+	}
+
+	if *exceptions != "" {
+		var list []*guard.SecurityException
+		for _, p := range strings.Split(*exceptions, ",") {
+			b, err := os.ReadFile(strings.TrimSpace(p))
+			if err != nil {
+				return fail(err)
+			}
+			ex, err := guard.ParseSecurityException(b)
+			if err != nil {
+				return fail(err)
+			}
+			list = append(list, ex)
+		}
+		evals := guard.EvaluateSecurityExceptions(list, time.Now().UTC())
+		if *asJSON {
+			if code := writeJSON(evals); code != 0 {
+				return code
+			}
+		} else {
+			for _, ev := range evals {
+				fmt.Printf("%-14s usable=%-5v %s\n", ev.Status, ev.Usable, ev.Name)
+			}
+		}
+		for _, ev := range evals {
+			if !ev.Usable {
+				return 1
+			}
+		}
+		return 0
+	}
+
+	b, err := os.ReadFile(*proposal)
+	if err != nil {
+		return fail(err)
+	}
+	prop, err := guard.ParseAIProposal(b)
+	if err != nil {
+		return fail(err)
+	}
+	var base *guard.SecurityIntent
+	if *baseline != "" {
+		bb, err := os.ReadFile(*baseline)
+		if err != nil {
+			return fail(err)
+		}
+		if base, err = guard.ParseSecurityIntent(bb); err != nil {
+			return fail(err)
+		}
+	}
+	ev, err := guard.EvaluateAIProposal(prop, base, guard.IntentCapabilities{Network: "kubernetes"}, nil)
+	if err != nil {
+		return fail(err)
+	}
+	if *asJSON {
+		if code := writeJSON(ev); code != 0 {
+			return code
+		}
+	} else if ev.Accepted {
+		fmt.Printf("Accepted proposal (digest %s, requiresApproval=%v)\n", ev.IntentDigest[:12], ev.RequiresApproval)
+	} else {
+		fmt.Printf("Rejected proposal: %s\n", ev.RejectionReason)
+	}
+	if !ev.Accepted {
+		return 1
+	}
+	return 0
 }
 
 // clusters exits with 0, or with 1 if one is below the level you asked for, and 2 if one couldn't be read.

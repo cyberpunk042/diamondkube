@@ -264,9 +264,9 @@ func (i *SecurityIntent) YAML() ([]byte, error) {
 	return yaml.Marshal(norm)
 }
 
-// ParseSecurityIntent strictly decodes YAML or JSON into a validated, normalized SecurityIntent.
-// Unknown fields are rejected so typos can never silently fall back to weaker defaults.
-func ParseSecurityIntent(b []byte) (*SecurityIntent, error) {
+// ParseRawSecurityIntent strictly decodes YAML or JSON into a validated SecurityIntent without
+// filling defaults. Use it for child layers passed to InheritIntent so omitted fields inherit.
+func ParseRawSecurityIntent(b []byte) (*SecurityIntent, error) {
 	j, err := yaml.YAMLToJSONStrict(b)
 	if err != nil {
 		return nil, fmt.Errorf("security intent is not valid YAML: %w", err)
@@ -275,6 +275,19 @@ func ParseSecurityIntent(b []byte) (*SecurityIntent, error) {
 	unknown, err := kjson.UnmarshalStrict(j, intent)
 	if err := errors.Join(append(unknown, err)...); err != nil {
 		return nil, fmt.Errorf("security intent is invalid: %w", err)
+	}
+	if err := intent.Validate(); err != nil {
+		return nil, err
+	}
+	return intent, nil
+}
+
+// ParseSecurityIntent strictly decodes YAML or JSON into a validated, normalized SecurityIntent.
+// Unknown fields are rejected so typos can never silently fall back to weaker defaults.
+func ParseSecurityIntent(b []byte) (*SecurityIntent, error) {
+	intent, err := ParseRawSecurityIntent(b)
+	if err != nil {
+		return nil, err
 	}
 	return intent.Normalize()
 }
