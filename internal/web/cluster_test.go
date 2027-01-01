@@ -194,3 +194,31 @@ func TestCompletedRestoreRetainsSuccessOnJournalFailure(t *testing.T) {
 		t.Fatalf("unknown outcome released the Lease: %+v %v", info, err)
 	}
 }
+
+// The HTTP surface exposes read-only journal inspection, never pruning or recovery.
+func TestMutationJournalReadOnlyEndpoint(t *testing.T) {
+	s := clusterHandler(t)
+	h := s.routes()
+	path := "/api/mutation-journal"
+	want(t, do(t, h, http.MethodGet, path, "", ""), http.StatusUnauthorized)
+	for _, bad := range []string{"?retainDays=abc", "?retainDays=0", "?retainDays=3651"} {
+		want(t, do(t, h, http.MethodGet, path+bad, "", "test-token"), http.StatusBadRequest)
+	}
+	empty := do(t, h, http.MethodGet, path, "", "test-token")
+	want(t, empty, http.StatusOK)
+	if !strings.Contains(empty.Body.String(), `"groups":[]`) || !strings.Contains(empty.Body.String(), `"retentionDays":30`) {
+		t.Fatalf("empty journal response: %s", empty.Body)
+	}
+	if err := s.cluster.WithMutation(t.Context(), func(*guard.Mutation) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	after := do(t, h, http.MethodGet, path+"?retainDays=7", "", "test-token")
+	want(t, after, http.StatusOK)
+	if !strings.Contains(after.Body.String(), `"retentionDays":7`) || !strings.Contains(after.Body.String(), `"state":"incomplete"`) {
+		t.Fatalf("expected incomplete operation in journal: %s", after.Body)
+	}
+	rec := do(t, h, http.MethodPost, path, "{}", "test-token")
+	if rec.Code >= 200 && rec.Code < 300 {
+		t.Fatalf("write request accepted on read-only journal endpoint: %s", rec.Body)
+	}
+}
