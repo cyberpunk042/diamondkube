@@ -86,6 +86,7 @@ DiamondKube finds out what's in your cluster, and adjusts.
 | [Walkthrough](docs/walkthrough.md) | From weak to tested in ten steps, with screenshots |
 | [The demo](docs/demo.md) | What to try in your browser, and what's real in it |
 | [How it works](docs/how-it-works.md) | The guards, the wizard's steps, and how it avoids breaking your apps |
+| [The security control plane](docs/control-plane.md) | Why we built reliable mutation, revisions, declarative intent and governance; current behavior and the remaining architecture roadmap |
 | [Your diamond](docs/diamond.md) | The eight sides and three levels |
 
 **One subject at a time**
