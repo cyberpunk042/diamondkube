@@ -131,6 +131,12 @@ Unifies internet exposure, attack paths, policy state, and effective control ass
 
 Builds deterministic, digest-linked GitOps pull request proposals (`GitOpsProposal`) via `BuildGitOpsProposal()`, scoping to `propose-git` steps when present (or the full plan otherwise), embedding intent/plan digests, bound live `UID`/`ResourceVersion` preconditions, blast-radius impact, and optional compliance summary with no direct cluster write.
 
+### gitops_flux.go
+
+[`internal/guard/gitops_flux.go`](../../internal/guard/gitops_flux.go)
+
+Renders native Flux v1 `Kustomization` manifests (`RenderFluxKustomization()`, defaulting to `prune: false` and `wait: true`), digest-verified Kubernetes policy YAML plus `manifests/kustomization.yaml` (`BuildGitOpsArtifacts()`), and writes the resulting `GitOpsArtifactSet` safely through `os.OpenRoot` (`WriteGitOpsArtifacts()`). Used by `diamondkube reconcile -gitops-pr -flux-out/-flux-source` and `ProposeGitOpsRemediationWithArtifacts()`.
+
 ### proposal.go
 
 [`internal/guard/proposal.go`](../../internal/guard/proposal.go)

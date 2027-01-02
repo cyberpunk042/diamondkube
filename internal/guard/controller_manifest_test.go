@@ -49,17 +49,24 @@ func TestRenderControllerManifest(t *testing.T) {
 	}
 
 	// Leader election adds a namespace-scoped Role for leases without touching the ClusterRole.
+	// Watch adds only the read-only watch verb on policy resources.
 	leDoc, err := RenderControllerManifest(ControllerManifestConfig{
 		Image:                "ghcr.io/cyberpunk042/diamondkube:v0.1.0",
 		Brand:                "acme",
 		EnableLeaderElection: true,
+		EnableWatch:          true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"- -leader-elect", "kind: Role\n", "kind: RoleBinding\n", "name: acme-reconciler-leader", "coordination.k8s.io"} {
+	for _, want := range []string{"- -leader-elect", "- -watch", "- watch", "kind: Role\n", "kind: RoleBinding\n", "name: acme-reconciler-leader", "coordination.k8s.io"} {
 		if !strings.Contains(leDoc, want) {
-			t.Errorf("leader-election manifest missing %q:\n%s", want, leDoc)
+			t.Errorf("leader-election+watch manifest missing %q:\n%s", want, leDoc)
+		}
+	}
+	for _, verb := range []string{"- patch", "- \"*\"", "- '*'"} {
+		if strings.Contains(leDoc, verb) {
+			t.Errorf("manifest must not grant %q:\n%s", verb, leDoc)
 		}
 	}
 }
