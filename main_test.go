@@ -211,6 +211,11 @@ func TestReconcileHealthHandler(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"converged":true`) {
 		t.Fatalf("/status = %d body=%s", w.Code, w.Body.String())
 	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "diamondkube_reconcile_healthy 1") {
+		t.Fatalf("/metrics = %d body=%s", w.Code, w.Body.String())
+	}
 }
 
 func TestGovernCLI(t *testing.T) {
@@ -367,6 +372,26 @@ func TestGovernCLI(t *testing.T) {
 	}
 	if got := govern([]string{"-compliance", "baseline", "-json"}); got != 1 {
 		t.Fatalf("baseline compliance without posture: got %d, want 1", got)
+	}
+
+	provDir := filepath.Join(dir, guard.ProvenanceFolder)
+	if got := govern([]string{"-provenance", provDir}); got != 0 {
+		t.Fatalf("absent provenance dir: got %d, want 0", got)
+	}
+	if _, err := guard.AppendProvenance(provDir, guard.ProvenanceRecord{
+		Cluster: "prod", At: time.Date(2027, 1, 1, 22, 0, 0, 0, time.UTC),
+		IntentDigest: ref, VerificationLevel: guard.AssuranceVerified,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-provenance", provDir, "-json"}); got != 0 {
+		t.Fatalf("valid provenance dir: got %d, want 0", got)
+	}
+	if err := os.WriteFile(filepath.Join(provDir, "stray.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-provenance", provDir}); got != 1 {
+		t.Fatalf("tampered provenance dir: got %d, want 1", got)
 	}
 
 	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"extra"}} {
