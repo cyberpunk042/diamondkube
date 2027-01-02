@@ -182,6 +182,7 @@ spec:
 		{"-state-file", filepath.Join(dir, "state.json")},
 		{"-leader-elect"},
 		{"-watch"},
+		{"-audit-log", filepath.Join(dir, "audit.jsonl")},
 		{"-flux-out", filepath.Join(dir, "flux")},
 		{"-flux-source", "infra"},
 		{"-evidence-dir", dir + "/ev"},
@@ -496,6 +497,20 @@ func TestGovernCLI(t *testing.T) {
 	}
 	if got := govern([]string{"-audit-report", "-cluster", "prod", "-evidence", evDir, "-rollout-state", rsPath, "-compliance", "baseline", "-json"}); got != 0 {
 		t.Fatalf("audit-report clean json: got %d, want 0", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-retain-days", "30", "-keep-min", "1"}); got != 0 {
+		t.Fatalf("evidence retention preview: got %d, want 0", got)
+	}
+	auditLog := filepath.Join(dir, "audit.jsonl")
+	sink, err := guard.OpenJSONLAuditSink(auditLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sink.Emit(guard.AuditEvent{At: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC), Cluster: "prod", Kind: "cycle", Outcome: "converged"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-verify-audit-log", auditLog}); got != 0 {
+		t.Fatalf("verify-audit-log valid: got %d, want 0", got)
 	}
 	if got := clusters([]string{"-intent", filepath.Join(dir, "x.yaml")}); got != 2 {
 		t.Fatalf("clusters -intent without -posture: got %d, want 2", got)

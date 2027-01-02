@@ -113,11 +113,23 @@ Verifies ordered chains of `EvidenceBundle` records and stores them in an append
 
 Signs an evidence chain's cluster, length, head digest, and timestamp with Ed25519 (`AnchorEvidenceChain()` / `VerifyChain()`), detecting truncation or full chain replacement. Reuses `matchTrustedEd25519()`, `writeExclusiveJSON()`, and `readBoundedFile()` from `approval.go`.
 
+### evidence_retention.go
+
+[`internal/guard/evidence_retention.go`](../../internal/guard/evidence_retention.go)
+
+Provides read-only retention planning (`PlanEvidenceRetention()`) and archive-before-delete pruning (`ArchiveAndPruneEvidence()`) for `diamondkube-evidence/`. Always preserves `keepMin` newest bundles and the chain head, verifies an exact `confirmDigest`, and writes an exclusive JSON archive before deleting files through `os.OpenRoot`.
+
 ### audit_report.go
 
 [`internal/guard/audit_report.go`](../../internal/guard/audit_report.go)
 
 Builds a deterministic, chronological `AuditReport` (`BuildAuditReport()`, `Text()`, `Markdown()`) uniting saved-setup revisions, evidence chain integrity, provenance chain integrity, rollout state, and compliance-supporting evidence with an explicit non-certification disclaimer. Exposed via `diamondkube govern -audit-report` and read-only MCP tool `diamondkube_build_audit_report`.
+
+### audit_sink.go
+
+[`internal/guard/audit_sink.go`](../../internal/guard/audit_sink.go)
+
+Streams hash-chained `AuditEvent` records to a local append-only JSONL file (`JSONLAuditSink`, `VerifyAuditLog()`) through `os.OpenRoot` or an external HTTPS webhook signed with HMAC-SHA256 (`WebhookAuditSink`). Wired into `diamondkube reconcile -every -audit-log` and `diamondkube govern -verify-audit-log`.
 
 ### compliance.go
 
