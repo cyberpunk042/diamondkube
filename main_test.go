@@ -176,6 +176,7 @@ spec:
 		{"-intent", goodPath, "-validate", "-every", "1m"},
 		{"-intent", goodPath, "-validate", "-providers"},
 		{"-intent", goodPath, "-validate", "-compliance", "baseline"},
+		{"-intent", goodPath, "-validate", "-gitops-pr"},
 		{"extra"},
 	} {
 		if got := reconcile(bad); got != 2 {

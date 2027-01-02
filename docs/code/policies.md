@@ -107,6 +107,12 @@ Standardizes capability reporting across supported enforcement providers (`kyver
 
 Computes deterministic blast-radius indicators (`PlanImpact`) for a `RemediationPlan` via `AnalyzePlanImpact()`, counting direct writes, GitOps handoffs (`propose-git`), review-only steps, cluster-scoped changes, affected namespaces, exposed apps/attack paths from `Paths`, and explicit unknown effects when exposure data is absent or uncertain.
 
+### gitops_plan.go
+
+[`internal/guard/gitops_plan.go`](../../internal/guard/gitops_plan.go)
+
+Builds deterministic, digest-linked GitOps pull request proposals (`GitOpsProposal`) via `BuildGitOpsProposal()`, scoping to `propose-git` steps when present (or the full plan otherwise), embedding intent/plan digests, bound live `UID`/`ResourceVersion` preconditions, blast-radius impact, and optional compliance summary with no direct cluster write.
+
 ### proposal.go
 
 [`internal/guard/proposal.go`](../../internal/guard/proposal.go)

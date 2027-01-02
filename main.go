@@ -433,6 +433,7 @@ func reconcile(args []string) int {
 	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
 	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
 	complianceFlag := f.String("compliance", "", "optional CompliancePack YAML/JSON file (or 'baseline') to evaluate live")
+	gitopsPR := f.Bool("gitops-pr", false, "emit a deterministic GitOps remediation PR proposal without writing to the cluster")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -453,8 +454,8 @@ func reconcile(args []string) int {
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
 	}
-	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "") {
-		return fail(errors.New("-validate cannot be combined with -every, -health-listen, -evidence-dir, -providers or -compliance"))
+	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR) {
+		return fail(errors.New("-validate cannot be combined with -every, -health-listen, -evidence-dir, -providers, -compliance or -gitops-pr"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -592,6 +593,7 @@ func reconcile(args []string) int {
 	var (
 		providers  []guard.ProviderStatus
 		compliance *guard.ComplianceReport
+		proposal   *guard.GitOpsProposal
 	)
 	if *showProviders {
 		providers = guard.EvaluateProviders(caps, report, nil, nil, nil, report.At)
@@ -613,6 +615,11 @@ func reconcile(args []string) int {
 			return fail(err)
 		}
 	}
+	if *gitopsPR {
+		if proposal, err = guard.BuildGitOpsProposal(intentDigest, plan, guard.AnalyzePlanImpact(plan, nil), compliance); err != nil {
+			return fail(err)
+		}
+	}
 	if *asJSON {
 		out := map[string]any{"report": report, "plan": plan, "posture": posture}
 		if compiled != nil {
@@ -623,6 +630,9 @@ func reconcile(args []string) int {
 		}
 		if compliance != nil {
 			out["compliance"] = compliance
+		}
+		if proposal != nil {
+			out["gitopsProposal"] = proposal
 		}
 		if code := writeJSON(out); code != 0 {
 			return code
@@ -647,6 +657,10 @@ func reconcile(args []string) int {
 		if compliance != nil {
 			fmt.Println()
 			fmt.Print(compliance.Text())
+		}
+		if proposal != nil {
+			fmt.Println()
+			fmt.Print(proposal.Body)
 		}
 	}
 	switch report.Status {
