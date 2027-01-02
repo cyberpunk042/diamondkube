@@ -3,7 +3,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -40,7 +42,7 @@ const usage = `Usage:
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube reconcile validate, reconcile, or run a read-only reconciliation loop with health/evidence
-  diamondkube govern   evaluate intent inheritance, exceptions, proposals, rollouts or evidence offline
+  diamondkube govern   evaluate inheritance, exceptions, proposals, rollouts, approvals or evidence offline
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -748,7 +750,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed
-// SecurityExceptions, untrusted AIProposals, rollout gates and evidence chains.
+// SecurityExceptions, untrusted AIProposals, rollout gates, approvals and evidence chains.
 // Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
 func govern(args []string) int {
 	f := flag.NewFlagSet("diamondkube govern", flag.ContinueOnError)
@@ -758,6 +760,8 @@ func govern(args []string) int {
 	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
 	rollout := f.String("rollout", "", "RolloutInput YAML/JSON file to evaluate progressive stage gates")
 	evidence := f.String("evidence", "", "directory containing a diamondkube-evidence bundle chain to verify")
+	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
+	trustedKey := f.String("trusted-key", "", "optional file containing a base64 Ed25519 public key for -verify-approval")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
@@ -770,13 +774,16 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *verifyApproval} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout or -evidence"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence or -verify-approval"))
+	}
+	if *trustedKey != "" && *verifyApproval == "" {
+		return fail(errors.New("-trusted-key requires -verify-approval"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -891,6 +898,34 @@ func govern(args []string) int {
 		}
 		last := chain[len(chain)-1]
 		fmt.Printf("Verified %d evidence bundle(s) for cluster %s (head %s)\n", len(chain), last.Cluster, last.Digest[:12])
+		return 0
+	}
+
+	if *verifyApproval != "" {
+		appr, err := guard.LoadPlanApproval(*verifyApproval)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *trustedKey != "" {
+			kb, err := os.ReadFile(*trustedKey)
+			if err != nil {
+				return fail(err)
+			}
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
+			if err != nil || len(raw) != ed25519.PublicKeySize {
+				return fail(errors.New("trusted key file must contain a base64 Ed25519 public key"))
+			}
+			if err := appr.VerifySignature([]ed25519.PublicKey{ed25519.PublicKey(raw)}); err != nil {
+				fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+				return 1
+			}
+		}
+		if *asJSON {
+			return writeJSON(appr)
+		}
+		fmt.Printf("Valid approval %s for plan %s on %s by %s (expires %s)\n",
+			appr.Digest[:12], appr.PlanDigest[:12], appr.Cluster, appr.Approver, appr.ExpiresAt.Format(time.RFC3339))
 		return 0
 	}
 

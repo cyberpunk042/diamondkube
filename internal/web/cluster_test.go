@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cyberpunk042/diamondkube/internal/guard"
 	"github.com/cyberpunk042/diamondkube/internal/play"
@@ -220,5 +221,84 @@ func TestMutationJournalReadOnlyEndpoint(t *testing.T) {
 	rec := do(t, h, http.MethodPost, path, "{}", "test-token")
 	if rec.Code >= 200 && rec.Code < 300 {
 		t.Fatalf("write request accepted on read-only journal endpoint: %s", rec.Body)
+	}
+}
+
+// The HTTP surface exposes read-only revisions, evidence-chain verification, and reconciliation.
+func TestControlPlaneReadOnlyEndpoints(t *testing.T) {
+	s := clusterHandler(t)
+	h := s.routes()
+	for _, p := range []string{"/api/revisions", "/api/evidence", "/api/reconcile"} {
+		want(t, do(t, h, http.MethodGet, p, "", ""), http.StatusUnauthorized)
+		rec := do(t, h, http.MethodPost, p, "{}", "test-token")
+		if rec.Code >= 200 && rec.Code < 300 {
+			t.Fatalf("POST accepted on read-only %s: %s", p, rec.Body)
+		}
+	}
+	// Empty stores return clean empty JSON; absent saved file returns 400 on /api/reconcile.
+	want(t, do(t, h, http.MethodGet, "/api/revisions", "", "test-token"), http.StatusOK)
+	want(t, do(t, h, http.MethodGet, "/api/revisions?seq=1&from=1&to=2", "", "test-token"), http.StatusBadRequest)
+	evEmpty := do(t, h, http.MethodGet, "/api/evidence", "", "test-token")
+	want(t, evEmpty, http.StatusOK)
+	if !strings.Contains(evEmpty.Body.String(), `"valid":true`) || !strings.Contains(evEmpty.Body.String(), `"count":0`) {
+		t.Fatalf("unexpected empty evidence: %s", evEmpty.Body)
+	}
+	want(t, do(t, h, http.MethodGet, "/api/reconcile", "", "test-token"), http.StatusBadRequest)
+
+	// Populate revision store (2 revisions) and verify list, show, and diff.
+	revDir := guard.RevisionsNextTo(s.file)
+	r1 := &guard.Record{
+		Version: 1, Cluster: "c1",
+		Answers:  guard.Choices{Profile: guard.Dev, Strictness: guard.Enforce, Runtime: "Off", Network: "Off", Images: "Off"},
+		Places:   []string{},
+		Policies: []map[string]any{},
+	}
+	if _, err := guard.SaveRevision(revDir, r1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	r2 := *r1
+	r2.Answers.Profile = guard.Production
+	if _, err := guard.SaveRevision(revDir, &r2, "second"); err != nil {
+		t.Fatal(err)
+	}
+	revs := do(t, h, http.MethodGet, "/api/revisions", "", "test-token")
+	want(t, revs, http.StatusOK)
+	if !strings.Contains(revs.Body.String(), `"second"`) {
+		t.Fatalf("missing revision summary: %s", revs.Body)
+	}
+	want(t, do(t, h, http.MethodGet, "/api/revisions?seq=1", "", "test-token"), http.StatusOK)
+	diff := do(t, h, http.MethodGet, "/api/revisions?from=1&to=2", "", "test-token")
+	want(t, diff, http.StatusOK)
+	if !strings.Contains(diff.Body.String(), `"from":1`) || !strings.Contains(diff.Body.String(), `"to":2`) {
+		t.Fatalf("unexpected revision diff: %s", diff.Body)
+	}
+
+	// Populate evidence store, verify valid response, then tamper and confirm valid=false.
+	evDir := guard.EvidenceNextTo(s.file)
+	b, err := guard.SealEvidence(guard.EvidenceBundle{
+		Cluster:           "c1",
+		At:                time.Date(2027, 1, 1, 20, 0, 0, 0, time.UTC),
+		IntentDigest:      strings.Repeat("a", 64),
+		Reconciliation:    guard.ThreeWayConverged,
+		VerificationLevel: guard.AssuranceVerified,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guard.AppendEvidence(evDir, b); err != nil {
+		t.Fatal(err)
+	}
+	evOK := do(t, h, http.MethodGet, "/api/evidence", "", "test-token")
+	want(t, evOK, http.StatusOK)
+	if !strings.Contains(evOK.Body.String(), `"valid":true`) || !strings.Contains(evOK.Body.String(), `"count":1`) {
+		t.Fatalf("unexpected valid evidence: %s", evOK.Body)
+	}
+	if err := os.WriteFile(filepath.Join(evDir, "stray.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evBad := do(t, h, http.MethodGet, "/api/evidence", "", "test-token")
+	want(t, evBad, http.StatusOK)
+	if !strings.Contains(evBad.Body.String(), `"valid":false`) {
+		t.Fatalf("expected valid=false on tampered evidence: %s", evBad.Body)
 	}
 }

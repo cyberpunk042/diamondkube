@@ -119,6 +119,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/overview", s.api(func(r *http.Request) (any, error) { return s.cluster.Scan(r.Context()) }))
 	mux.HandleFunc("GET /api/mutation-lock", s.api(func(r *http.Request) (any, error) { return s.cluster.InspectMutationLease(r.Context()) }))
 	mux.HandleFunc("GET /api/mutation-journal", s.api(s.mutationJournal))
+	mux.HandleFunc("GET /api/revisions", s.api(s.revisions))
+	mux.HandleFunc("GET /api/evidence", s.api(s.evidence))
+	mux.HandleFunc("GET /api/reconcile", s.api(s.reconcileStatus))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
@@ -166,6 +169,87 @@ func (s *Server) mutationJournal(r *http.Request) (any, error) {
 		days = n
 	}
 	return s.cluster.ListMutationJournal(r.Context(), days)
+}
+
+// revisions returns read-only saved-setup revision summaries, one revision (?seq=N),
+// or a diff between two revisions (?from=A&to=B). It exposes no restore endpoint over HTTP.
+func (s *Server) revisions(r *http.Request) (any, error) {
+	store := guard.RevisionsNextTo(s.file)
+	q := r.URL.Query()
+	if q.Get("seq") != "" && (q.Get("from") != "" || q.Get("to") != "") {
+		return nil, badInput{errors.New("seq cannot be combined with from or to")}
+	}
+	if raw := q.Get("seq"); raw != "" {
+		seq, err := strconv.Atoi(raw)
+		if err != nil || seq < 1 {
+			return nil, badInput{errors.New("seq must be a positive integer")}
+		}
+		return guard.LoadRevision(store, seq)
+	}
+	if q.Get("from") != "" || q.Get("to") != "" {
+		fromSeq, err1 := strconv.Atoi(q.Get("from"))
+		toSeq, err2 := strconv.Atoi(q.Get("to"))
+		if err1 != nil || err2 != nil || fromSeq < 1 || toSeq < 1 {
+			return nil, badInput{errors.New("from and to must be positive integers")}
+		}
+		a, err := guard.LoadRevision(store, fromSeq)
+		if err != nil {
+			return nil, err
+		}
+		b, err := guard.LoadRevision(store, toSeq)
+		if err != nil {
+			return nil, err
+		}
+		return guard.DiffRevisions(a, b)
+	}
+	list, err := guard.ListRevisions(store)
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []guard.RevisionSummary{}
+	}
+	return list, nil
+}
+
+// evidence verifies and returns the read-only local evidence chain next to the saved setup.
+// Integrity errors are returned with valid=false so dashboards can surface tampering explicitly.
+func (s *Server) evidence(*http.Request) (any, error) {
+	dir := guard.EvidenceNextTo(s.file)
+	chain, err := guard.LoadEvidenceChain(dir)
+	if err != nil {
+		return map[string]any{"valid": false, "error": err.Error(), "count": 0, "bundles": []*guard.EvidenceBundle{}}, nil
+	}
+	if chain == nil {
+		chain = []*guard.EvidenceBundle{}
+	}
+	head := ""
+	if len(chain) > 0 {
+		head = chain[len(chain)-1].Digest
+	}
+	return map[string]any{"valid": true, "count": len(chain), "head": head, "bundles": chain}, nil
+}
+
+// reconcileStatus runs read-only reconciliation, observe-mode remediation planning,
+// and effective assurance evaluation against the saved setup file. It never mutates the cluster.
+func (s *Server) reconcileStatus(r *http.Request) (any, error) {
+	saved, err := guard.LoadRecord(s.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, badInput{errors.New("no saved setup found")}
+	}
+	if err != nil {
+		return nil, err
+	}
+	report, err := s.cluster.ReconcileRecord(r.Context(), saved)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := guard.BuildRemediationPlan(report, guard.IntentRemediationObserve)
+	if err != nil {
+		return nil, err
+	}
+	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
+	return map[string]any{"report": report, "plan": plan, "posture": posture}, nil
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.

@@ -1,6 +1,10 @@
 package guard
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -117,5 +121,62 @@ func TestAuthorizeRemediation(t *testing.T) {
 	}
 	if _, err := AuthorizeRemediation(nil, cluster, nil, now, policy); err == nil {
 		t.Fatal("expected nil plan rejection")
+	}
+
+	// Ed25519 signing, verification, AuthorizeRemediation RequireSignature, and file persistence.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := NewPlanApproval(modPlan, cluster, "alice", []string{"payments"}, false, time.Hour, "signed", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigPolicy := AuthorizationPolicy{RequireSignature: true, TrustedApprovers: []ed25519.PublicKey{pub}}
+	if res, _ := AuthorizeRemediation(modPlan, cluster, signed, now, sigPolicy); res.Allowed || !strings.Contains(res.Reason, "not signed") {
+		t.Fatalf("unsigned approval accepted when signature required: %+v", res)
+	}
+	if err := signed.Sign(priv); err != nil {
+		t.Fatal(err)
+	}
+	// Detached signature must not mutate canonical Digest.
+	if err := signed.Verify(); err != nil {
+		t.Fatalf("signed approval failed canonical Verify: %v", err)
+	}
+	if res, err := AuthorizeRemediation(modPlan, cluster, signed, now, sigPolicy); err != nil || !res.Allowed {
+		t.Fatalf("valid signed approval rejected: %+v err=%v", res, err)
+	}
+	if err := signed.VerifySignature([]ed25519.PublicKey{otherPub}); err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("untrusted signer accepted: %v", err)
+	}
+	badSig := *signed
+	badSig.Reason = "forged"
+	if err := badSig.VerifySignature([]ed25519.PublicKey{pub}); err == nil {
+		t.Fatal("tampered signed approval passed VerifySignature")
+	}
+	// Exclusive save/load round-trip and overwrite refusal.
+	apprPath := filepath.Join(t.TempDir(), "approval.json")
+	if err := SavePlanApproval(apprPath, signed); err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePlanApproval(apprPath, signed); err == nil {
+		t.Fatal("expected SavePlanApproval to refuse overwriting existing file")
+	}
+	loaded, err := LoadPlanApproval(apprPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loaded.VerifySignature([]ed25519.PublicKey{pub}); err != nil {
+		t.Fatalf("loaded signed approval failed verification: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(apprPath), "bad.json"), []byte(`{"version":1,"extra":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPlanApproval(filepath.Join(filepath.Dir(apprPath), "bad.json")); err == nil {
+		t.Fatal("expected strict decode rejection on unknown field")
 	}
 }

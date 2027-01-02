@@ -45,7 +45,7 @@ Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` wi
 
 [`internal/guard/approval.go`](../../internal/guard/approval.go)
 
-Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. `AuthorizeRemediation()` fails closed on `stop` decisions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
+Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. Supports detached Ed25519 signatures (`Sign()` / `VerifySignature()`), strict YAML/JSON file persistence (`ParsePlanApproval()`, `SavePlanApproval()`, `LoadPlanApproval()` via `os.Root` without overwriting), and optional `RequireSignature`/`TrustedApprovers` enforcement in `AuthorizeRemediation()`, which fails closed on `stop` decisions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
 
 ### security_exception.go
 
