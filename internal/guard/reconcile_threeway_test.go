@@ -136,6 +136,8 @@ func TestReconcileThreeWayAllCases(t *testing.T) {
 func TestObserveThreeWayReadOnly(t *testing.T) {
 	t.Parallel()
 	pSync := threeWayNP(policyPrefix+"sync", nil, nil)
+	pSync.SetUID("uid-sync")
+	pSync.SetResourceVersion("42")
 	pDenied := threeWayNP(policyPrefix+"denied", nil, nil)
 	pForeign := threeWayNP(policyPrefix+"foreign", map[string]any{"app": "other"}, nil)
 	kube := kubefake.NewClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "c1"}})
@@ -156,8 +158,17 @@ func TestObserveThreeWayReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !obs[key(pSync)].Exists || !obs[key(pSync)].Managed {
-		t.Fatalf("expected managed pSync: %+v", obs[key(pSync)])
+	if !obs[key(pSync)].Exists || !obs[key(pSync)].Managed || obs[key(pSync)].UID != "uid-sync" || obs[key(pSync)].ResourceVersion != "42" {
+		t.Fatalf("expected managed pSync with UID/RV: %+v", obs[key(pSync)])
+	}
+	report, err := ReconcileThreeWay(&Plan{policies: []*unstructured.Unstructured{pSync}}, nil, obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range report.Items {
+		if it.Key == key(pSync) && (it.ObservedUID != "uid-sync" || it.ObservedVersion != "42") {
+			t.Fatalf("ThreeWayItem dropped UID/RV: %+v", it)
+		}
 	}
 	if obs[key(pDenied)].Err == "" {
 		t.Fatalf("expected error on denied policy: %+v", obs[key(pDenied)])

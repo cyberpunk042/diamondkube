@@ -102,4 +102,45 @@ func TestBuildRemediationPlanRiskAndDecisions(t *testing.T) {
 	if _, err := BuildRemediationPlan(&ThreeWayReport{Status: ThreeWayConverged}, "yolo"); err == nil {
 		t.Fatal("expected invalid mode rejection")
 	}
+
+	// Changing any bound payload digest or live object identity/version MUST change Plan.Digest.
+	baseItem := ThreeWayItem{
+		Key:             "NetworkPolicy/shop/diamondkube-deny",
+		Status:          ThreeWayDriftDetected,
+		Action:          "update",
+		DesiredSHA256:   strings.Repeat("1", 64),
+		AppliedSHA256:   strings.Repeat("2", 64),
+		ObservedSHA256:  strings.Repeat("3", 64),
+		ObservedUID:     "uid-1",
+		ObservedVersion: "10",
+	}
+	basePlan, err := BuildRemediationPlan(&ThreeWayReport{Status: ThreeWayDriftDetected, Items: []ThreeWayItem{baseItem}}, IntentRemediationApprovalRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := basePlan.Steps[0]; s.DesiredSHA256 != baseItem.DesiredSHA256 || s.ObservedUID != "uid-1" || s.ObservedVersion != "10" {
+		t.Fatalf("step did not preserve bound fields: %+v", s)
+	}
+	for _, mut := range []struct {
+		name string
+		edit func(*ThreeWayItem)
+	}{
+		{"desired digest", func(i *ThreeWayItem) { i.DesiredSHA256 = strings.Repeat("9", 64) }},
+		{"applied digest", func(i *ThreeWayItem) { i.AppliedSHA256 = strings.Repeat("9", 64) }},
+		{"observed digest", func(i *ThreeWayItem) { i.ObservedSHA256 = strings.Repeat("9", 64) }},
+		{"observed UID", func(i *ThreeWayItem) { i.ObservedUID = "uid-2" }},
+		{"observed version", func(i *ThreeWayItem) { i.ObservedVersion = "11" }},
+	} {
+		t.Run(mut.name, func(t *testing.T) {
+			it := baseItem
+			mut.edit(&it)
+			p, err := BuildRemediationPlan(&ThreeWayReport{Status: ThreeWayDriftDetected, Items: []ThreeWayItem{it}}, IntentRemediationApprovalRequired)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Digest == basePlan.Digest {
+				t.Fatalf("mutating %s did not change plan digest (%s)", mut.name, p.Digest)
+			}
+		})
+	}
 }

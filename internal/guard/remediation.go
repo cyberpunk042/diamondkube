@@ -28,16 +28,23 @@ const (
 	DecisionStop             = "stop"
 )
 
-// RemediationStep describes one proposed change derived from three-way reconciliation.
+// RemediationStep describes one proposed change derived from three-way reconciliation,
+// binding its digest to the exact desired, applied and observed policy fingerprints and
+// live object identity preconditions.
 type RemediationStep struct {
-	Key      string `json:"key"`
-	Status   string `json:"status"`
-	Action   string `json:"action"`
-	Risk     string `json:"risk"`
-	Decision string `json:"decision"`
-	Reason   string `json:"reason,omitempty"`
-	Rollback string `json:"rollback,omitempty"`
-	Verify   string `json:"verify,omitempty"`
+	Key             string `json:"key"`
+	Status          string `json:"status"`
+	Action          string `json:"action"`
+	Risk            string `json:"risk"`
+	Decision        string `json:"decision"`
+	DesiredSHA256   string `json:"desiredSHA256,omitempty"`
+	AppliedSHA256   string `json:"appliedSHA256,omitempty"`
+	ObservedSHA256  string `json:"observedSHA256,omitempty"`
+	ObservedUID     string `json:"observedUID,omitempty"`
+	ObservedVersion string `json:"observedVersion,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	Rollback        string `json:"rollback,omitempty"`
+	Verify          string `json:"verify,omitempty"`
 }
 
 // RemediationPlan is a deterministic, digest-bound proposal generated from a ThreeWayReport.
@@ -201,14 +208,19 @@ func BuildRemediationPlan(report *ThreeWayReport, mode string) (*RemediationPlan
 		decision := decisionForStep(risk, mode)
 		rollback, verify := stepHints(item)
 		steps = append(steps, RemediationStep{
-			Key:      item.Key,
-			Status:   item.Status,
-			Action:   item.Action,
-			Risk:     risk,
-			Decision: decision,
-			Reason:   item.Reason,
-			Rollback: rollback,
-			Verify:   verify,
+			Key:             item.Key,
+			Status:          item.Status,
+			Action:          item.Action,
+			Risk:            risk,
+			Decision:        decision,
+			DesiredSHA256:   item.DesiredSHA256,
+			AppliedSHA256:   item.AppliedSHA256,
+			ObservedSHA256:  item.ObservedSHA256,
+			ObservedUID:     item.ObservedUID,
+			ObservedVersion: item.ObservedVersion,
+			Reason:          item.Reason,
+			Rollback:        rollback,
+			Verify:          verify,
 		})
 		if riskRank(risk) > riskRank(overallRisk) {
 			overallRisk = risk
