@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -88,7 +89,7 @@ func (c *Cluster) ExecuteApprovedSteps(ctx context.Context, req ExecuteStepsRequ
 
 	// Snapshot exact approved steps so concurrent mutation of req.Plan cannot alter targets.
 	approved := *req.Plan
-	approved.Steps = append([]RemediationStep(nil), req.Plan.Steps...)
+	approved.Steps = slices.Clone(req.Plan.Steps)
 
 	applyConstrained := func(actx context.Context, m *Mutation) error {
 		return m.run(func(cl *Cluster) error {
