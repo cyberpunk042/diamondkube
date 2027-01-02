@@ -145,40 +145,20 @@ spec:
 		t.Fatalf("expected stale precheck refusal, got %v", err)
 	}
 
-	// 3. Real non-empty signed remediation executes under the Lease, verifies convergence,
-	//    and persists linked evidence + provenance.
-	proofs := []Proof{}
-	res, err := c.ExecuteApprovedPlan(ctx, ExecuteRequest{
+	// 3. Real non-empty signed remediation executes ONLY the exact approved steps under the Lease,
+	//    records a before-state checkpoint, verifies convergence, and persists linked evidence + provenance.
+	res, err := c.ExecuteApprovedSteps(ctx, ExecuteStepsRequest{
 		IntentDigest:  intentDigest,
+		Desired:       desired,
+		Applied:       applied,
 		Plan:          plan,
 		Approval:      appr,
 		Policy:        policy,
+		ProviderReady: map[string]bool{"admission": true},
 		EvidenceDir:   evDir,
 		ProvenanceDir: provDir,
-		Precheck:      observeLive,
-		Apply: func(actx context.Context, m *Mutation) error {
-			return m.Restore(actx, desired.policies)
-		},
-		Verify: func(vctx context.Context) (*ThreeWayReport, *EffectivePosture, error) {
-			post, err := observeLive(vctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			var pErr error
-			proofs, pErr = c.Prove(vctx)
-			if pErr != nil {
-				return post, nil, pErr
-			}
-			at := time.Now().UTC()
-			posture := EvaluateEffectiveSecurity(CollectControlEvidence(EvidenceSnapshot{
-				Report:        post,
-				ProviderReady: map[string]bool{"admission": true},
-				Proofs:        proofs,
-				ProofAt:       &at,
-			}), at)
-			return post, posture, nil
-		},
-		Now: func() time.Time { return now.Add(2 * time.Second) },
+		Proofs:        c.Prove,
+		Now:           func() time.Time { return now.Add(2 * time.Second) },
 	})
 	if err != nil {
 		t.Fatal(err)
