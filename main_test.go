@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -297,7 +300,46 @@ func TestGovernCLI(t *testing.T) {
 		t.Fatalf("tampered evidence dir: got %d, want 1", got)
 	}
 
-	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"extra"}} {
+	// Approval verification offline, with and without Ed25519 trusted key.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := guard.BuildRemediationPlan(&guard.ThreeWayReport{
+		Status: guard.ThreeWayDriftDetected,
+		Items:  []guard.ThreeWayItem{{Key: "NetworkPolicy/shop/deny", Status: guard.ThreeWayDriftDetected, Action: "update"}},
+	}, guard.IntentRemediationApprovalRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appr, err := guard.NewPlanApproval(plan, "prod-uid", "alice", []string{"shop"}, false, time.Hour, "restore", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appr.Sign(priv); err != nil {
+		t.Fatal(err)
+	}
+	apprPath := filepath.Join(dir, "approval.json")
+	if err := guard.SavePlanApproval(apprPath, appr); err != nil {
+		t.Fatal(err)
+	}
+	pubPath := write("pub.key", base64.StdEncoding.EncodeToString(pub))
+	otherPubPath := write("other.key", base64.StdEncoding.EncodeToString(otherPub))
+	if got := govern([]string{"-verify-approval", apprPath}); got != 0 {
+		t.Fatalf("verify approval: got %d, want 0", got)
+	}
+	if got := govern([]string{"-verify-approval", apprPath, "-trusted-key", pubPath, "-json"}); got != 0 {
+		t.Fatalf("verify signed approval: got %d, want 0", got)
+	}
+	if got := govern([]string{"-verify-approval", apprPath, "-trusted-key", otherPubPath}); got != 1 {
+		t.Fatalf("verify untrusted signer: got %d, want 1", got)
+	}
+
+	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"extra"}} {
 		if got := govern(bad); got != 2 {
 			t.Errorf("govern(%v): got %d, want 2", bad, got)
 		}

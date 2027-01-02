@@ -42,7 +42,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`intent_compile_test.go`](../../internal/guard/intent_compile_test.go) | Capability extraction and deterministic `SecurityIntent`-to-`Choices` compilation, namespace scoping via `AuditNamespaces`, and explicit reporting of missing mesh/runtime/scanner/signing gaps |
 | [`reconcile_threeway_test.go`](../../internal/guard/reconcile_threeway_test.go) | Three-way desired/applied/observed reconciliation covering converged, desired-changed, retire, drift, conflict, ownership conflict, orphaned managed, and unknown states, plus read-only live observation |
 | [`remediation_test.go`](../../internal/guard/remediation_test.go) | Deterministic remediation plan risk classification, mode gating (`observe`, `approval-required`, `controlled`), digest determinism, sorting, and error rejection |
-| [`approval_test.go`](../../internal/guard/approval_test.go) | Digest-bound approval verification, expiration, cluster and namespace scoping, elevated critical-change requirement, approver allowlists, and separation-of-duties enforcement |
+| [`approval_test.go`](../../internal/guard/approval_test.go) | Digest-bound approval verification, Ed25519 signing and trusted-key checks, exclusive save/load persistence, expiration, cluster and namespace scoping, elevated critical-change requirement, approver allowlists, and separation-of-duties enforcement |
 | [`security_exception_test.go`](../../internal/guard/security_exception_test.go) | Strict `SecurityException` parsing, digests, and governance evaluation of active, expiring-soon, expired, unapproved, overly broad, and invalid exceptions |
 | [`controller_test.go`](../../internal/guard/controller_test.go) | Continuous control-loop modes (`observe`, `recommend`, `approval-required`), execution/verification gating, error health state, coalesced triggers, and the `ReconcileRecord()` shortcut |
 | [`effective_test.go`](../../internal/guard/effective_test.go) | Effective security assurance evaluation across `verified`, `observed`, `operational`, `configured`, and `unknown`, plus `CollectControlEvidence()` mapping of reports, readiness, and live proofs |
@@ -129,7 +129,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 | [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
 | [`server_test.go`](../../internal/web/server_test.go) | The host and the secret of the link are checked before anything else, the page is served without the secret, and a typo in a request is a 400, never a 502. Undoing a change gets at least double the time making it took |
-| [`cluster_test.go`](../../internal/web/cluster_test.go) | Each question of the page gets its answer from the demo's pretend cluster, all the way through the Kubernetes API |
+| [`cluster_test.go`](../../internal/web/cluster_test.go) | Each question of the page gets its answer from the demo's pretend cluster, all the way through the Kubernetes API, including read-only journal, revision, evidence-chain, and reconciliation endpoints |
 
 ## Examples
 

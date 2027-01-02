@@ -1,23 +1,33 @@
 package guard
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	kjson "sigs.k8s.io/json"
+	"sigs.k8s.io/yaml"
 )
 
 const (
 	approvalVersion = 1
 	maxApprovalTTL  = 7 * 24 * time.Hour
 	maxApprovalText = 256
+	maxApprovalSize = 64 * 1024
 )
 
 // PlanApproval is an immutable, digest-bound authorization for one exact RemediationPlan.
+// Optional SignerKey and Signature hold a base64 Ed25519 public key and signature over Digest.
 type PlanApproval struct {
 	Version    int       `json:"version"`
 	PlanDigest string    `json:"planDigest"`
@@ -29,13 +39,17 @@ type PlanApproval struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 	Reason     string    `json:"reason,omitempty"`
 	Digest     string    `json:"digest"`
+	SignerKey  string    `json:"signerKey,omitempty"`
+	Signature  string    `json:"signature,omitempty"`
 }
 
-// AuthorizationPolicy configures optional allowlists and separation-of-duties enforcement.
+// AuthorizationPolicy configures optional allowlists, separation-of-duties and Ed25519 signature checks.
 type AuthorizationPolicy struct {
-	AuthorizedApprovers []string `json:"authorizedApprovers,omitempty"`
-	Executor            string   `json:"executor,omitempty"`
-	RequireSeparation   bool     `json:"requireSeparation,omitempty"`
+	AuthorizedApprovers []string            `json:"authorizedApprovers,omitempty"`
+	Executor            string              `json:"executor,omitempty"`
+	RequireSeparation   bool                `json:"requireSeparation,omitempty"`
+	RequireSignature    bool                `json:"requireSignature,omitempty"`
+	TrustedApprovers    []ed25519.PublicKey `json:"-"`
 }
 
 // AuthorizationResult records the deterministic allow/deny outcome for executing a RemediationPlan.
@@ -64,16 +78,146 @@ func cleanApprovalText(field, s string, required bool) (string, error) {
 	return s, nil
 }
 
-// approvalDigest hashes the approval fields without Digest.
+// approvalDigest hashes the canonical approval fields without Digest or detached signature metadata.
 func (a *PlanApproval) approvalDigest() (string, error) {
 	copy := *a
-	copy.Digest = ""
+	copy.Digest, copy.SignerKey, copy.Signature = "", "", ""
 	b, err := json.Marshal(copy)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("%x", sum), nil
+}
+
+// Sign attaches an Ed25519 signature over the approval's canonical Digest.
+func (a *PlanApproval) Sign(priv ed25519.PrivateKey) error {
+	if err := a.Verify(); err != nil {
+		return err
+	}
+	if len(priv) != ed25519.PrivateKeySize {
+		return errors.New("approval signing requires a valid Ed25519 private key")
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	a.SignerKey = base64.StdEncoding.EncodeToString(pub)
+	a.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(a.Digest)))
+	return nil
+}
+
+// VerifySignature checks the approval's digest, ensures SignerKey is in trusted,
+// and confirms the Ed25519 signature over Digest.
+func (a *PlanApproval) VerifySignature(trusted []ed25519.PublicKey) error {
+	if err := a.Verify(); err != nil {
+		return err
+	}
+	if len(trusted) == 0 {
+		return errors.New("signature verification requires at least one trusted public key")
+	}
+	if a.SignerKey == "" || a.Signature == "" {
+		return errors.New("approval is not signed")
+	}
+	pub, err := base64.StdEncoding.DecodeString(a.SignerKey)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return errors.New("approval signerKey is not a valid Ed25519 public key")
+	}
+	sig, err := base64.StdEncoding.DecodeString(a.Signature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return errors.New("approval signature is malformed")
+	}
+	matched := false
+	for _, tk := range trusted {
+		if len(tk) == ed25519.PublicKeySize && subtle.ConstantTimeCompare(pub, tk) == 1 {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return errors.New("approval signer key is not trusted")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pub), []byte(a.Digest), sig) {
+		return errors.New("approval signature does not match digest")
+	}
+	return nil
+}
+
+// ParsePlanApproval strictly decodes and verifies a YAML or JSON PlanApproval file.
+func ParsePlanApproval(b []byte) (*PlanApproval, error) {
+	if len(b) > maxApprovalSize {
+		return nil, errors.New("approval file exceeds maximum size")
+	}
+	j, err := yaml.YAMLToJSONStrict(b)
+	if err != nil {
+		return nil, fmt.Errorf("approval is not valid YAML: %w", err)
+	}
+	a := &PlanApproval{}
+	unknown, err := kjson.UnmarshalStrict(j, a)
+	if err := errors.Join(append(unknown, err)...); err != nil {
+		return nil, fmt.Errorf("approval is invalid: %w", err)
+	}
+	if err := a.Verify(); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// SavePlanApproval writes a verified approval exclusively (0600) without overwriting or following symlinks.
+func SavePlanApproval(path string, a *PlanApproval) error {
+	if err := a.Verify(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(base, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = root.Remove(base)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(base)
+		return err
+	}
+	return nil
+}
+
+// LoadPlanApproval reads a regular bounded approval file through os.Root and verifies it.
+func LoadPlanApproval(path string) (*PlanApproval, error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(base)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("approval path %q is not a regular file", base)
+	}
+	if info.Size() > maxApprovalSize {
+		return nil, fmt.Errorf("approval file %q exceeds maximum size", base)
+	}
+	b, err := root.ReadFile(base)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePlanApproval(b)
 }
 
 // Verify checks structural invariants, TTL bounds and the embedded canonical Digest.
@@ -221,6 +365,11 @@ func AuthorizeRemediation(plan *RemediationPlan, cluster string, approval *PlanA
 	}
 	if plan.Decision == DecisionElevatedApproval && !approval.Elevated {
 		return deny("critical change requires elevated approval")
+	}
+	if policy.RequireSignature {
+		if err := approval.VerifySignature(policy.TrustedApprovers); err != nil {
+			return deny("signature verification failed: " + err.Error())
+		}
 	}
 	if len(policy.AuthorizedApprovers) > 0 && !slices.Contains(policy.AuthorizedApprovers, approval.Approver) {
 		return deny("approver is not authorized by policy")
