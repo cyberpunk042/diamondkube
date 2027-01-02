@@ -229,12 +229,16 @@ func (e *LeaderElector) RunAsLeader(ctx context.Context, run func(context.Contex
 			ok, err := acquire(worker)
 			if !ok || err != nil {
 				cancel()
-				_ = <-done // Join the worker; leadership loss is the primary failure.
+				workerErr := <-done // Join the worker before reporting leadership loss.
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
 				if err == nil {
 					err = errors.New("lease no longer held")
+				}
+				// Cancellation is expected. Preserve any independent worker failure.
+				if workerErr != nil && !errors.Is(workerErr, context.Canceled) {
+					err = errors.Join(err, workerErr)
 				}
 				return fmt.Errorf("reconciler leadership lost: %w", err)
 			}
