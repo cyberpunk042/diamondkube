@@ -1,0 +1,50 @@
+package guard
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestRenderControllerManifest(t *testing.T) {
+	t.Parallel()
+	if _, err := RenderControllerManifest(ControllerManifestConfig{}); err == nil {
+		t.Fatal("expected missing image error")
+	}
+	if _, err := RenderControllerManifest(ControllerManifestConfig{Image: "img:1", Interval: -time.Second}); err == nil {
+		t.Fatal("expected negative interval error")
+	}
+	doc, err := RenderControllerManifest(ControllerManifestConfig{
+		Image:    "ghcr.io/cyberpunk042/diamondkube:v0.1.0@sha256:" + strings.Repeat("a", 64),
+		Interval: 2 * time.Minute,
+		Brand:    "acme",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"kind: Namespace",
+		"kind: ServiceAccount",
+		"kind: ClusterRole",
+		"kind: ClusterRoleBinding",
+		"kind: Deployment",
+		"name: acme-reconciler",
+		"namespace: acme",
+		"runAsNonRoot: true",
+		"readOnlyRootFilesystem: true",
+		"allowPrivilegeEscalation: false",
+		"RuntimeDefault",
+		"- 2m0s",
+		":9464",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("manifest missing %q:\n%s", want, doc)
+		}
+	}
+	// RBAC must stay strictly read-only.
+	for _, verb := range []string{"- create", "- update", "- patch", "- delete", "- '*'", "- \"*\""} {
+		if strings.Contains(doc, verb) {
+			t.Errorf("observe-only manifest must not grant write verb %q:\n%s", verb, doc)
+		}
+	}
+}

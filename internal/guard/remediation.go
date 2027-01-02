@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	kjson "sigs.k8s.io/json"
+	"sigs.k8s.io/yaml"
 )
 
 // Deterministic remediation risk levels ordered from lowest to highest impact.
@@ -188,6 +191,33 @@ func stepHints(item ThreeWayItem) (rollback, verify string) {
 	default:
 		return "no automatic rollback; resolve conflict before applying", "re-run three-way reconciliation after manual review"
 	}
+}
+
+// ParseRemediationPlan strictly decodes a YAML or JSON RemediationPlan file and checks its digest.
+func ParseRemediationPlan(b []byte) (*RemediationPlan, error) {
+	j, err := yaml.YAMLToJSONStrict(b)
+	if err != nil {
+		return nil, fmt.Errorf("remediation plan is not valid YAML: %w", err)
+	}
+	p := &RemediationPlan{}
+	unknown, err := kjson.UnmarshalStrict(j, p)
+	if err := errors.Join(append(unknown, err)...); err != nil {
+		return nil, fmt.Errorf("remediation plan is invalid: %w", err)
+	}
+	if !validFingerprint(p.Digest) {
+		return nil, errors.New("remediation plan is missing a valid SHA-256 digest")
+	}
+	copyPlan := *p
+	copyPlan.Digest = ""
+	raw, err := json.Marshal(&copyPlan)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	if got := fmt.Sprintf("%x", sum); got != p.Digest {
+		return nil, errors.New("remediation plan digest does not match its contents")
+	}
+	return p, nil
 }
 
 // BuildRemediationPlan deterministically converts a ThreeWayReport into a risk-classified,

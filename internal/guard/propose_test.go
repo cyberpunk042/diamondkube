@@ -13,6 +13,23 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+func TestProposeGitOpsRemediationValidation(t *testing.T) {
+	t.Parallel()
+	if _, err := ProposeGitOpsRemediation(t.Context(), "https://github.com/org/repo.git", ".", nil, ""); err == nil {
+		t.Fatal("expected nil proposal rejection")
+	}
+	gp := &GitOpsProposal{PlanDigest: strings.Repeat("a", 64), Title: "t", Body: "b"}
+	if _, err := ProposeGitOpsRemediation(t.Context(), "http://github.com/org/repo.git", ".", gp, ""); err == nil {
+		t.Fatal("expected insecure http rejection")
+	}
+	if _, err := ProposeGitOpsRemediation(t.Context(), "https://github.com/org/repo.git", "../escape", gp, ""); err == nil {
+		t.Fatal("expected path traversal rejection")
+	}
+	if _, err := ProposeGitOpsRemediation(t.Context(), "https://github.com/org/repo.git", ".git/hooks", gp, ""); err == nil {
+		t.Fatal("expected .git folder rejection")
+	}
+}
+
 // gitServer makes a repository with these files. The real git reaches it through a stand-in for SSH, which
 // runs the command here instead of on a server.
 func gitServer(t *testing.T, files map[string]string) (address string, git func(args ...string) string) {

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -165,6 +166,9 @@ spec:
 	if err := os.WriteFile(badPath, []byte("apiVersion: wrong/v1\nkind: SecurityIntent\nmetadata: {name: x}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if got := reconcile([]string{"-manifest", "-image", "ghcr.io/cyberpunk042/diamondkube:v1"}); got != 0 {
+		t.Fatalf("reconcile -manifest: got %d, want 0", got)
+	}
 	for _, bad := range [][]string{
 		{"-validate"},
 		{"-intent", badPath, "-validate"},
@@ -173,6 +177,9 @@ spec:
 		{"-every", "-1s"},
 		{"-health-listen", "127.0.0.1:0"},
 		{"-evidence-dir", filepath.Join(dir, "ev")},
+		{"-manifest"},
+		{"-image", "img:1"},
+		{"-manifest", "-image", "img:1", "-validate"},
 		{"-intent", goodPath, "-validate", "-every", "1m"},
 		{"-intent", goodPath, "-validate", "-providers"},
 		{"-intent", goodPath, "-validate", "-compliance", "baseline"},
@@ -392,6 +399,36 @@ func TestGovernCLI(t *testing.T) {
 	}
 	if got := govern([]string{"-provenance", provDir}); got != 1 {
 		t.Fatalf("tampered provenance dir: got %d, want 1", got)
+	}
+
+	// End-to-end offline keygen -> create signed approval -> verify approval -> anchor evidence -> verify anchored chain.
+	keyDir := filepath.Join(dir, "keys")
+	if got := govern([]string{"-keygen", keyDir}); got != 0 {
+		t.Fatalf("keygen: got %d, want 0", got)
+	}
+	if got := govern([]string{"-keygen", keyDir}); got != 2 {
+		t.Fatalf("keygen overwrite should fail: got %d, want 2", got)
+	}
+	planBytes, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planFile := write("plan.json", string(planBytes))
+	cliAppr := filepath.Join(dir, "cli-approval.json")
+	privFile := filepath.Join(keyDir, "approval.key")
+	pubFile := filepath.Join(keyDir, "approval.pub")
+	if got := govern([]string{"-create-approval", planFile, "-cluster", "prod-uid", "-approver", "alice", "-namespaces", "shop", "-sign-key", privFile, "-out", cliAppr}); got != 0 {
+		t.Fatalf("create-approval: got %d, want 0", got)
+	}
+	if got := govern([]string{"-verify-approval", cliAppr, "-trusted-key", pubFile}); got != 0 {
+		t.Fatalf("verify CLI-signed approval: got %d, want 0", got)
+	}
+	cliAnchor := filepath.Join(dir, "cli-anchor.json")
+	if got := govern([]string{"-anchor-evidence", evDir, "-sign-key", privFile, "-out", cliAnchor}); got != 0 {
+		t.Fatalf("anchor-evidence: got %d, want 0", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-anchor", cliAnchor, "-trusted-key", pubFile}); got != 0 {
+		t.Fatalf("verify CLI-anchored evidence: got %d, want 0", got)
 	}
 
 	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"extra"}} {

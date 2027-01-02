@@ -261,7 +261,7 @@ Packs the same files for a download. `ExportZip()` adds the lock file, so a fold
 
 [`internal/guard/propose.go`](../../internal/guard/propose.go)
 
-Puts a setup or fixes on a branch of someone's repository. `propose()` is the frame for both: it clones into a temporary folder, lets `ProposeSetup()` or `fixInFiles()` change the copy, and returns the difference with a digest. Only a second call with the same digest pushes. So what a person agreed to is what goes out.
+Puts a setup or fixes on a branch of someone's repository. `propose()` is the frame for both: it clones into a temporary folder, lets `ProposeSetup()`, `ProposeGitOpsRemediation()`, or `fixInFiles()` change the copy, and returns the difference with a digest. Only a second call with the same digest pushes. So what a person agreed to is what goes out.
 
 **Good to know**
 
@@ -289,6 +289,12 @@ Changes a YAML file that a person wrote. Reading YAML and writing it again would
 [`internal/guard/controller.go`](../../internal/guard/controller.go)
 
 Runs the optional persistent control loop (`Observe → Evaluate → Plan → Authorize → Execute → Verify → Record`) on top of `ReconcileThreeWay()`, `BuildRemediationPlan()`, and `AuthorizeRemediation()`. Defaults to `observe`-only, never executes in `observe` or `recommend` mode or when authorization fails, coalesces repeated `Trigger()` signals, backs off exponentially on consecutive errors, and exposes `Status()`, `Healthy()`, and Prometheus `Metrics()`.
+
+### controller_manifest.go
+
+[`internal/guard/controller_manifest.go`](../../internal/guard/controller_manifest.go)
+
+Generates a hardened, least-privilege, read-only multi-document Kubernetes manifest (`Namespace`, `ServiceAccount`, `ClusterRole` with `get`/`list` only, `ClusterRoleBinding`, `Deployment`) for `diamondkube reconcile -every` via `RenderControllerManifest()`.
 
 ### watch.go
 

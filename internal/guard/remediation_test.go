@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -143,5 +144,24 @@ func TestBuildRemediationPlanRiskAndDecisions(t *testing.T) {
 				t.Fatalf("mutating %s did not change plan digest (%s)", mut.name, p.Digest)
 			}
 		})
+	}
+
+	// ParseRemediationPlan round-trips valid plans and rejects tampered digests or unknown fields.
+	rawPlan, err := json.Marshal(basePlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedPlan, err := ParseRemediationPlan(rawPlan)
+	if err != nil || parsedPlan.Digest != basePlan.Digest {
+		t.Fatalf("ParseRemediationPlan valid failed: %+v err=%v", parsedPlan, err)
+	}
+	tampered := *basePlan
+	tampered.Mode = IntentRemediationObserve
+	rawTampered, _ := json.Marshal(tampered)
+	if _, err := ParseRemediationPlan(rawTampered); err == nil {
+		t.Fatal("expected tampered plan digest rejection")
+	}
+	if _, err := ParseRemediationPlan([]byte(`{"extra":true,"digest":"` + basePlan.Digest + `"}`)); err == nil {
+		t.Fatal("expected unknown field rejection")
 	}
 }
