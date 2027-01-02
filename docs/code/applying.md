@@ -300,7 +300,13 @@ Runs the optional persistent control loop (`Observe → Evaluate → Plan → Au
 
 [`internal/guard/controller_manifest.go`](../../internal/guard/controller_manifest.go)
 
-Generates a hardened, least-privilege, read-only multi-document Kubernetes manifest (`Namespace`, `ServiceAccount`, read-only `ClusterRole` with `get`/`list` only, `ClusterRoleBinding`, `Deployment`) for `diamondkube reconcile -every` via `RenderControllerManifest()`. When `EnableLeaderElection` is set, it adds a namespace-scoped `Role` and `RoleBinding` for `leases` (never granting cluster-wide Lease access or access to `kube-system/diamondkube-mutation`).
+Generates a hardened, least-privilege, read-only multi-document Kubernetes manifest (`Namespace`, `ServiceAccount`, read-only `ClusterRole` with `get`/`list` — plus `watch` when `EnableWatch` is set — `ClusterRoleBinding`, `Deployment`) for `diamondkube reconcile -every` via `RenderControllerManifest()`. When `EnableLeaderElection` is set, it adds a namespace-scoped `Role` and `RoleBinding` for `leases` (never granting cluster-wide Lease access or access to `kube-system/diamondkube-mutation`).
+
+### controller_watch.go
+
+[`internal/guard/controller_watch.go`](../../internal/guard/controller_watch.go)
+
+Runs resilient, read-only Kubernetes policy watches (`WatchForTriggers()`) that coalesce `Added`, `Modified`, and `Deleted` events through a debouncer into `Controller.Trigger()`. Missing CRDs (`404`/NoMatch) and denied optional resources (`403`) are skipped gracefully via `OnSkip`; bookmarks are ignored and closed streams reconnect with bounded exponential backoff.
 
 ### controller_state.go
 

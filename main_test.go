@@ -169,6 +169,9 @@ spec:
 	if got := reconcile([]string{"-manifest", "-image", "ghcr.io/cyberpunk042/diamondkube:v1"}); got != 0 {
 		t.Fatalf("reconcile -manifest: got %d, want 0", got)
 	}
+	if got := reconcile([]string{"-manifest", "-image", "ghcr.io/cyberpunk042/diamondkube:v1", "-leader-elect", "-watch"}); got != 0 {
+		t.Fatalf("reconcile -manifest -leader-elect -watch: got %d, want 0", got)
+	}
 	for _, bad := range [][]string{
 		{"-validate"},
 		{"-intent", badPath, "-validate"},
@@ -178,7 +181,10 @@ spec:
 		{"-health-listen", "127.0.0.1:0"},
 		{"-state-file", filepath.Join(dir, "state.json")},
 		{"-leader-elect"},
-		{"-evidence-dir", filepath.Join(dir, "ev")},
+		{"-watch"},
+		{"-flux-out", filepath.Join(dir, "flux")},
+		{"-flux-source", "infra"},
+		{"-evidence-dir", dir + "/ev"},
 		{"-manifest"},
 		{"-image", "img:1"},
 		{"-manifest", "-image", "img:1", "-validate"},

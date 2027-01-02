@@ -29,6 +29,7 @@ import (
 	"github.com/cyberpunk042/diamondkube/internal/mcp"
 	"github.com/cyberpunk042/diamondkube/internal/traffic"
 	"github.com/cyberpunk042/diamondkube/internal/web"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 const usage = `Usage:
@@ -457,6 +458,7 @@ func reconcile(args []string) int {
 	every := f.Duration("every", 0, "optional observe-only loop interval, such as 5m (0 runs once)")
 	stateFile := f.String("state-file", "", "optional durable ControllerState JSON file for -every")
 	leaderElect := f.Bool("leader-elect", false, "coordinate single-active replicas via a namespace Lease during -every")
+	watchEvents := f.Bool("watch", false, "trigger -every reconciliation on Kubernetes policy watch events (coalesced)")
 	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
 	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
 	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
@@ -473,6 +475,9 @@ func reconcile(args []string) int {
 	gitopsRepo := f.String("gitops-repo", "", "optional Git repository URL to preview or push a -gitops-pr proposal")
 	gitopsDir := f.String("gitops-dir", ".", "subdirectory inside -gitops-repo")
 	gitopsConfirm := f.String("gitops-confirm", "", "preview digest confirming push to -gitops-repo")
+	fluxOut := f.String("flux-out", "", "optional local directory to write rendered policy YAML, kustomization.yaml and Flux Kustomization (requires -gitops-pr)")
+	fluxSource := f.String("flux-source", "", "optional Flux sourceRef name (emits flux-kustomization.yaml with -flux-out or -gitops-repo)")
+	fluxPath := f.String("flux-path", "", "optional repository path for Flux Kustomization (default: -gitops-dir/manifests)")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -489,9 +494,11 @@ func reconcile(args []string) int {
 			return fail(errors.New("-manifest cannot be combined with cluster reconciliation, -apply or -validate flags"))
 		}
 		doc, err := guard.RenderControllerManifest(guard.ControllerManifestConfig{
-			Image:    *image,
-			Interval: *every,
-			Brand:    *brand,
+			Image:                *image,
+			Interval:             *every,
+			Brand:                *brand,
+			EnableLeaderElection: *leaderElect,
+			EnableWatch:          *watchEvents,
 		})
 		if err != nil {
 			return fail(err)
@@ -518,11 +525,17 @@ func reconcile(args []string) int {
 	if *gitopsConfirm != "" && *gitopsRepo == "" {
 		return fail(errors.New("-gitops-confirm requires -gitops-repo"))
 	}
+	if *fluxOut != "" && !*gitopsPR {
+		return fail(errors.New("-flux-out requires -gitops-pr"))
+	}
+	if (*fluxSource != "" || *fluxPath != "") && *fluxOut == "" && *gitopsRepo == "" {
+		return fail(errors.New("-flux-source and -flux-path require -flux-out or -gitops-repo"))
+	}
 	if *every < 0 {
 		return fail(errors.New("-every must be positive"))
 	}
-	if (*healthListen != "" || *stateFile != "" || *leaderElect) && *every == 0 {
-		return fail(errors.New("-health-listen, -state-file and -leader-elect require -every"))
+	if (*healthListen != "" || *stateFile != "" || *leaderElect || *watchEvents) && *every == 0 {
+		return fail(errors.New("-health-listen, -state-file, -leader-elect and -watch require -every"))
 	}
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
@@ -579,7 +592,7 @@ func reconcile(args []string) int {
 	defer stop()
 
 	if *every > 0 {
-		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect); err != nil && !errors.Is(err, context.Canceled) {
+		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect, *watchEvents); err != nil && !errors.Is(err, context.Canceled) {
 			return fail(err)
 		}
 		return 0
@@ -744,8 +757,32 @@ func reconcile(args []string) int {
 		if proposal, err = guard.BuildGitOpsProposal(intentDigest, plan, guard.AnalyzePlanImpact(plan, nil), compliance); err != nil {
 			return fail(err)
 		}
+		var fluxCfg *guard.FluxKustomizationConfig
+		if *fluxSource != "" {
+			path := *fluxPath
+			if path == "" {
+				path = strings.TrimSuffix(strings.TrimPrefix(*gitopsDir, "./"), "/") + "/manifests"
+				path = strings.TrimPrefix(path, "/")
+			}
+			fluxCfg = &guard.FluxKustomizationConfig{
+				Name:       "diamondkube-policies",
+				SourceName: *fluxSource,
+				Path:       path,
+			}
+		}
+		var artifacts *guard.GitOpsArtifactSet
+		if *fluxOut != "" || *gitopsRepo != "" {
+			if artifacts, err = guard.BuildGitOpsArtifacts(proposal, desired, fluxCfg); err != nil {
+				return fail(err)
+			}
+		}
+		if *fluxOut != "" {
+			if err := guard.WriteGitOpsArtifacts(*fluxOut, artifacts); err != nil {
+				return fail(err)
+			}
+		}
 		if *gitopsRepo != "" {
-			if pushedPR, err = guard.ProposeGitOpsRemediation(ctx, *gitopsRepo, *gitopsDir, proposal, *gitopsConfirm); err != nil {
+			if pushedPR, err = guard.ProposeGitOpsRemediationWithArtifacts(ctx, *gitopsRepo, *gitopsDir, proposal, artifacts, *gitopsConfirm); err != nil {
 				return fail(err)
 			}
 		}
@@ -863,7 +900,7 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 }
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
-func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect bool) error {
+func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect, watchEvents bool) error {
 	var (
 		lastReport *guard.ThreeWayReport
 		lastGaps   []guard.IntentGap
@@ -995,6 +1032,17 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				fmt.Fprintln(os.Stderr, "diamondkube reconcile: health listener failed:", err)
 			}
+		}()
+	}
+	if watchEvents {
+		wctx, wcancel := context.WithCancel(ctx)
+		defer wcancel()
+		go func() {
+			_ = c.WatchForTriggers(wctx, guard.ControllerWatchConfig{
+				OnSkip: func(gvr schema.GroupVersionResource, err error) {
+					fmt.Fprintf(os.Stderr, "diamondkube reconcile: watch skipped %s/%s: %v\n", gvr.Group, gvr.Resource, err)
+				},
+			}, ctrl.Trigger)
 		}()
 	}
 	return ctrl.Run(ctx)

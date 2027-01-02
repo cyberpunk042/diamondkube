@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -199,6 +198,13 @@ func requestLink(address, base, said string, p Proposal) (link string, opened bo
 // ProposeGitOpsRemediation writes a GitOpsProposal's JSON and Markdown summary into a repository
 // folder on a digest-named branch. Without confirmDigest, it only computes the diff and digest.
 func ProposeGitOpsRemediation(ctx context.Context, address, folder string, gp *GitOpsProposal, confirmDigest string) (*Proposal, error) {
+	return ProposeGitOpsRemediationWithArtifacts(ctx, address, folder, gp, nil, confirmDigest)
+}
+
+// ProposeGitOpsRemediationWithArtifacts writes a full GitOpsArtifactSet (rendered Kubernetes policy
+// YAML, Kustomize index, optional Flux Kustomization, and summary JSON/Markdown) into a repository
+// folder on a digest-named branch. Without confirmDigest, it only computes the diff and digest.
+func ProposeGitOpsRemediationWithArtifacts(ctx context.Context, address, folder string, gp *GitOpsProposal, artifacts *GitOpsArtifactSet, confirmDigest string) (*Proposal, error) {
 	if gp == nil || !validFingerprint(gp.PlanDigest) {
 		return nil, errors.New("GitOps remediation push requires a valid GitOpsProposal")
 	}
@@ -209,40 +215,20 @@ func ProposeGitOpsRemediation(ctx context.Context, address, folder string, gp *G
 	if !filepath.IsLocal(folder) || slices.Contains(strings.Split(strings.ToLower(filepath.ToSlash(folder)), "/"), ".git") {
 		return nil, fmt.Errorf("%q isn't a folder inside the repository", folder)
 	}
+	if artifacts == nil {
+		var err error
+		if artifacts, err = BuildGitOpsArtifacts(gp, nil, nil); err != nil {
+			return nil, err
+		}
+	}
 	p := Proposal{
 		Repository: address,
 		Title:      gp.Title,
 		Text:       gp.Body,
 	}
 	return propose(ctx, p, "remediate", confirmDigest, func(g clone) ([]string, error) {
-		dir := filepath.Join(g.dir, folder)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := WriteGitOpsArtifacts(filepath.Join(g.dir, folder), artifacts); err != nil {
 			return nil, err
-		}
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			return nil, err
-		}
-		defer root.Close()
-		b, err := json.MarshalIndent(gp, "", "  ")
-		if err != nil {
-			return nil, err
-		}
-		for name, content := range map[string][]byte{
-			"diamondkube-remediation.json": append(b, '\n'),
-			"diamondkube-remediation.md":   []byte(gp.Body),
-		} {
-			f, err := root.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := f.Write(content); err != nil {
-				_ = f.Close()
-				return nil, err
-			}
-			if err := f.Close(); err != nil {
-				return nil, err
-			}
 		}
 		return nil, nil
 	})

@@ -95,11 +95,11 @@
 // Afterwards:
 //
 //   - record.go, revision.go, provenance.go, review.go: the saved setup, immutable revision chain, unified provenance store, and the check
-//   - watch.go, watcher.go, controller.go, controller_state.go, controller_leader.go, controller_manifest.go: the check that never sleeps, putting it into the cluster, the continuous control loop, durable cycle state, reconciler leader election, and its hardened observe-only Deployment manifest
+//   - watch.go, watcher.go, controller.go, controller_state.go, controller_leader.go, controller_watch.go, controller_manifest.go: the check that never sleeps, putting it into the cluster, the continuous control loop, durable cycle state, reconciler leader election, event-driven watch triggers, and its hardened observe-only Deployment manifest
 //   - hear.go, denied.go, turned.go: who reports refused connections, and what the watcher says about those and refused pods
 //   - history.go: how the diamond changed over time
 //   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them
-//   - export.go, gitops_plan.go: everything as files for Git, and digest-linked GitOps remediation PR proposals
+//   - export.go, gitops_plan.go, gitops_flux.go: everything as files for Git, digest-linked GitOps remediation PR proposals, and native Flux/Kustomize manifest artifacts
 //   - propose.go: the same, and the fixes, as a branch for a pull request
 //   - edit.go: changes a person's own YAML file, and only the lines that it must
 //   - zip.go: the same files, packed for a download

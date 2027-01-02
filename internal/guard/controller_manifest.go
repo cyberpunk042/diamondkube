@@ -19,6 +19,7 @@ type ControllerManifestConfig struct {
 	Interval             time.Duration
 	Brand                string
 	EnableLeaderElection bool
+	EnableWatch          bool
 }
 
 // RenderControllerManifest emits a hardened, read-only multi-document YAML manifest
@@ -46,6 +47,11 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 		"-every", cfg.Interval.String(),
 		"-health-listen", ":9464",
 	}
+	policyVerbs := []any{"get", "list"}
+	if cfg.EnableWatch {
+		args = append(args, "-watch")
+		policyVerbs = append(policyVerbs, "watch")
+	}
 	rules := []any{
 		map[string]any{
 			"apiGroups": []any{""},
@@ -60,7 +66,7 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 		map[string]any{
 			"apiGroups": []any{"networking.k8s.io", "policies.kyverno.io", "admissionregistration.k8s.io", "cilium.io", "projectcalico.org", "security.istio.io", "policy.linkerd.io", "security.kubearmor.com"},
 			"resources": []any{"networkpolicies", "validatingpolicies", "imagevalidatingpolicies", "generatingpolicies", "validatingadmissionpolicies", "validatingadmissionpolicybindings", "ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies", "globalnetworkpolicies", "authorizationpolicies", "peerauthentications", "servers", "meshtlsauthentications", "kubearmorpolicies", "kubearmorclusterpolicies", "tracingpolicies", "tracingpoliciesnamespaced"},
-			"verbs":     []any{"get", "list"},
+			"verbs":     policyVerbs,
 		},
 	}
 	var leaderDocs []map[string]any
@@ -113,7 +119,8 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 			"apiVersion": "rbac.authorization.k8s.io/v1",
 			"kind":       "ClusterRole",
 			"metadata":   map[string]any{"name": name, "labels": labels},
-			// Strictly read-only observation unless leader election Lease permissions are explicitly enabled.
+			// Strictly read-only ClusterRole: zero create, update, patch or delete verbs.
+			// Leader election uses a separate namespace-scoped Role for Leases only.
 			"rules": rules,
 		},
 		{
