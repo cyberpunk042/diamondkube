@@ -21,6 +21,7 @@ type ExecuteStepsRequest struct {
 	Applied          *Record
 	Plan             *RemediationPlan
 	Approval         *PlanApproval
+	ExtraApprovals   []*PlanApproval
 	Policy           AuthorizationPolicy
 	ProviderReady    map[string]bool
 	PreviousEvidence string
@@ -219,6 +220,7 @@ func (c *Cluster) ExecuteApprovedSteps(ctx context.Context, req ExecuteStepsRequ
 		IntentDigest:     req.IntentDigest,
 		Plan:             &approved,
 		Approval:         req.Approval,
+		ExtraApprovals:   req.ExtraApprovals,
 		Policy:           req.Policy,
 		PreviousEvidence: req.PreviousEvidence,
 		EvidenceDir:      req.EvidenceDir,

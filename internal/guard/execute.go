@@ -15,6 +15,7 @@ type ExecuteRequest struct {
 	IntentDigest     string
 	Plan             *RemediationPlan
 	Approval         *PlanApproval
+	ExtraApprovals   []*PlanApproval
 	Policy           AuthorizationPolicy
 	PreviousEvidence string
 	EvidenceDir      string
@@ -154,9 +155,23 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 	// Snapshot the plan right before authorization so concurrent mutations cannot swap steps.
 	approvedPlan := *req.Plan
 	approvedPlan.Steps = slices.Clone(req.Plan.Steps)
-	auth, err := AuthorizeRemediation(&approvedPlan, clusterID, req.Approval, now, req.Policy)
+	var auth *AuthorizationResult
+	if len(req.ExtraApprovals) > 0 || req.Policy.MinApprovers > 1 {
+		all := make([]*PlanApproval, 0, 1+len(req.ExtraApprovals))
+		if req.Approval != nil {
+			all = append(all, req.Approval)
+		}
+		all = append(all, req.ExtraApprovals...)
+		auth, err = AuthorizeRemediationWithQuorum(&approvedPlan, clusterID, all, now, req.Policy)
+	} else {
+		auth, err = AuthorizeRemediation(&approvedPlan, clusterID, req.Approval, now, req.Policy)
+	}
 	if err != nil {
 		return nil, err
+	}
+	exceptions := req.Exceptions
+	if len(exceptions) == 0 && len(auth.Exceptions) > 0 {
+		exceptions = auth.Exceptions
 	}
 	result := &ExecuteResult{Authorization: auth}
 	journalRef := ""
@@ -172,7 +187,7 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			MutationOutcome:   outcome,
 			JournalRef:        journalRef,
 			VerificationLevel: level,
-			Exceptions:        req.Exceptions,
+			Exceptions:        exceptions,
 		})
 		if sErr != nil {
 			return sErr

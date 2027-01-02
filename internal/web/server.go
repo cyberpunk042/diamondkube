@@ -253,7 +253,15 @@ func (s *Server) reconcileStatus(r *http.Request) (any, error) {
 	}
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	impact := guard.AnalyzePlanImpact(plan, nil)
-	return map[string]any{"report": report, "plan": plan, "posture": posture, "impact": impact}, nil
+	var simulation *guard.PlanSimulation
+	if paths, pErr := s.cluster.Paths(r.Context(), ""); pErr == nil {
+		graph := guard.BuildSecurityGraph(guard.GraphInput{Paths: paths, Report: report, Posture: posture})
+		simulation = guard.SimulatePlanImpact(plan, graph)
+		impact = guard.AnalyzePlanImpact(plan, paths)
+	} else {
+		simulation = guard.SimulatePlanImpact(plan, nil)
+	}
+	return map[string]any{"report": report, "plan": plan, "posture": posture, "impact": impact, "simulation": simulation}, nil
 }
 
 // providers returns read-only standardized discovery and assurance status across supported providers.

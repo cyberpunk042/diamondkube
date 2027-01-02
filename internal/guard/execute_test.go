@@ -2,6 +2,8 @@ package guard
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"os"
 	"path/filepath"
@@ -296,5 +298,93 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "precondition read failed") || preCalls != 0 ||
 		readErrRes.Evidence.Reconciliation != ThreeWayUnknownState || readErrRes.Evidence.MutationOutcome != "skipped" {
 		t.Fatalf("expected precondition read error handling, res=%+v err=%v", readErrRes, err)
+	}
+}
+
+func TestExecuteApprovedPlanQuorumAndExceptionBlocking(t *testing.T) {
+	const clusterID = "uid-quorum"
+	c := &Cluster{
+		kube: (&leaseTestAPI{}).client(
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: clusterID}},
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "payments"}},
+		),
+	}
+	now := time.Date(2027, 1, 2, 14, 0, 0, 0, time.UTC)
+	intentDigest := strings.Repeat("d", 64)
+	report := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items:  []ThreeWayItem{{Key: "NetworkPolicy/payments/diamondkube-deny", Status: ThreeWayDriftDetected, Action: "update"}},
+	}
+	plan, err := BuildRemediationPlan(report, IntentRemediationApprovalRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubA, privA, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubB, privB, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appA, err := NewPlanApproval(plan, clusterID, "alice", []string{"payments"}, false, time.Hour, "chg", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appA.Sign(privA); err != nil {
+		t.Fatal(err)
+	}
+	appB, err := NewPlanApproval(plan, clusterID, "bob", []string{"payments"}, false, time.Hour, "chg", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appB.Sign(privB); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	// Missing second approver blocks before Apply.
+	denied, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         plan,
+		Approval:     appA,
+		Policy:       AuthorizationPolicy{RequireSignature: true, MinApprovers: 2, TrustedApprovers: []ed25519.PublicKey{pubA, pubB}},
+		Precheck:     func(context.Context) (*ThreeWayReport, error) { return report, nil },
+		Apply:        func(context.Context, *Mutation) error { calls++; return nil },
+		Now:          func() time.Time { return now },
+	})
+	if err == nil || !strings.Contains(err.Error(), "quorum not met") || denied.Executed || denied.Authorization.Allowed || calls != 0 {
+		t.Fatalf("expected quorum denial before Apply: res=%+v err=%v calls=%d", denied, err, calls)
+	}
+
+	// Expired exception blocks execution even with valid 2-of-2 quorum, and is sealed in Evidence.
+	past := now.Add(-time.Hour)
+	expired := &SecurityException{
+		APIVersion: SecurityExceptionAPIVersion,
+		Kind:       SecurityExceptionKind,
+		Metadata:   IntentMetadata{Name: "ex-old"},
+		Spec: SecurityExceptionSpec{
+			Workload: "payments/api", Control: "non-root", Justification: "legacy", Owner: "team",
+			ExpiresAt: &past, ApprovalRequired: true, ApprovedBy: "lead",
+		},
+	}
+	exBlocked, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest:   intentDigest,
+		Plan:           plan,
+		Approval:       appA,
+		ExtraApprovals: []*PlanApproval{appB},
+		Policy: AuthorizationPolicy{
+			RequireSignature:       true,
+			MinApprovers:           2,
+			TrustedApprovers:       []ed25519.PublicKey{pubA, pubB},
+			Exceptions:             []*SecurityException{expired},
+			RequireValidExceptions: true,
+		},
+		Precheck: func(context.Context) (*ThreeWayReport, error) { return report, nil },
+		Apply:    func(context.Context, *Mutation) error { calls++; return nil },
+		Now:      func() time.Time { return now },
+	})
+	if err == nil || !strings.Contains(err.Error(), "ex-old") || exBlocked.Executed || exBlocked.Authorization.Allowed || calls != 0 || len(exBlocked.Evidence.Exceptions) != 1 {
+		t.Fatalf("expected exception blocking with sealed evidence: res=%+v err=%v calls=%d", exBlocked, err, calls)
 	}
 }

@@ -473,7 +473,11 @@ func reconcile(args []string) int {
 	brand := f.String("brand", "", "optional brand/namespace name for -manifest")
 	applyApproved := f.Bool("apply", false, "execute exact approved steps and commit verified baseline (requires -intent, -approval, -trusted-key)")
 	approvalFile := f.String("approval", "", "signed PlanApproval file for -apply")
-	trustedKey := f.String("trusted-key", "", "base64 Ed25519 public key file for -apply")
+	extraApprovals := f.String("extra-approvals", "", "optional comma-separated additional signed PlanApproval files for -apply quorum")
+	quorum := f.Int("quorum", 0, "optional minimum distinct valid approvals required for -apply")
+	exceptionsFlag := f.String("exceptions", "", "optional comma-separated SecurityException YAML/JSON files enforced during -apply")
+	trustedKey := f.String("trusted-key", "", "base64 Ed25519 public key file(s) for -apply (comma-separated for quorum)")
+	simulate := f.Bool("simulate", false, "include graph-backed policy impact simulation in reconcile output")
 	provenanceDir := f.String("provenance-dir", "", "optional append-only diamondkube-provenance directory for -apply")
 	prove := f.Bool("prove", false, "run live attack proofs during -apply post-execution verification")
 	gitopsRepo := f.String("gitops-repo", "", "optional Git repository URL to preview or push a -gitops-pr proposal")
@@ -528,8 +532,11 @@ func reconcile(args []string) int {
 		if *validateOnly || *every > 0 || *gitopsPR || *gitopsRepo != "" {
 			return fail(errors.New("-apply cannot be combined with -validate, -every, -gitops-pr or -gitops-repo"))
 		}
-	} else if *approvalFile != "" || *trustedKey != "" || *provenanceDir != "" || *prove {
-		return fail(errors.New("-approval, -trusted-key, -provenance-dir and -prove require -apply"))
+	} else if *approvalFile != "" || *extraApprovals != "" || *quorum > 0 || *exceptionsFlag != "" || *trustedKey != "" || *provenanceDir != "" || *prove {
+		return fail(errors.New("-approval, -extra-approvals, -quorum, -exceptions, -trusted-key, -provenance-dir and -prove require -apply"))
+	}
+	if *quorum < 0 {
+		return fail(errors.New("-quorum must be non-negative"))
 	}
 	if *gitopsRepo != "" && !*gitopsPR {
 		return fail(errors.New("-gitops-repo requires -gitops-pr"))
@@ -552,8 +559,8 @@ func reconcile(args []string) int {
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
 	}
-	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR) {
-		return fail(errors.New("-validate cannot be combined with -every, -health-listen, -evidence-dir, -providers, -compliance or -gitops-pr"))
+	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR || *simulate) {
+		return fail(errors.New("-validate cannot be combined with -every, -health-listen, -evidence-dir, -providers, -compliance, -gitops-pr or -simulate"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -711,29 +718,65 @@ func reconcile(args []string) int {
 		if planMode != guard.IntentRemediationApprovalRequired && planMode != guard.IntentRemediationControlled {
 			return fail(fmt.Errorf("-apply requires -mode approval-required or controlled (got %q)", planMode))
 		}
-		keys, err := loadEd25519PublicKey(*trustedKey)
-		if err != nil {
-			return fail(err)
+		var keys []ed25519.PublicKey
+		for _, p := range strings.Split(*trustedKey, ",") {
+			k, err := loadEd25519PublicKey(strings.TrimSpace(p))
+			if err != nil {
+				return fail(err)
+			}
+			keys = append(keys, k...)
 		}
 		appr, err := guard.LoadPlanApproval(*approvalFile)
 		if err != nil {
 			return fail(err)
 		}
+		var extras []*guard.PlanApproval
+		if *extraApprovals != "" {
+			for _, p := range strings.Split(*extraApprovals, ",") {
+				ex, err := guard.LoadPlanApproval(strings.TrimSpace(p))
+				if err != nil {
+					return fail(err)
+				}
+				extras = append(extras, ex)
+			}
+		}
+		var exList []*guard.SecurityException
+		if *exceptionsFlag != "" {
+			for _, p := range strings.Split(*exceptionsFlag, ",") {
+				eb, err := os.ReadFile(strings.TrimSpace(p))
+				if err != nil {
+					return fail(err)
+				}
+				ex, err := guard.ParseSecurityException(eb)
+				if err != nil {
+					return fail(err)
+				}
+				exList = append(exList, ex)
+			}
+		}
 		var proofsFn func(context.Context) ([]guard.Proof, error)
 		if *prove {
 			proofsFn = c.Prove
 		}
+		pol := guard.AuthorizationPolicy{
+			RequireSignature:       true,
+			TrustedApprovers:       keys,
+			MinApprovers:           *quorum,
+			Exceptions:             exList,
+			RequireValidExceptions: len(exList) > 0,
+		}
 		execRes, err := c.ExecuteAndCommitApprovedSteps(ctx, o.file, guard.ExecuteStepsRequest{
-			IntentDigest:  intentDigest,
-			Desired:       desired,
-			Applied:       applied,
-			Plan:          plan,
-			Approval:      appr,
-			Policy:        guard.AuthorizationPolicy{RequireSignature: true, TrustedApprovers: keys},
-			EvidenceDir:   *evidenceDir,
-			ProvenanceDir: *provenanceDir,
-			Compiled:      compiled,
-			Proofs:        proofsFn,
+			IntentDigest:   intentDigest,
+			Desired:        desired,
+			Applied:        applied,
+			Plan:           plan,
+			Approval:       appr,
+			ExtraApprovals: extras,
+			Policy:         pol,
+			EvidenceDir:    *evidenceDir,
+			ProvenanceDir:  *provenanceDir,
+			Compiled:       compiled,
+			Proofs:         proofsFn,
 		})
 		if *asJSON {
 			if code := writeJSON(execRes); code != 0 {
@@ -772,7 +815,27 @@ func reconcile(args []string) int {
 		compliance *guard.ComplianceReport
 		proposal   *guard.GitOpsProposal
 		pushedPR   *guard.Proposal
+		simulation *guard.PlanSimulation
 	)
+	if *simulate {
+		gin := guard.GraphInput{Report: report, Posture: posture}
+		if paths, pErr := c.Paths(ctx, ""); pErr == nil {
+			gin.Paths = paths
+		}
+		if rights, rErr := c.Rights(ctx); rErr == nil {
+			gin.Rights = rights
+		}
+		if cloud, cErr := c.Cloud(ctx, nil); cErr == nil {
+			gin.Cloud = cloud
+		}
+		if vulns, vErr := c.Vulnerabilities(ctx); vErr == nil {
+			gin.Vulns = vulns
+		}
+		if ai, aErr := c.AIApps(ctx); aErr == nil {
+			gin.AI = ai
+		}
+		simulation = guard.SimulatePlanImpact(plan, guard.BuildSecurityGraph(gin))
+	}
 	if *showProviders {
 		providers = guard.EvaluateProviders(caps, report, nil, nil, nil, report.At)
 	}
@@ -844,6 +907,9 @@ func reconcile(args []string) int {
 		if pushedPR != nil {
 			out["gitopsPush"] = pushedPR
 		}
+		if simulation != nil {
+			out["simulation"] = simulation
+		}
 		if code := writeJSON(out); code != 0 {
 			return code
 		}
@@ -858,6 +924,10 @@ func reconcile(args []string) int {
 		fmt.Print(report.Text())
 		fmt.Println()
 		fmt.Print(plan.Text())
+		if simulation != nil {
+			fmt.Println()
+			fmt.Print(simulation.Text())
+		}
 		if providers != nil {
 			fmt.Println("\nProviders:")
 			for _, p := range providers {
