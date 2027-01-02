@@ -18,22 +18,22 @@ The intent is to keep DiamondKube local-first, deterministic and useful on one c
 flowchart TD
     I["SecurityIntent: what must be protected"] --> C["Compile against observed cluster capabilities"]
     C --> D["Desired policy plan"]
-    R["Saved Record and revision history"] --> T["Three-way reconciliation"]
+    R["Saved Record, revisions, and provenance"] --> T["Three-way reconciliation + GitOps owner guard"]
     D --> T
-    O["Live observed policies"] --> T
-    T --> P["Risk-classified remediation proposal"]
-    P --> A["Approval and authorization"]
-    A -. "Future live execution adapter" .-> M["Protected mutation engine"]
+    O["Live observed policies (UID/RV/digest)"] --> T
+    T --> P["Risk-classified, digest-bound remediation plan + impact"]
+    P --> A["Ed25519 approval, VerifyDigest, and authorization"]
+    A --> M["ExecuteApprovedSteps + Lease + checkpoint"]
     M --> K["Kubernetes and security providers"]
     K --> O
     K --> E["Provider readiness, observations, and proofs"]
-    E --> V["Effective security assurance"]
+    E --> V["CollectControlEvidence + EvaluateEffectiveSecurity"]
     M --> J["Immutable mutation journal"]
-    V -. "Future evidence collection" .-> EB["EvidenceBundle: digest-linked cycle evidence"]
-    EB -. "Future durable evidence storage" .-> R
+    V --> EB["EvidenceBundle + Ed25519 EvidenceAnchor"]
+    EB --> R
 ```
 
-Solid arrows describe the existing responsibilities and data flow; dashed arrows identify integration work. The interactive wizard and existing protected mutation operations continue to work independently of the proposed end-to-end remediation adapter. The new read-only reconciliation command stops at the proposal. The controller core can call injected execution and verification hooks, but is not itself an installed, production-ready reconciliation service.
+Solid arrows describe the implemented control-plane flow. The interactive wizard continues to work independently, `diamondkube reconcile -every` runs strictly observe-only with health/status/metrics endpoints, and `ExecuteApprovedSteps()` enforces exact approved payloads and API-server preconditions with no arbitrary callback. Production controller deployment (leader election, event watches) and external HSM/KMS anchoring remain deployment tasks.
 
 ## 1. What we built, and why
 
