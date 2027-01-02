@@ -302,8 +302,8 @@ func TestControlPlaneReadOnlyEndpoints(t *testing.T) {
 		t.Fatalf("expected valid=false on tampered evidence: %s", evBad.Body)
 	}
 
-	// Read-only /api/providers and /api/compliance enforce auth and reject POST.
-	for _, p := range []string{"/api/providers", "/api/compliance"} {
+	// Read-only /api/providers, /api/compliance, and /api/graph enforce auth and reject POST.
+	for _, p := range []string{"/api/providers", "/api/compliance", "/api/graph"} {
 		want(t, do(t, h, http.MethodGet, p, "", ""), http.StatusUnauthorized)
 		rec := do(t, h, http.MethodPost, p, "{}", "test-token")
 		if rec.Code >= 200 && rec.Code < 300 {
@@ -316,4 +316,9 @@ func TestControlPlaneReadOnlyEndpoints(t *testing.T) {
 		t.Fatalf("expected kyverno in /api/providers: %s", provs.Body)
 	}
 	want(t, do(t, h, http.MethodGet, "/api/compliance", "", "test-token"), http.StatusBadRequest)
+	gr := do(t, h, http.MethodGet, "/api/graph", "", "test-token")
+	want(t, gr, http.StatusOK)
+	if !strings.Contains(gr.Body.String(), `"summary"`) || !strings.Contains(gr.Body.String(), `"exposure:internet"`) {
+		t.Fatalf("unexpected /api/graph response: %s", gr.Body)
+	}
 }

@@ -468,7 +468,7 @@ func TestGovernCLI(t *testing.T) {
 // are three hand-written lists of the same commands; this keeps them
 // agreeing when a subcommand is added.
 func TestUsageListsEveryCommand(t *testing.T) {
-	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "reconcile", "govern", "report", "version"}
+	commands := []string{"mutation-lock", "mutation-journal", "check", "export", "watch", "learn", "clusters", "compare", "revisions", "reconcile", "govern", "mcp", "report", "version"}
 	for _, c := range commands {
 		if !strings.Contains(usage, "diamondkube "+c+" ") && !strings.Contains(usage, "diamondkube "+c+"\n") {
 			t.Errorf("usage does not list %q", c)

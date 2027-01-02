@@ -410,6 +410,20 @@ Claude, through Anthropic's own library. In [the browser demo](demo.md), [`claud
 
 [The guide](../../internal/assist/doc.go): the way of a question, and why it's built like this.
 
+## internal/mcp
+
+### server.go
+
+[`internal/mcp/server.go`](../../internal/mcp/server.go)
+
+A strictly read-only stdio JSON-RPC 2.0 Model Context Protocol server (`Serve()`) exposing six offline verification and evaluation tools (`diamondkube_validate_intent`, `diamondkube_evaluate_proposal`, `diamondkube_verify_evidence`, `diamondkube_verify_provenance`, `diamondkube_evaluate_compliance`, `diamondkube_evaluate_rollout`). No mutation, approval, or cluster-write tool is ever registered.
+
+### doc.go
+
+[`internal/mcp/doc.go`](../../internal/mcp/doc.go)
+
+[The guide](../../internal/mcp/doc.go) for the read-only MCP package.
+
 ## internal/alert
 
 ### alert.go

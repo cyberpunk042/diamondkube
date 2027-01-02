@@ -124,6 +124,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/reconcile", s.api(s.reconcileStatus))
 	mux.HandleFunc("GET /api/providers", s.api(s.providers))
 	mux.HandleFunc("GET /api/compliance", s.api(s.compliance))
+	mux.HandleFunc("GET /api/graph", s.api(s.securityGraph))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
@@ -299,6 +300,28 @@ func (s *Server) compliance(r *http.Request) (any, error) {
 	}
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	return guard.EvaluateCompliancePack(guard.BaselineCompliancePack(), posture)
+}
+
+// securityGraph returns the unified read-only security graph combining attack paths,
+// saved-setup policy reconciliation (if present), and effective assurance tiers.
+func (s *Server) securityGraph(r *http.Request) (any, error) {
+	paths, err := s.cluster.Paths(r.Context(), "")
+	if err != nil {
+		return nil, err
+	}
+	var (
+		report  *guard.ThreeWayReport
+		posture *guard.EffectivePosture
+	)
+	if saved, err := guard.LoadRecord(s.file); err == nil {
+		if rep, rErr := s.cluster.ReconcileRecord(r.Context(), saved); rErr == nil {
+			report = rep
+			posture = guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: rep}), rep.At)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return guard.BuildSecurityGraph(guard.GraphInput{Paths: paths, Report: report, Posture: posture}), nil
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
