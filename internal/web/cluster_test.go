@@ -301,4 +301,19 @@ func TestControlPlaneReadOnlyEndpoints(t *testing.T) {
 	if !strings.Contains(evBad.Body.String(), `"valid":false`) {
 		t.Fatalf("expected valid=false on tampered evidence: %s", evBad.Body)
 	}
+
+	// Read-only /api/providers and /api/compliance enforce auth and reject POST.
+	for _, p := range []string{"/api/providers", "/api/compliance"} {
+		want(t, do(t, h, http.MethodGet, p, "", ""), http.StatusUnauthorized)
+		rec := do(t, h, http.MethodPost, p, "{}", "test-token")
+		if rec.Code >= 200 && rec.Code < 300 {
+			t.Fatalf("POST accepted on read-only %s: %s", p, rec.Body)
+		}
+	}
+	provs := do(t, h, http.MethodGet, "/api/providers", "", "test-token")
+	want(t, provs, http.StatusOK)
+	if !strings.Contains(provs.Body.String(), `"kyverno"`) {
+		t.Fatalf("expected kyverno in /api/providers: %s", provs.Body)
+	}
+	want(t, do(t, h, http.MethodGet, "/api/compliance", "", "test-token"), http.StatusBadRequest)
 }

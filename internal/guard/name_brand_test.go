@@ -252,3 +252,26 @@ func TestBrandStandInPodsUseBrandedNamespace(t *testing.T) {
 		t.Fatalf("default namespace pod should have been left untouched: %v", err)
 	}
 }
+
+// trafficMap must read and update the branded learner ConfigMap, leaving the default untouched.
+func TestBrandTrafficMapUsesBrandedConfigMap(t *testing.T) {
+	t.Parallel()
+	const brand = "acme"
+	brandedName := brand + "-" + strings.TrimPrefix(TrafficNotes, brandDefault+"-")
+	kube := kubefake.NewClientset(
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: TrafficNotes}, Data: map[string]string{trafficKey: "default"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: brand, Name: brandedName}, Data: map[string]string{trafficKey: "branded"}},
+	)
+	k := (&Cluster{kube: kube, brand: brand}).TrafficInCluster()
+	got, err := k.Load(t.Context())
+	if err != nil || string(got) != "branded" {
+		t.Fatalf("Load = (%q, %v), want branded", got, err)
+	}
+	if err := k.Save(t.Context(), []byte("updated")); err != nil {
+		t.Fatal(err)
+	}
+	def, err := kube.CoreV1().ConfigMaps(WatcherSpace).Get(t.Context(), TrafficNotes, metav1.GetOptions{})
+	if err != nil || def.Data[trafficKey] != "default" {
+		t.Fatalf("default ConfigMap should remain untouched: %+v err=%v", def, err)
+	}
+}

@@ -174,6 +174,8 @@ spec:
 		{"-health-listen", "127.0.0.1:0"},
 		{"-evidence-dir", filepath.Join(dir, "ev")},
 		{"-intent", goodPath, "-validate", "-every", "1m"},
+		{"-intent", goodPath, "-validate", "-providers"},
+		{"-intent", goodPath, "-validate", "-compliance", "baseline"},
 		{"extra"},
 	} {
 		if got := reconcile(bad); got != 2 {

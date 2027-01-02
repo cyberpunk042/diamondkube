@@ -431,6 +431,8 @@ func reconcile(args []string) int {
 	every := f.Duration("every", 0, "optional observe-only loop interval, such as 5m (0 runs once)")
 	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
 	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
+	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
+	complianceFlag := f.String("compliance", "", "optional CompliancePack YAML/JSON file (or 'baseline') to evaluate live")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -451,8 +453,8 @@ func reconcile(args []string) int {
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
 	}
-	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "") {
-		return fail(errors.New("-validate cannot be combined with -every, -health-listen or -evidence-dir"))
+	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "") {
+		return fail(errors.New("-validate cannot be combined with -every, -health-listen, -evidence-dir, -providers or -compliance"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -515,6 +517,7 @@ func reconcile(args []string) int {
 	var (
 		compiled *guard.CompiledIntent
 		report   *guard.ThreeWayReport
+		caps     guard.IntentCapabilities
 	)
 	planMode := *mode
 	if intent != nil {
@@ -533,6 +536,7 @@ func reconcile(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		caps = c.Capabilities(facts)
 		nsSet := map[string]bool{}
 		for _, w := range ws {
 			nsSet[w.Namespace] = true
@@ -542,7 +546,7 @@ func reconcile(args []string) int {
 			namespaces = append(namespaces, ns)
 		}
 		slices.Sort(namespaces)
-		compiled, err = guard.CompileIntent(intent, c.Capabilities(facts), namespaces, base)
+		compiled, err = guard.CompileIntent(intent, caps, namespaces, base)
 		if err != nil {
 			return fail(err)
 		}
@@ -563,21 +567,62 @@ func reconcile(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
+		if *showProviders {
+			ws, err := c.Workloads(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			facts, err := c.Facts(ctx, ws, applied.Answers)
+			if err != nil {
+				return fail(err)
+			}
+			caps = c.Capabilities(facts)
+		}
 	}
 	plan, err := guard.BuildRemediationPlan(report, planMode)
 	if err != nil {
 		return fail(err)
 	}
+	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	if *evidenceDir != "" {
-		posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 		if _, err := appendCycleEvidence(c.Context, *evidenceDir, intentDigest, report.Status, plan.Digest, posture.LowestLevel, report.At); err != nil {
 			return fail(err)
 		}
 	}
+	var (
+		providers  []guard.ProviderStatus
+		compliance *guard.ComplianceReport
+	)
+	if *showProviders {
+		providers = guard.EvaluateProviders(caps, report, nil, nil, nil, report.At)
+	}
+	if *complianceFlag != "" {
+		var pack *guard.CompliancePack
+		if *complianceFlag == "baseline" {
+			pack = guard.BaselineCompliancePack()
+		} else {
+			pb, err := os.ReadFile(*complianceFlag)
+			if err != nil {
+				return fail(err)
+			}
+			if pack, err = guard.ParseCompliancePack(pb); err != nil {
+				return fail(err)
+			}
+		}
+		if compliance, err = guard.EvaluateCompliancePack(pack, posture); err != nil {
+			return fail(err)
+		}
+	}
 	if *asJSON {
-		out := map[string]any{"report": report, "plan": plan}
+		out := map[string]any{"report": report, "plan": plan, "posture": posture}
 		if compiled != nil {
 			out["compiled"] = compiled
+		}
+		if providers != nil {
+			out["providers"] = providers
+		}
+		if compliance != nil {
+			out["compliance"] = compliance
 		}
 		if code := writeJSON(out); code != 0 {
 			return code
@@ -593,9 +638,22 @@ func reconcile(args []string) int {
 		fmt.Print(report.Text())
 		fmt.Println()
 		fmt.Print(plan.Text())
+		if providers != nil {
+			fmt.Println("\nProviders:")
+			for _, p := range providers {
+				fmt.Printf("  %-12s %-25s available=%-5v level=%s\n", p.Domain, p.Name, p.Available, p.Level)
+			}
+		}
+		if compliance != nil {
+			fmt.Println()
+			fmt.Print(compliance.Text())
+		}
 	}
 	switch report.Status {
 	case guard.ThreeWayConverged:
+		if compliance != nil && (compliance.Counts[guard.CompliancePartial] > 0 || compliance.Counts[guard.ComplianceNotEvaluated] > 0) {
+			return 1
+		}
 		return 0
 	case guard.ThreeWayUnknownState:
 		return 2

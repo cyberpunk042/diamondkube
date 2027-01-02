@@ -122,6 +122,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/revisions", s.api(s.revisions))
 	mux.HandleFunc("GET /api/evidence", s.api(s.evidence))
 	mux.HandleFunc("GET /api/reconcile", s.api(s.reconcileStatus))
+	mux.HandleFunc("GET /api/providers", s.api(s.providers))
+	mux.HandleFunc("GET /api/compliance", s.api(s.compliance))
 	mux.HandleFunc("GET /api/check", s.api(func(r *http.Request) (any, error) { return s.cluster.Check(r.Context()) }))
 	mux.HandleFunc("GET /api/saved", s.api(s.saved))
 	mux.HandleFunc("POST /api/save", s.api(s.save))
@@ -251,6 +253,52 @@ func (s *Server) reconcileStatus(r *http.Request) (any, error) {
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	impact := guard.AnalyzePlanImpact(plan, nil)
 	return map[string]any{"report": report, "plan": plan, "posture": posture, "impact": impact}, nil
+}
+
+// providers returns read-only standardized discovery and assurance status across supported providers.
+func (s *Server) providers(r *http.Request) (any, error) {
+	ws, err := s.cluster.Workloads(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	var (
+		base   guard.Choices
+		report *guard.ThreeWayReport
+	)
+	if saved, err := guard.LoadRecord(s.file); err == nil {
+		base = saved.Answers
+		if rep, rErr := s.cluster.ReconcileRecord(r.Context(), saved); rErr == nil {
+			report = rep
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	facts, err := s.cluster.Facts(r.Context(), ws, base)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	if report != nil {
+		now = report.At
+	}
+	return guard.EvaluateProviders(s.cluster.Capabilities(facts), report, nil, nil, nil, now), nil
+}
+
+// compliance evaluates the built-in baseline CompliancePack against the saved setup's reconciled posture.
+func (s *Server) compliance(r *http.Request) (any, error) {
+	saved, err := guard.LoadRecord(s.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, badInput{errors.New("no saved setup found")}
+	}
+	if err != nil {
+		return nil, err
+	}
+	report, err := s.cluster.ReconcileRecord(r.Context(), saved)
+	if err != nil {
+		return nil, err
+	}
+	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
+	return guard.EvaluateCompliancePack(guard.BaselineCompliancePack(), posture)
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
