@@ -95,7 +95,7 @@
 // Afterwards:
 //
 //   - record.go, revision.go, provenance.go, review.go: the saved setup, immutable revision chain, unified provenance store, and the check
-//   - watch.go, watcher.go, controller.go: the check that never sleeps, putting it into the cluster, and the continuous control loop
+//   - watch.go, watcher.go, controller.go, controller_manifest.go: the check that never sleeps, putting it into the cluster, the continuous control loop, and its hardened observe-only Deployment manifest
 //   - hear.go, denied.go, turned.go: who reports refused connections, and what the watcher says about those and refused pods
 //   - history.go: how the diamond changed over time
 //   - metrics.go, prometheus.go, alertmanager.go: its numbers, and who hears about them

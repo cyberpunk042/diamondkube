@@ -434,6 +434,9 @@ func reconcile(args []string) int {
 	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
 	complianceFlag := f.String("compliance", "", "optional CompliancePack YAML/JSON file (or 'baseline') to evaluate live")
 	gitopsPR := f.Bool("gitops-pr", false, "emit a deterministic GitOps remediation PR proposal without writing to the cluster")
+	manifest := f.Bool("manifest", false, "emit a hardened observe-only controller YAML manifest offline (requires -image)")
+	image := f.String("image", "", "container image for -manifest (prefer a pinned digest)")
+	brand := f.String("brand", "", "optional brand/namespace name for -manifest")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -444,6 +447,24 @@ func reconcile(args []string) int {
 	}
 	if f.NArg() > 0 {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
+	}
+	if *manifest {
+		if *validateOnly || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR {
+			return fail(errors.New("-manifest cannot be combined with cluster reconciliation or -validate flags"))
+		}
+		doc, err := guard.RenderControllerManifest(guard.ControllerManifestConfig{
+			Image:    *image,
+			Interval: *every,
+			Brand:    *brand,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Print(doc)
+		return 0
+	}
+	if *image != "" || *brand != "" {
+		return fail(errors.New("-image and -brand require -manifest"))
 	}
 	if *every < 0 {
 		return fail(errors.New("-every must be positive"))
@@ -804,7 +825,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 	}
 	if healthListen != "" {
 		if host, _, err := net.SplitHostPort(healthListen); err != nil || !loopbackHost(host) {
-			fmt.Fprintf(os.Stderr, "Warning: -health-listen %q serves /healthz and /status without authentication. Bind it on 127.0.0.1.\n", healthListen)
+			fmt.Fprintf(os.Stderr, "Warning: -health-listen %q serves /healthz, /status and /metrics without authentication. Bind it on 127.0.0.1.\n", healthListen)
 		}
 		l, err := net.Listen("tcp", healthListen)
 		if err != nil {
@@ -842,6 +863,17 @@ func govern(args []string) int {
 	compliance := f.String("compliance", "", "CompliancePack YAML/JSON file to evaluate (or 'baseline')")
 	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
 	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
+	keygenDir := f.String("keygen", "", "write a new Ed25519 key pair (approval.key and approval.pub) exclusively into DIR")
+	createApproval := f.String("create-approval", "", "RemediationPlan JSON/YAML file to turn into a PlanApproval (requires -cluster, -approver, -out)")
+	anchorEvidence := f.String("anchor-evidence", "", "diamondkube-evidence directory to sign into an EvidenceAnchor (requires -sign-key, -out)")
+	clusterID := f.String("cluster", "", "target cluster identity for -create-approval")
+	approver := f.String("approver", "", "approver identity for -create-approval")
+	namespaces := f.String("namespaces", "", "optional comma-separated namespace scope for -create-approval")
+	ttl := f.Duration("ttl", time.Hour, "approval validity duration for -create-approval (max 168h)")
+	elevated := f.Bool("elevated", false, "mark approval elevated for critical changes in -create-approval")
+	reason := f.String("reason", "", "optional justification for -create-approval")
+	signKey := f.String("sign-key", "", "file containing a base64 Ed25519 private key for signing approvals or anchors")
+	outPath := f.String("out", "", "output file path for -create-approval or -anchor-evidence (never overwrites)")
 	trustedKey := f.String("trusted-key", "", "optional file containing a base64 Ed25519 public key for -verify-approval or -anchor")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
@@ -855,13 +887,24 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *provenance, *verifyApproval, *compliance} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -provenance, -verify-approval or -compliance"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval or -anchor-evidence"))
+	}
+	loadPrivateKey := func(path string) (ed25519.PrivateKey, error) {
+		kb, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
+		if err != nil || len(raw) != ed25519.PrivateKeySize {
+			return nil, errors.New("signing key file must contain a base64 Ed25519 private key")
+		}
+		return ed25519.PrivateKey(raw), nil
 	}
 	if *anchor != "" && *evidence == "" {
 		return fail(errors.New("-anchor requires -evidence"))
@@ -1076,6 +1119,116 @@ func govern(args []string) int {
 		if report.Counts[guard.CompliancePartial] > 0 || report.Counts[guard.ComplianceNotEvaluated] > 0 {
 			return 1
 		}
+		return 0
+	}
+
+	if *keygenDir != "" {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return fail(err)
+		}
+		if err := os.MkdirAll(*keygenDir, 0o700); err != nil {
+			return fail(err)
+		}
+		root, err := os.OpenRoot(*keygenDir)
+		if err != nil {
+			return fail(err)
+		}
+		defer root.Close()
+		writeKey := func(name string, raw []byte, mode os.FileMode) error {
+			f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			_, wErr := f.Write([]byte(base64.StdEncoding.EncodeToString(raw) + "\n"))
+			cErr := f.Close()
+			if err := errors.Join(wErr, cErr); err != nil {
+				_ = root.Remove(name)
+				return err
+			}
+			return nil
+		}
+		if err := writeKey("approval.key", priv, 0o600); err != nil {
+			return fail(err)
+		}
+		if err := writeKey("approval.pub", pub, 0o644); err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			return writeJSON(map[string]string{
+				"privateKey": filepath.Join(*keygenDir, "approval.key"),
+				"publicKey":  filepath.Join(*keygenDir, "approval.pub"),
+			})
+		}
+		fmt.Printf("Wrote %s (0600) and %s (0644).\n", filepath.Join(*keygenDir, "approval.key"), filepath.Join(*keygenDir, "approval.pub"))
+		return 0
+	}
+
+	if *createApproval != "" {
+		if *clusterID == "" || *approver == "" || *outPath == "" {
+			return fail(errors.New("-create-approval requires -cluster, -approver and -out"))
+		}
+		pb, err := os.ReadFile(*createApproval)
+		if err != nil {
+			return fail(err)
+		}
+		plan, err := guard.ParseRemediationPlan(pb)
+		if err != nil {
+			return fail(err)
+		}
+		var ns []string
+		if strings.TrimSpace(*namespaces) != "" {
+			for _, s := range strings.Split(*namespaces, ",") {
+				ns = append(ns, strings.TrimSpace(s))
+			}
+		}
+		appr, err := guard.NewPlanApproval(plan, *clusterID, *approver, ns, *elevated, *ttl, *reason, time.Now().UTC())
+		if err != nil {
+			return fail(err)
+		}
+		if *signKey != "" {
+			priv, err := loadPrivateKey(*signKey)
+			if err != nil {
+				return fail(err)
+			}
+			if err := appr.Sign(priv); err != nil {
+				return fail(err)
+			}
+		}
+		if err := guard.SavePlanApproval(*outPath, appr); err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			return writeJSON(appr)
+		}
+		fmt.Printf("Saved approval %s to %s (signed=%v)\n", appr.Digest[:12], *outPath, appr.Signature != "")
+		return 0
+	}
+
+	if *anchorEvidence != "" {
+		if *signKey == "" || *outPath == "" {
+			return fail(errors.New("-anchor-evidence requires -sign-key and -out"))
+		}
+		priv, err := loadPrivateKey(*signKey)
+		if err != nil {
+			return fail(err)
+		}
+		chain, err := guard.LoadEvidenceChain(*anchorEvidence)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		a, err := guard.AnchorEvidenceChain(chain, priv, time.Now().UTC())
+		if err != nil {
+			return fail(err)
+		}
+		if err := guard.SaveEvidenceAnchor(*outPath, a); err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			return writeJSON(a)
+		}
+		fmt.Printf("Anchored %d evidence bundle(s) to %s (head %s)\n", a.Count, *outPath, a.HeadDigest[:12])
 		return 0
 	}
 
