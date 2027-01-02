@@ -112,8 +112,6 @@ func AnalyzePlanImpact(plan *RemediationPlan, paths *Paths) *PlanImpact {
 			}
 		}
 	}
-	for _, u := range paths.Unsure {
-		out.UnknownEffects = append(out.UnknownEffects, u)
-	}
+	out.UnknownEffects = append(out.UnknownEffects, paths.Unsure...)
 	return out
 }

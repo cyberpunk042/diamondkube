@@ -83,7 +83,7 @@ func TestMutationEngineOnCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.persistMutationCheckpoint(ctx, intent, "managed", "cluster-test", observed, nil); err != nil {
+	if err := c.persistMutationCheckpoint(ctx, intent, "managed-policy-observation", "", observed, nil); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := other.ReconcileMutation(ctx, held.holder, string(held.uid))

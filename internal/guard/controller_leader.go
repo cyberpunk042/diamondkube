@@ -130,7 +130,7 @@ func (e *LeaderElector) TryAcquireOrRenew(ctx context.Context) (bool, error) {
 		if got.Spec.LeaseDurationSeconds != nil && *got.Spec.LeaseDurationSeconds > 0 {
 			ttl = time.Duration(*got.Spec.LeaseDurationSeconds) * time.Second
 		}
-		expired = !now.Before(got.Spec.RenewTime.Time.Add(ttl))
+		expired = !now.Before(got.Spec.RenewTime.Add(ttl))
 	}
 	if curHolder != e.holder && !expired {
 		e.setLeading(false, "", "")
@@ -229,7 +229,7 @@ func (e *LeaderElector) RunAsLeader(ctx context.Context, run func(context.Contex
 			ok, err := acquire(worker)
 			if !ok || err != nil {
 				cancel()
-				<-done
+				_ = <-done // Join the worker; leadership loss is the primary failure.
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
