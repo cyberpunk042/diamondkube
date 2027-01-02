@@ -340,6 +340,9 @@ func AuthorizeRemediation(plan *RemediationPlan, cluster string, approval *PlanA
 		res.Reason = reason
 		return res, nil
 	}
+	if err := plan.VerifyDigest(); err != nil {
+		return deny("invalid plan: " + err.Error())
+	}
 	switch plan.Decision {
 	case DecisionNone:
 		res.Allowed, res.Reason = true, "no changes required"

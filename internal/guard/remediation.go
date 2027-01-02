@@ -193,6 +193,49 @@ func stepHints(item ThreeWayItem) (rollback, verify string) {
 	}
 }
 
+// VerifyDigest independently recomputes the plan's canonical SHA-256 digest from its current
+// contents and rejects nil plans, missing digests, or any post-build modification.
+func (p *RemediationPlan) VerifyDigest() error {
+	if p == nil {
+		return errors.New("remediation plan is required")
+	}
+	if !validFingerprint(p.Digest) {
+		return errors.New("remediation plan is missing a valid SHA-256 digest")
+	}
+	copyPlan := *p
+	copyPlan.Digest = ""
+	raw, err := json.Marshal(&copyPlan)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(raw)
+	if got := fmt.Sprintf("%x", sum); got != p.Digest {
+		return errors.New("remediation plan digest does not match its contents")
+	}
+	return nil
+}
+
+// PermitsAction checks that a concrete key and action match an executable step in this plan.
+// Plans with GitOps-owned or review-only steps never authorize direct writes for those keys.
+func (p *RemediationPlan) PermitsAction(key, action string) error {
+	if err := p.VerifyDigest(); err != nil {
+		return err
+	}
+	for _, s := range p.Steps {
+		if s.Key != key {
+			continue
+		}
+		if s.Action == "propose-git" || s.Action == "review" || s.GitOpsOwner != "" {
+			return fmt.Errorf("plan forbids direct execution for %s (%s)", key, s.Action)
+		}
+		if s.Action != action {
+			return fmt.Errorf("action %q for %s does not match approved action %q", action, key, s.Action)
+		}
+		return nil
+	}
+	return fmt.Errorf("key %s is not authorized by remediation plan", key)
+}
+
 // ParseRemediationPlan strictly decodes a YAML or JSON RemediationPlan file and checks its digest.
 func ParseRemediationPlan(b []byte) (*RemediationPlan, error) {
 	j, err := yaml.YAMLToJSONStrict(b)
@@ -204,18 +247,8 @@ func ParseRemediationPlan(b []byte) (*RemediationPlan, error) {
 	if err := errors.Join(append(unknown, err)...); err != nil {
 		return nil, fmt.Errorf("remediation plan is invalid: %w", err)
 	}
-	if !validFingerprint(p.Digest) {
-		return nil, errors.New("remediation plan is missing a valid SHA-256 digest")
-	}
-	copyPlan := *p
-	copyPlan.Digest = ""
-	raw, err := json.Marshal(&copyPlan)
-	if err != nil {
+	if err := p.VerifyDigest(); err != nil {
 		return nil, err
-	}
-	sum := sha256.Sum256(raw)
-	if got := fmt.Sprintf("%x", sum); got != p.Digest {
-		return nil, errors.New("remediation plan digest does not match its contents")
 	}
 	return p, nil
 }

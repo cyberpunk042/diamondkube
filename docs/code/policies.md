@@ -39,7 +39,7 @@ Separates reading live state (`ObserveThreeWay()`) from pure three-way compariso
 
 [`internal/guard/remediation.go`](../../internal/guard/remediation.go)
 
-Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` with impact-based risk levels (`low`, `moderate`, `high`, `critical`, `unknown`) and authorization decisions (`none`, `auto-eligible`, `approval-required`, `elevated-approval`, `stop`). Each step embeds the desired, applied, and observed content SHA-256 digests plus live `UID` and `ResourceVersion` preconditions so any payload edit or object replacement invalidates the approved plan digest. `observe` mode stops every change, `controlled` mode permits `auto-eligible` only for low-risk monitoring restores, and `unknown`/conflicting states always stop for manual review.
+Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` with impact-based risk levels (`low`, `moderate`, `high`, `critical`, `unknown`) and authorization decisions (`none`, `auto-eligible`, `approval-required`, `elevated-approval`, `stop`). Each step embeds the desired, applied, and observed content SHA-256 digests plus live `UID` and `ResourceVersion` preconditions so any payload edit or object replacement invalidates the approved plan digest. `VerifyDigest()` independently recomputes the plan digest, `PermitsAction()` enforces exact key/action matching and forbids direct execution on GitOps-owned or review-only steps, and `ParseRemediationPlan()` decodes and checks plan files strictly. `observe` mode stops every change, `controlled` mode permits `auto-eligible` only for low-risk monitoring restores, and `unknown`/conflicting states always stop for manual review.
 
 ### approval.go
 

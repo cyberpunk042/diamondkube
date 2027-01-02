@@ -30,6 +30,7 @@ type ControllerConfig struct {
 // callbacks for one control-loop iteration.
 type ControllerHooks struct {
 	Observe  func(context.Context) (*Plan, *Record, map[string]ObservedPolicy, error)
+	Gaps     func() []IntentGap
 	Approval func(*RemediationPlan) *PlanApproval
 	Execute  func(context.Context, *RemediationPlan, *AuthorizationResult) error
 	Verify   func(context.Context) (*ThreeWayReport, error)
@@ -39,20 +40,21 @@ type ControllerHooks struct {
 
 // CycleStatus captures the deterministic outcome of one control-loop cycle.
 type CycleStatus struct {
-	Cycle          int       `json:"cycle"`
-	At             time.Time `json:"at"`
-	Stage          string    `json:"stage"`
-	Mode           string    `json:"mode"`
-	Reconciliation string    `json:"reconciliation,omitempty"`
-	PlanDigest     string    `json:"planDigest,omitempty"`
-	OverallRisk    string    `json:"overallRisk,omitempty"`
-	Decision       string    `json:"decision,omitempty"`
-	Authorized     bool      `json:"authorized"`
-	Executed       bool      `json:"executed"`
-	Verified       bool      `json:"verified"`
-	Converged      bool      `json:"converged"`
-	Reason         string    `json:"reason,omitempty"`
-	Err            string    `json:"err,omitempty"`
+	Cycle          int         `json:"cycle"`
+	At             time.Time   `json:"at"`
+	Stage          string      `json:"stage"`
+	Mode           string      `json:"mode"`
+	Reconciliation string      `json:"reconciliation,omitempty"`
+	PlanDigest     string      `json:"planDigest,omitempty"`
+	OverallRisk    string      `json:"overallRisk,omitempty"`
+	Decision       string      `json:"decision,omitempty"`
+	Gaps           []IntentGap `json:"gaps,omitempty"`
+	Authorized     bool        `json:"authorized"`
+	Executed       bool        `json:"executed"`
+	Verified       bool        `json:"verified"`
+	Converged      bool        `json:"converged"`
+	Reason         string      `json:"reason,omitempty"`
+	Err            string      `json:"err,omitempty"`
 }
 
 // Controller runs bounded Observe -> Evaluate -> Plan -> Authorize -> Execute -> Verify -> Record cycles.
@@ -181,7 +183,10 @@ func (c *Controller) RunOnce(ctx context.Context) CycleStatus {
 		return c.finish(s)
 	}
 	s.Reconciliation = report.Status
-	s.Converged = report.Status == ThreeWayConverged
+	if c.hooks.Gaps != nil {
+		s.Gaps = slices.Clone(c.hooks.Gaps())
+	}
+	s.Converged = report.Status == ThreeWayConverged && len(s.Gaps) == 0
 
 	s.Stage = "plan"
 	plan, err := BuildRemediationPlan(report, c.cfg.Mode)
@@ -231,7 +236,7 @@ func (c *Controller) RunOnce(ctx context.Context) CycleStatus {
 		s.Verified = true
 		if post != nil {
 			s.Reconciliation = post.Status
-			s.Converged = post.Status == ThreeWayConverged
+			s.Converged = post.Status == ThreeWayConverged && len(s.Gaps) == 0
 		}
 	}
 	s.Stage = "done"

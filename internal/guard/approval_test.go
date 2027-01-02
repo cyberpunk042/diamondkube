@@ -92,6 +92,11 @@ func TestAuthorizeRemediation(t *testing.T) {
 	if res, _ := AuthorizeRemediation(modPlan, cluster, &tampered, now, policy); res.Allowed || !strings.Contains(res.Reason, "digest") {
 		t.Fatalf("tampered approval accepted: %+v", res)
 	}
+	tamperedPlan := *modPlan
+	tamperedPlan.Mode = IntentRemediationControlled
+	if res, err := AuthorizeRemediation(&tamperedPlan, cluster, modAppr, now, policy); err != nil || res.Allowed || !strings.Contains(res.Reason, "invalid plan") {
+		t.Fatalf("tampered plan accepted during authorization: res=%+v err=%v", res, err)
+	}
 	wrongScope, err := NewPlanApproval(modPlan, cluster, "alice", []string{"orders"}, false, time.Hour, "wrong ns", now)
 	if err != nil {
 		t.Fatal(err)

@@ -164,4 +164,25 @@ func TestBuildRemediationPlanRiskAndDecisions(t *testing.T) {
 	if _, err := ParseRemediationPlan([]byte(`{"extra":true,"digest":"` + basePlan.Digest + `"}`)); err == nil {
 		t.Fatal("expected unknown field rejection")
 	}
+
+	// PermitsAction enforces exact key, action, and non-GitOps ownership.
+	if err := basePlan.PermitsAction(baseItem.Key, "update"); err != nil {
+		t.Fatalf("expected update permitted: %v", err)
+	}
+	if err := basePlan.PermitsAction(baseItem.Key, "delete"); err == nil {
+		t.Fatal("expected mismatched action rejected")
+	}
+	if err := basePlan.PermitsAction("NetworkPolicy/other/x", "update"); err == nil {
+		t.Fatal("expected unlisted key rejected")
+	}
+	gitOpsPlan, err := BuildRemediationPlan(&ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items:  []ThreeWayItem{{Key: baseItem.Key, Status: ThreeWayDesiredChanged, Action: "propose-git", GitOpsOwner: "argocd"}},
+	}, IntentRemediationControlled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gitOpsPlan.PermitsAction(baseItem.Key, "propose-git"); err == nil {
+		t.Fatal("expected GitOps-owned step forbidden for direct execution")
+	}
 }

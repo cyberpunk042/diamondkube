@@ -749,13 +749,18 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
 func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen string) error {
-	var lastReport *guard.ThreeWayReport
+	var (
+		lastReport *guard.ThreeWayReport
+		lastGaps   []guard.IntentGap
+	)
 	ctrl, err := guard.NewController(guard.ControllerConfig{
 		Cluster:  c.Context,
 		Mode:     guard.IntentRemediationObserve,
 		Interval: every,
 	}, guard.ControllerHooks{
+		Gaps: func() []guard.IntentGap { return lastGaps },
 		Observe: func(octx context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
+			lastGaps = nil
 			octx, cancel := context.WithTimeout(octx, 2*time.Minute)
 			defer cancel()
 			applied, err := guard.LoadRecord(recordPath)
@@ -792,6 +797,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 				if err != nil {
 					return nil, nil, nil, err
 				}
+				lastGaps = compiled.Gaps
 				if desired, err = guard.BuildPlan(ws, compiled.Choices, facts); err != nil {
 					return nil, nil, nil, err
 				}

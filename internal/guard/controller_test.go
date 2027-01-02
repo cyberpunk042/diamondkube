@@ -59,6 +59,29 @@ func TestControllerModesAndLifecycle(t *testing.T) {
 		}
 	}
 
+	// Unresolved capability gaps MUST prevent reporting Converged=true even when policies match.
+	pDigest, err := policyContentDigest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := map[string]ObservedPolicy{key(p): {Key: key(p), Exists: true, Managed: true, SHA256: pDigest}}
+	gapCtrl, err := NewController(ControllerConfig{Cluster: cluster}, ControllerHooks{
+		Observe: func(context.Context) (*Plan, *Record, map[string]ObservedPolicy, error) {
+			return desired, applied, synced, nil
+		},
+		Gaps: func() []IntentGap {
+			return []IntentGap{{Domain: "runtime", Desired: "restricted", Reason: "no runtime guard installed"}}
+		},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := gapCtrl.RunOnce(t.Context())
+	if gs.Reconciliation != ThreeWayConverged || gs.Converged || len(gs.Gaps) != 1 {
+		t.Fatalf("unresolved capability gap must block Converged=true: %+v", gs)
+	}
+
 	// Recommend mode also never executes.
 	recCtrl, err := NewController(ControllerConfig{Cluster: cluster, Mode: IntentRemediationRecommend}, ControllerHooks{
 		Observe: func(context.Context) (*Plan, *Record, map[string]ObservedPolicy, error) {
