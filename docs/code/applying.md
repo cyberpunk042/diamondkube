@@ -45,6 +45,12 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 
 Bridges `AuthorizeRemediation()`, `WithMutationOperation()`, mandatory live precondition checks (`Precheck` / `VerifyPlanPreconditions()` on non-empty plans), post-execution verification, `SealEvidence()`, and optional `ProvenanceDir` persistence into one fail-closed call (`ExecuteApprovedPlan()`). Independently verifies the plan digest from its current contents and snapshots steps before authorization, refuses unauthorized plans before acquiring a Lease, re-checks bound policy digests and live `UID`/`ResourceVersion` preconditions under the Lease before running `Apply`, forbids direct execution on GitOps-owned or review-only steps, never claims `operational` assurance without post-execution verification (`Verified`), records the active mutation's `JournalRef()` (`holder/leaseUID`), and always returns a sealed, tamper-evident `EvidenceBundle`. When `EvidenceDir` or `ProvenanceDir` is set, it validates and auto-chains before mutating and appends sealed records afterward.
 
+### execute_steps.go
+
+[`internal/guard/execute_steps.go`](../../internal/guard/execute_steps.go)
+
+Provides the constrained, zero-callback executor (`ExecuteApprovedSteps()`) on top of `ExecuteApprovedPlan()`. Accepts no caller-supplied `Apply` function: pre-verifies `DesiredSHA256` on every `create`/`update` payload, captures an immutable before-state checkpoint, enforces `PermitsAction()`, `ours()`, absence of a GitOps owner, and API-server `UID`/`ResourceVersion` preconditions on every update and delete, and runs live post-execution verification with optional `Proofs`.
+
 ### mutation_lease.go
 
 [`internal/guard/mutation_lease.go`](../../internal/guard/mutation_lease.go)
