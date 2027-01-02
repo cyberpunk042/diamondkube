@@ -104,25 +104,21 @@ func (a *PlanApproval) Sign(priv ed25519.PrivateKey) error {
 	return nil
 }
 
-// VerifySignature checks the approval's digest, ensures SignerKey is in trusted,
-// and confirms the Ed25519 signature over Digest.
-func (a *PlanApproval) VerifySignature(trusted []ed25519.PublicKey) error {
-	if err := a.Verify(); err != nil {
-		return err
-	}
+// matchTrustedEd25519 checks base64 Ed25519 signerKey and signature against trusted and verifies payload.
+func matchTrustedEd25519(label, signerKey, signature string, payload []byte, trusted []ed25519.PublicKey) error {
 	if len(trusted) == 0 {
 		return errors.New("signature verification requires at least one trusted public key")
 	}
-	if a.SignerKey == "" || a.Signature == "" {
-		return errors.New("approval is not signed")
+	if signerKey == "" || signature == "" {
+		return fmt.Errorf("%s is not signed", label)
 	}
-	pub, err := base64.StdEncoding.DecodeString(a.SignerKey)
+	pub, err := base64.StdEncoding.DecodeString(signerKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return errors.New("approval signerKey is not a valid Ed25519 public key")
+		return fmt.Errorf("%s signerKey is not a valid Ed25519 public key", label)
 	}
-	sig, err := base64.StdEncoding.DecodeString(a.Signature)
+	sig, err := base64.StdEncoding.DecodeString(signature)
 	if err != nil || len(sig) != ed25519.SignatureSize {
-		return errors.New("approval signature is malformed")
+		return fmt.Errorf("%s signature is malformed", label)
 	}
 	matched := false
 	for _, tk := range trusted {
@@ -132,12 +128,77 @@ func (a *PlanApproval) VerifySignature(trusted []ed25519.PublicKey) error {
 		}
 	}
 	if !matched {
-		return errors.New("approval signer key is not trusted")
+		return fmt.Errorf("%s signer key is not trusted", label)
 	}
-	if !ed25519.Verify(ed25519.PublicKey(pub), []byte(a.Digest), sig) {
-		return errors.New("approval signature does not match digest")
+	if !ed25519.Verify(ed25519.PublicKey(pub), payload, sig) {
+		return fmt.Errorf("%s signature does not match digest", label)
 	}
 	return nil
+}
+
+// writeExclusiveJSON writes v as indented JSON (0600) through os.OpenRoot without overwriting.
+func writeExclusiveJSON(path string, v any, maxSize int) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if maxSize > 0 && len(data) > maxSize {
+		return fmt.Errorf("file %q exceeds maximum size", filepath.Base(path))
+	}
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(base, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = root.Remove(base)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = root.Remove(base)
+		return err
+	}
+	return nil
+}
+
+// readBoundedFile reads a regular file through os.OpenRoot, refusing symlinks and oversized files.
+func readBoundedFile(label, path string, maxSize int64) ([]byte, error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(base)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s path %q is not a regular file", label, base)
+	}
+	if info.Size() > maxSize {
+		return nil, fmt.Errorf("%s file %q exceeds maximum size", label, base)
+	}
+	return root.ReadFile(base)
+}
+
+// VerifySignature checks the approval's digest, ensures SignerKey is in trusted,
+// and confirms the Ed25519 signature over Digest.
+func (a *PlanApproval) VerifySignature(trusted []ed25519.PublicKey) error {
+	if err := a.Verify(); err != nil {
+		return err
+	}
+	return matchTrustedEd25519("approval", a.SignerKey, a.Signature, []byte(a.Digest), trusted)
 }
 
 // ParsePlanApproval strictly decodes and verifies a YAML or JSON PlanApproval file.
@@ -165,55 +226,12 @@ func SavePlanApproval(path string, a *PlanApproval) error {
 	if err := a.Verify(); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(a, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	f, err := root.OpenFile(base, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = root.Remove(base)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = root.Remove(base)
-		return err
-	}
-	return nil
+	return writeExclusiveJSON(path, a, maxApprovalSize)
 }
 
 // LoadPlanApproval reads a regular bounded approval file through os.Root and verifies it.
 func LoadPlanApproval(path string) (*PlanApproval, error) {
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	info, err := root.Lstat(base)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("approval path %q is not a regular file", base)
-	}
-	if info.Size() > maxApprovalSize {
-		return nil, fmt.Errorf("approval file %q exceeds maximum size", base)
-	}
-	b, err := root.ReadFile(base)
+	b, err := readBoundedFile("approval", path, maxApprovalSize)
 	if err != nil {
 		return nil, err
 	}

@@ -42,7 +42,7 @@ const usage = `Usage:
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube reconcile validate, reconcile, or run a read-only reconciliation loop with health/evidence
-  diamondkube govern   evaluate inheritance, exceptions, proposals, rollouts, approvals or evidence offline
+  diamondkube govern   evaluate inheritance, exceptions, proposals, rollouts, approvals, compliance or evidence offline
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -750,8 +750,8 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed
-// SecurityExceptions, untrusted AIProposals, rollout gates, approvals and evidence chains.
-// Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
+// SecurityExceptions, untrusted AIProposals, rollout gates, approvals, compliance packs
+// and evidence chains. Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
 func govern(args []string) int {
 	f := flag.NewFlagSet("diamondkube govern", flag.ContinueOnError)
 	inherit := f.String("inherit", "", "comma-separated SecurityIntent YAML/JSON files (organization,environment,cluster)")
@@ -760,8 +760,11 @@ func govern(args []string) int {
 	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
 	rollout := f.String("rollout", "", "RolloutInput YAML/JSON file to evaluate progressive stage gates")
 	evidence := f.String("evidence", "", "directory containing a diamondkube-evidence bundle chain to verify")
+	anchor := f.String("anchor", "", "optional signed EvidenceAnchor file for -evidence")
+	compliance := f.String("compliance", "", "CompliancePack YAML/JSON file to evaluate (or 'baseline')")
+	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
 	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
-	trustedKey := f.String("trusted-key", "", "optional file containing a base64 Ed25519 public key for -verify-approval")
+	trustedKey := f.String("trusted-key", "", "optional file containing a base64 Ed25519 public key for -verify-approval or -anchor")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
@@ -774,16 +777,33 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *verifyApproval} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *verifyApproval, *compliance} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence or -verify-approval"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -verify-approval or -compliance"))
 	}
-	if *trustedKey != "" && *verifyApproval == "" {
-		return fail(errors.New("-trusted-key requires -verify-approval"))
+	if *anchor != "" && *evidence == "" {
+		return fail(errors.New("-anchor requires -evidence"))
+	}
+	if *postureFile != "" && *compliance == "" {
+		return fail(errors.New("-posture requires -compliance"))
+	}
+	if *trustedKey != "" && *verifyApproval == "" && *anchor == "" {
+		return fail(errors.New("-trusted-key requires -verify-approval or -anchor"))
+	}
+	loadTrustedKey := func(path string) ([]ed25519.PublicKey, error) {
+		kb, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return nil, errors.New("trusted key file must contain a base64 Ed25519 public key")
+		}
+		return []ed25519.PublicKey{ed25519.PublicKey(raw)}, nil
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -886,6 +906,24 @@ func govern(args []string) int {
 			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
 			return 1
 		}
+		if *anchor != "" {
+			if *trustedKey == "" {
+				return fail(errors.New("-anchor requires -trusted-key"))
+			}
+			keys, err := loadTrustedKey(*trustedKey)
+			if err != nil {
+				return fail(err)
+			}
+			a, err := guard.LoadEvidenceAnchor(*anchor)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+				return 1
+			}
+			if err := a.VerifyChain(chain, keys); err != nil {
+				fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+				return 1
+			}
+		}
 		if *asJSON {
 			if chain == nil {
 				chain = []*guard.EvidenceBundle{}
@@ -901,6 +939,47 @@ func govern(args []string) int {
 		return 0
 	}
 
+	if *compliance != "" {
+		var pack *guard.CompliancePack
+		if *compliance == "baseline" {
+			pack = guard.BaselineCompliancePack()
+		} else {
+			pb, err := os.ReadFile(*compliance)
+			if err != nil {
+				return fail(err)
+			}
+			if pack, err = guard.ParseCompliancePack(pb); err != nil {
+				return fail(err)
+			}
+		}
+		var posture *guard.EffectivePosture
+		if *postureFile != "" {
+			jb, err := os.ReadFile(*postureFile)
+			if err != nil {
+				return fail(err)
+			}
+			posture = &guard.EffectivePosture{}
+			if err := json.Unmarshal(jb, posture); err != nil {
+				return fail(err)
+			}
+		}
+		report, err := guard.EvaluateCompliancePack(pack, posture)
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			if code := writeJSON(report); code != 0 {
+				return code
+			}
+		} else {
+			fmt.Print(report.Text())
+		}
+		if report.Counts[guard.CompliancePartial] > 0 || report.Counts[guard.ComplianceNotEvaluated] > 0 {
+			return 1
+		}
+		return 0
+	}
+
 	if *verifyApproval != "" {
 		appr, err := guard.LoadPlanApproval(*verifyApproval)
 		if err != nil {
@@ -908,15 +987,11 @@ func govern(args []string) int {
 			return 1
 		}
 		if *trustedKey != "" {
-			kb, err := os.ReadFile(*trustedKey)
+			keys, err := loadTrustedKey(*trustedKey)
 			if err != nil {
 				return fail(err)
 			}
-			raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
-			if err != nil || len(raw) != ed25519.PublicKeySize {
-				return fail(errors.New("trusted key file must contain a base64 Ed25519 public key"))
-			}
-			if err := appr.VerifySignature([]ed25519.PublicKey{ed25519.PublicKey(raw)}); err != nil {
+			if err := appr.VerifySignature(keys); err != nil {
 				fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
 				return 1
 			}

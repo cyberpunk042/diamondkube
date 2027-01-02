@@ -83,6 +83,18 @@ Links one cycle's intent digest, reconciliation status, remediation plan digest,
 
 Verifies ordered chains of `EvidenceBundle` records and stores them in an append-only local directory (`diamondkube-evidence/`). `VerifyEvidenceChain()` enforces per-entry integrity, single-cluster scope, contiguous `PreviousDigest` links, and non-decreasing timestamps. `AppendEvidence()` and `LoadEvidenceChain()` read and write through `os.Root`, refuse symlinks and unexpected entries, strictly decode JSON, verify deterministic filenames, and never overwrite existing files.
 
+### evidence_anchor.go
+
+[`internal/guard/evidence_anchor.go`](../../internal/guard/evidence_anchor.go)
+
+Signs an evidence chain's cluster, length, head digest, and timestamp with Ed25519 (`AnchorEvidenceChain()` / `VerifyChain()`), detecting truncation or full chain replacement. Reuses `matchTrustedEd25519()`, `writeExclusiveJSON()`, and `readBoundedFile()` from `approval.go`.
+
+### compliance.go
+
+[`internal/guard/compliance.go`](../../internal/guard/compliance.go)
+
+Defines versioned `CompliancePack` (`diamondkube.io/v1alpha1`) mappings and `BaselineCompliancePack()`. `EvaluateCompliancePack()` maps `EffectivePosture` into `technically-verified`, `partially-supported`, `administratively-dependent`, `not-evaluated`, or `not-applicable`, always carrying an explicit non-certification disclaimer.
+
 ### provider.go
 
 [`internal/guard/provider.go`](../../internal/guard/provider.go)

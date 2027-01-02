@@ -339,7 +339,34 @@ func TestGovernCLI(t *testing.T) {
 		t.Fatalf("verify untrusted signer: got %d, want 1", got)
 	}
 
-	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"extra"}} {
+	// Signed evidence anchor check and compliance evaluation.
+	anchor, err := guard.AnchorEvidenceChain([]*guard.EvidenceBundle{b1}, priv, time.Date(2027, 1, 1, 21, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchorPath := filepath.Join(dir, "anchor.json")
+	if err := guard.SaveEvidenceAnchor(anchorPath, anchor); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(evDir, "stray.txt"))
+	if got := govern([]string{"-evidence", evDir, "-anchor", anchorPath, "-trusted-key", pubPath}); got != 0 {
+		t.Fatalf("anchored evidence valid: got %d, want 0", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-anchor", anchorPath, "-trusted-key", otherPubPath}); got != 1 {
+		t.Fatalf("anchored evidence untrusted key: got %d, want 1", got)
+	}
+	if got := govern([]string{"-evidence", evDir, "-anchor", anchorPath}); got != 2 {
+		t.Fatalf("anchor without trusted key: got %d, want 2", got)
+	}
+	posturePath := write("posture.json", `{"lowestLevel":"verified","controls":[{"control":"admission","level":"verified","effective":true},{"control":"network","level":"verified","effective":true},{"control":"identity","level":"operational","effective":true},{"control":"runtime","level":"operational","effective":true},{"control":"supplyChain","level":"observed","effective":true}]}`)
+	if got := govern([]string{"-compliance", "baseline", "-posture", posturePath}); got != 0 {
+		t.Fatalf("baseline compliance verified: got %d, want 0", got)
+	}
+	if got := govern([]string{"-compliance", "baseline", "-json"}); got != 1 {
+		t.Fatalf("baseline compliance without posture: got %d, want 1", got)
+	}
+
+	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"extra"}} {
 		if got := govern(bad); got != 2 {
 			t.Errorf("govern(%v): got %d, want 2", bad, got)
 		}
