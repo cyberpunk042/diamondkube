@@ -26,6 +26,7 @@ import (
 
 	"github.com/cyberpunk042/diamondkube/internal/alert"
 	"github.com/cyberpunk042/diamondkube/internal/guard"
+	"github.com/cyberpunk042/diamondkube/internal/mcp"
 	"github.com/cyberpunk042/diamondkube/internal/traffic"
 	"github.com/cyberpunk042/diamondkube/internal/web"
 )
@@ -43,6 +44,7 @@ const usage = `Usage:
   diamondkube revisions list, inspect or diff saved setup revisions
   diamondkube reconcile validate, reconcile, or run a read-only reconciliation loop with health/evidence
   diamondkube govern   evaluate inheritance, exceptions, proposals, rollouts, approvals, compliance or evidence offline
+  diamondkube mcp      run the read-only stdio JSON-RPC MCP server for external AI agents
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
 
@@ -113,6 +115,17 @@ func main() {
 	if len(args) > 0 && args[0] == "govern" {
 		os.Exit(govern(args[1:]))
 	}
+	if len(args) > 0 && args[0] == "mcp" {
+		if len(args) > 1 {
+			fmt.Fprintf(os.Stderr, "diamondkube mcp: unexpected %q\n", args[1])
+			os.Exit(2)
+		}
+		if err := mcp.Serve(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "report" {
 		if err := report(args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube report:", err)
@@ -148,7 +161,7 @@ func run(args []string) error {
 	f.Usage = func() { fmt.Fprint(f.Output(), help(os.Args[0])+"\nOptions:\n"); f.PrintDefaults() }
 	_ = f.Parse(args) // exits on a mistake
 	if f.NArg() > 0 {
-		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, reconcile, govern, report, mutation-lock, mutation-journal and version", f.Arg(0))
+		return fmt.Errorf("unknown command %q. The commands are check, export, watch, learn, clusters, compare, revisions, reconcile, govern, mcp, report, mutation-lock, mutation-journal and version", f.Arg(0))
 	}
 	file, err := filepath.Abs(o.file)
 	if err != nil {

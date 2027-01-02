@@ -40,6 +40,7 @@ A test fails if a file is missing there.
 | [`internal/rewrite`](../internal/rewrite/doc.go) | Rewrites old Kyverno policies into CEL `ValidatingPolicy` objects | No |
 | [`internal/traffic`](../internal/traffic/doc.go) | Learns connections from Cilium and Calico | Only their two networks |
 | [`internal/assist`](../internal/assist/doc.go) | Talks to a language model, and cleans what goes in and out | No, on purpose |
+| [`internal/mcp`](../internal/mcp/doc.go) | Read-only stdio JSON-RPC MCP server for external AI agents | No, on purpose |
 | [`internal/alert`](../internal/alert/doc.go) | Sends to Slack and email | No |
 | [`internal/play`](../internal/play/doc.go) | A pretend cluster in memory, for [the browser demo](demo.md) only | It plays Kubernetes |
 
