@@ -109,6 +109,148 @@ func evaluateControl(ev ControlEvidence, now time.Time) EffectiveControl {
 	return out
 }
 
+// EvidenceSnapshot supplies real reconciliation, readiness and proof observations
+// for conversion into ControlEvidence records.
+type EvidenceSnapshot struct {
+	Report        *ThreeWayReport
+	ProviderReady map[string]bool
+	Proofs        []Proof
+	ProofAt       *time.Time
+}
+
+// domainForPolicyKey maps a Kubernetes resource kind prefix to one of the five control domains.
+func domainForPolicyKey(k string) string {
+	switch kindOfKey(k) {
+	case "ValidatingPolicy", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding", "MutatingAdmissionPolicy", "GeneratingPolicy":
+		return "admission"
+	case "ImageValidatingPolicy":
+		return "supplyChain"
+	case "NetworkPolicy", "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy", "GlobalNetworkPolicy", "StagedGlobalNetworkPolicy", "StagedKubernetesNetworkPolicy":
+		return "network"
+	case "AuthorizationPolicy", "PeerAuthentication", "Server", "MeshTLSAuthentication":
+		return "identity"
+	case "KubeArmorPolicy", "KubeArmorClusterPolicy", "TracingPolicy", "TracingPolicyNamespaced":
+		return "runtime"
+	default:
+		return ""
+	}
+}
+
+// domainForProof maps a live Proof result to its control domain, or "" if unrecognized.
+func domainForProof(p Proof) string {
+	name := strings.ToLower(p.Name)
+	rule := strings.ToLower(p.Rule)
+	if rule != "" {
+		if strings.Contains(rule, "image") || strings.Contains(name, "unsigned") || strings.Contains(name, "image") {
+			return "supplyChain"
+		}
+		return "admission"
+	}
+	switch {
+	case strings.Contains(name, "mesh") || strings.Contains(name, "istio") || strings.Contains(name, "linkerd") || strings.Contains(name, "mtls") || strings.Contains(name, "identity"):
+		return "identity"
+	case strings.Contains(name, "runtime") || strings.Contains(name, "kubearmor") || strings.Contains(name, "tetragon"):
+		return "runtime"
+	case strings.Contains(name, "image") || strings.Contains(name, "unsigned") || strings.Contains(name, "signature") || strings.Contains(name, "sign"):
+		return "supplyChain"
+	case strings.Contains(name, "network") || strings.Contains(name, "egress") || strings.Contains(name, "ingress") || strings.Contains(name, "namespace") || strings.Contains(name, "reach") || strings.Contains(name, "port"):
+		return "network"
+	default:
+		return ""
+	}
+}
+
+// CollectControlEvidence deterministically derives ControlEvidence per observed control domain
+// from a ThreeWayReport, optional provider readiness map, and live Proof outcomes.
+// Unknown readiness stays nil (configured), and any allowed proof forces unknown.
+func CollectControlEvidence(in EvidenceSnapshot) []ControlEvidence {
+	type agg struct {
+		configured bool
+		allConv    bool
+		sawItem    bool
+		proofs     []string
+	}
+	domains := map[string]*agg{}
+	get := func(d string) *agg {
+		if domains[d] == nil {
+			domains[d] = &agg{allConv: true}
+		}
+		return domains[d]
+	}
+	if in.Report != nil {
+		for _, it := range in.Report.Items {
+			d := domainForPolicyKey(it.Key)
+			if d == "" {
+				continue
+			}
+			a := get(d)
+			a.sawItem = true
+			if it.Status == ThreeWayConverged {
+				a.configured = true
+			} else {
+				a.allConv = false
+				if it.Status == ThreeWayDriftDetected && it.Action == "update" {
+					a.configured = true
+				}
+			}
+		}
+	}
+	for d := range in.ProviderReady {
+		get(d)
+	}
+	for _, p := range in.Proofs {
+		if d := domainForProof(p); d != "" {
+			get(d).proofs = append(get(d).proofs, p.Outcome)
+		}
+	}
+	keys := make([]string, 0, len(domains))
+	for k := range domains {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]ControlEvidence, 0, len(keys))
+	for _, d := range keys {
+		a := domains[d]
+		ev := ControlEvidence{
+			Control:    d,
+			Configured: a.configured,
+			Observed:   a.sawItem && a.configured && a.allConv,
+		}
+		if ready, ok := in.ProviderReady[d]; ok {
+			r := ready
+			ev.ProviderReady = &r
+		}
+		if len(a.proofs) > 0 {
+			ev.ProofAt = in.ProofAt
+			allBlocked := true
+			hasAllowed, hasReported := false, false
+			for _, o := range a.proofs {
+				if o == "allowed" {
+					hasAllowed = true
+				}
+				if o == "reported" {
+					hasReported = true
+				}
+				if o != "blocked" {
+					allBlocked = false
+				}
+			}
+			switch {
+			case hasAllowed:
+				ev.ProofOutcome = "allowed"
+			case allBlocked:
+				ev.ProofOutcome = "blocked"
+			case hasReported:
+				ev.ProofOutcome = "reported"
+			default:
+				ev.ProofOutcome = "invalid"
+			}
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
 // EvaluateEffectiveSecurity deterministically assesses configured vs operational vs observed
 // vs verified vs unknown protection across all supplied control evidence.
 func EvaluateEffectiveSecurity(evidence []ControlEvidence, now time.Time) *EffectivePosture {

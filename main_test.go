@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,11 +167,43 @@ spec:
 		{"-intent", badPath, "-validate"},
 		{"-intent", filepath.Join(dir, "missing.yaml"), "-validate"},
 		{"-file", filepath.Join(dir, "no-such.yaml")},
+		{"-every", "-1s"},
+		{"-health-listen", "127.0.0.1:0"},
+		{"-evidence-dir", filepath.Join(dir, "ev")},
+		{"-intent", goodPath, "-validate", "-every", "1m"},
 		{"extra"},
 	} {
 		if got := reconcile(bad); got != 2 {
 			t.Errorf("reconcile(%v): got %d, want 2", bad, got)
 		}
+	}
+}
+
+func TestReconcileHealthHandler(t *testing.T) {
+	ctrl, err := guard.NewController(guard.ControllerConfig{Cluster: "c1"}, guard.ControllerHooks{
+		Observe: func(context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
+			return &guard.Plan{}, nil, nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := reconcileHealthHandler(ctrl)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("before first cycle: /healthz = %d, want 503", w.Code)
+	}
+	ctrl.RunOnce(t.Context())
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("after healthy cycle: /healthz = %d, want 200", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/status", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"converged":true`) {
+		t.Fatalf("/status = %d body=%s", w.Code, w.Body.String())
 	}
 }
 

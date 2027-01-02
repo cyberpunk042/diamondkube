@@ -43,7 +43,7 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 
 [`internal/guard/execute.go`](../../internal/guard/execute.go)
 
-Bridges `AuthorizeRemediation()`, `WithMutationOperation()`, optional post-execution verification, and `SealEvidence()` into one fail-closed call (`ExecuteApprovedPlan()`). Refuses unauthorized plans before acquiring a Lease, skips mutations on empty plans, records the active mutation's `JournalRef()` (`holder/leaseUID`), and always returns a sealed, tamper-evident `EvidenceBundle`. When `EvidenceDir` is set, it validates and auto-chains against the existing store before mutating and appends each sealed bundle via `AppendEvidence()`.
+Bridges `AuthorizeRemediation()`, `WithMutationOperation()`, live precondition checks (`Precheck` / `VerifyPlanPreconditions()`), optional post-execution verification, and `SealEvidence()` into one fail-closed call (`ExecuteApprovedPlan()`). Refuses unauthorized plans before acquiring a Lease, re-checks bound policy digests and live `UID`/`ResourceVersion` preconditions under the Lease before running `Apply`, skips mutations on empty plans or failed preconditions, records the active mutation's `JournalRef()` (`holder/leaseUID`), and always returns a sealed, tamper-evident `EvidenceBundle`. When `EvidenceDir` is set, it validates and auto-chains against the existing store before mutating and appends each sealed bundle via `AppendEvidence()`.
 
 ### mutation_lease.go
 

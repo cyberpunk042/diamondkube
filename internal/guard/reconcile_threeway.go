@@ -157,11 +157,20 @@ func (c *Cluster) ObserveThreeWay(ctx context.Context, desired *Plan, applied *R
 	return out, nil
 }
 
+// BuildPlanFromRecord wraps a saved Record's policies in a Plan for read-only reconciliation.
+func BuildPlanFromRecord(r *Record) (*Plan, error) {
+	if r == nil {
+		return nil, errors.New("reconciliation requires a saved setup")
+	}
+	return &Plan{policies: r.policies()}, nil
+}
+
 // ReconcileRecord runs a read-only two-way reconciliation using a saved Record as both desired
 // and applied baseline. It uses the same status vocabulary and checks as three-way reconciliation.
 func (c *Cluster) ReconcileRecord(ctx context.Context, r *Record) (*ThreeWayReport, error) {
-	if r == nil {
-		return nil, errors.New("reconciliation requires a saved setup")
+	desired, err := BuildPlanFromRecord(r)
+	if err != nil {
+		return nil, err
 	}
 	same, err := c.Is(ctx, r)
 	if err != nil {
@@ -170,7 +179,6 @@ func (c *Cluster) ReconcileRecord(ctx context.Context, r *Record) (*ThreeWayRepo
 	if !same {
 		return nil, errors.New("saved setup belongs to another cluster")
 	}
-	desired := &Plan{policies: r.policies()}
 	observed, err := c.ObserveThreeWay(ctx, desired, r)
 	if err != nil {
 		return nil, err
