@@ -136,7 +136,7 @@ func archiveDigest(a MutationJournalArchive) (string, error) {
 // archiveRecord copies only a validated record payload and its server identity.
 func archiveRecord(slot, key string, m *corev1.ConfigMap) MutationArchiveRecord {
 	return MutationArchiveRecord{Slot: slot, Name: m.Name, UID: string(m.UID), Version: m.ResourceVersion,
-		CreatedAt: m.CreationTimestamp.Time.UTC(), DataKey: key, Record: m.Data[key]}
+		CreatedAt: m.CreationTimestamp.UTC(), DataKey: key, Record: m.Data[key]}
 }
 
 // classifyJournal validates linked records without reading live policy state. Even completed

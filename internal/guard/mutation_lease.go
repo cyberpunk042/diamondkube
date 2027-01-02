@@ -92,7 +92,7 @@ func (c *Cluster) InspectMutationLease(ctx context.Context) (*MutationLeaseInfo,
 		info.Holder = *got.Spec.HolderIdentity
 	}
 	if got.Spec.AcquireTime != nil {
-		at := got.Spec.AcquireTime.Time.UTC()
+		at := got.Spec.AcquireTime.UTC()
 		info.AcquireTime = &at
 		age := time.Since(at).Round(time.Second)
 		if age < 0 {

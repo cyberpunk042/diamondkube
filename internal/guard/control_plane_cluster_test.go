@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // TestControlPlaneOnCluster exercises a real non-empty, Ed25519-signed governed mutation
@@ -23,7 +25,16 @@ import (
 func TestControlPlaneOnCluster(t *testing.T) {
 	c, ctx := testCluster(t)
 	ch := Choices{Profile: Production, Strictness: Enforce}
-	desired, _, _ := apply(t, c, ctx, ch)
+	planned, _, _ := apply(t, c, ctx, ch)
+	// Reconcile against the saved baseline, which includes API-server defaults.
+	applied, err := c.record(ctx, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := BuildPlanFromRecord(applied)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	intent, err := ParseSecurityIntent([]byte(`apiVersion: diamondkube.io/v1alpha1
 kind: SecurityIntent
@@ -32,7 +43,7 @@ metadata:
 spec:
   protection:
     admission: strict
-    network: default-deny
+    network: "off"
   remediation:
     mode: approval-required
 `))
@@ -44,27 +55,20 @@ spec:
 		t.Fatal(err)
 	}
 
-	rawPolicies := make([]map[string]any, 0, len(desired.policies))
+	// The admission-only fixture installs cluster-scoped ValidatingPolicies.
+	// A real restore must therefore be authorized with cluster-wide approval.
 	var target *unstructured.Unstructured
 	for _, p := range desired.policies {
-		rawPolicies = append(rawPolicies, p.Object)
-		if target == nil && p.GetNamespace() != "" {
+		if p.GetKind() == "ValidatingPolicy" && p.GetNamespace() == "" {
 			target = p
+			break
 		}
 	}
 	if target == nil {
-		t.Fatal("expected at least one namespaced policy in applied baseline")
+		t.Fatal("expected a cluster-scoped ValidatingPolicy in the applied baseline")
 	}
-	clusterID, err := c.clusterID(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	applied := &Record{Version: 1, Cluster: clusterID, Answers: ch, Policies: rawPolicies}
+	clusterID := applied.Cluster
 
-	// Induce real live drift by deleting one managed policy directly.
-	if err := c.client(target).Delete(ctx, target.GetName(), metav1.DeleteOptions{}); err != nil {
-		t.Fatalf("induce drift on %s: %v", key(target), err)
-	}
 	observeLive := func(octx context.Context) (*ThreeWayReport, error) {
 		obs, err := c.ObserveThreeWay(octx, desired, applied)
 		if err != nil {
@@ -72,6 +76,28 @@ spec:
 		}
 		return ReconcileThreeWay(desired, applied, obs)
 	}
+	baseline, err := observeLive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline.Status != ThreeWayConverged {
+		t.Fatalf("applied baseline must converge before inducing drift:\n%s", baseline.Text())
+	}
+	// Induce real live drift by deleting exactly one managed policy and wait for
+	// its absence; a terminating resource is not an authorized create target.
+	if err := c.client(target).Delete(ctx, target.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("induce drift on %s: %v", key(target), err)
+	}
+	if err := wait.PollUntilContextTimeout(ctx, 200*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+		_, err := c.client(target).Get(ctx, target.GetName(), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	}); err != nil {
+		t.Fatalf("wait for deleted policy %s: %v", key(target), err)
+	}
+
 	drifted, err := observeLive(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +110,8 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Steps) == 0 {
-		t.Fatal("expected non-empty remediation plan for real drift")
+	if len(plan.Steps) != 1 {
+		t.Fatalf("expected exactly one remediation step, got:\n%s", plan.Text())
 	}
 	if err := plan.PermitsAction(key(target), "create"); err != nil {
 		t.Fatalf("plan should permit recreating deleted %s: %v", key(target), err)
@@ -97,7 +123,7 @@ spec:
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	appr, err := NewPlanApproval(plan, clusterID, "operator", []string{target.GetNamespace()}, true, time.Hour, "restore drifted policy", now)
+	appr, err := NewPlanApproval(plan, clusterID, "operator", nil, true, time.Hour, "restore drifted policy", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,8 +183,13 @@ spec:
 		ProviderReady: map[string]bool{"admission": true},
 		EvidenceDir:   evDir,
 		ProvenanceDir: provDir,
-		Proofs:        c.Prove,
-		Now:           func() time.Time { return now.Add(2 * time.Second) },
+		Proofs: func(ctx context.Context) ([]Proof, error) {
+			if err := c.waitReady(ctx, []*unstructured.Unstructured{target}); err != nil {
+				return nil, err
+			}
+			return c.Prove(ctx)
+		},
+		Now: func() time.Time { return now.Add(2 * time.Second) },
 	})
 	if err != nil {
 		t.Fatal(err)

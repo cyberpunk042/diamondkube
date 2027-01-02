@@ -60,9 +60,10 @@ func TestControllerStatePersistenceAndResume(t *testing.T) {
 		t.Fatalf("resumed cycle = %d, want 3", s3.Cycle)
 	}
 
-	// Saving a subsequent snapshot publishes a new file, not an in-place truncation.
-	oldInfo, err := os.Stat(path)
-	if err != nil {
+	// A hard link keeps the first file reachable across replacement, including on
+	// Windows where os.Stat's file identity can be determined lazily by path.
+	previousPath := filepath.Join(filepath.Dir(path), "previous-state.json")
+	if err := os.Link(path, previousPath); err != nil {
 		t.Fatal(err)
 	}
 	next, err := c2.Snapshot()
@@ -72,12 +73,9 @@ func TestControllerStatePersistenceAndResume(t *testing.T) {
 	if err := SaveControllerState(path, next); err != nil {
 		t.Fatal(err)
 	}
-	newInfo, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if os.SameFile(oldInfo, newInfo) {
-		t.Fatal("state was overwritten in place")
+	previous, err := LoadControllerState(previousPath)
+	if err != nil || previous == nil || previous.Digest != snap.Digest || previous.Cycles != 2 {
+		t.Fatalf("previous state changed during replacement: %v, %v", previous, err)
 	}
 	if latest, err := LoadControllerState(path); err != nil || latest.Cycles != 3 {
 		t.Fatalf("replacement state: %v, %v", latest, err)

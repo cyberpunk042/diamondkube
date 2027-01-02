@@ -36,13 +36,11 @@ func TestMCPReadOnlyServer(t *testing.T) {
 	if len(lines) != 6 {
 		t.Fatalf("expected 6 responses (notification produces none), got %d:\n%s", len(lines), out.String())
 	}
-	var resps []response
 	for _, l := range lines {
 		var r response
 		if err := json.Unmarshal([]byte(l), &r); err != nil {
 			t.Fatalf("invalid response JSON %q: %v", l, err)
 		}
-		resps = append(resps, r)
 	}
 	if !strings.Contains(lines[0], "diamondkube-readonly") {
 		t.Errorf("unexpected initialize response: %s", lines[0])
