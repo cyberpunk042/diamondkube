@@ -14,7 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/util/wait"
+	kwait "k8s.io/apimachinery/pkg/util/wait"
 )
 
 // TestControlPlaneOnCluster exercises a real non-empty, Ed25519-signed governed mutation
@@ -88,7 +88,7 @@ spec:
 	if err := c.client(target).Delete(ctx, target.GetName(), metav1.DeleteOptions{}); err != nil {
 		t.Fatalf("induce drift on %s: %v", key(target), err)
 	}
-	if err := wait.PollUntilContextTimeout(ctx, 200*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+	if err := kwait.PollUntilContextTimeout(ctx, 200*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
 		_, err := c.client(target).Get(ctx, target.GetName(), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return true, nil

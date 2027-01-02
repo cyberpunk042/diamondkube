@@ -224,7 +224,7 @@ func classifyJournal(group string, records journalGroup, lease *MutationLeaseInf
 		if m.CreationTimestamp.IsZero() || len(m.Finalizers) != 0 || len(m.OwnerReferences) != 0 {
 			storageSafe = false
 		}
-		if m.CreationTimestamp.Time.After(latest) {
+		if m.CreationTimestamp.After(latest) {
 			latest = m.CreationTimestamp.Time
 		}
 	}
