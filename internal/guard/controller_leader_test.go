@@ -1,6 +1,12 @@
 package guard
 
 import (
+	"context"
+	"errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ktesting "k8s.io/client-go/testing"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,5 +60,57 @@ func TestLeaderElectorAcquireRenewTakeoverAndRelease(t *testing.T) {
 	}
 	if err := e2.Release(t.Context()); err != nil || e2.IsLeader() {
 		t.Fatalf("e2 release failed: %v", err)
+	}
+}
+
+func TestRunAsLeaderRenewsAndStopsOnLoss(t *testing.T) {
+	kube := kubefake.NewClientset()
+	e := (&Cluster{kube: kube}).NewLeaderElector("diamondkube", "", 3*time.Second)
+	renewed := make(chan struct{}, 1)
+	failRenew := make(chan struct{})
+	kube.PrependReactor("update", "leases", func(action ktesting.Action) (bool, runtime.Object, error) {
+		select {
+		case <-failRenew:
+			return true, nil, errors.New("lease unavailable")
+		default:
+			select {
+			case renewed <- struct{}{}:
+			default:
+			}
+			return false, nil, nil
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stopped := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- e.RunAsLeader(ctx, func(worker context.Context) error { <-worker.Done(); close(stopped); return worker.Err() })
+	}()
+	select {
+	case <-renewed:
+	case <-ctx.Done():
+		t.Fatal("lease was not independently renewed")
+	}
+	lease, err := kube.CoordinationV1().Leases("diamondkube").Get(ctx, LeaderLeaseName, metav1.GetOptions{})
+	if err != nil || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != e.Holder() {
+		t.Fatalf("unexpected lease: %v, %v", lease, err)
+	}
+	close(failRenew)
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "leadership lost") {
+			t.Fatalf("expected leadership loss, got %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not stop after lease loss")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("worker not joined")
+	}
+	if e.IsLeader() {
+		t.Fatal("lost leader still marked active")
 	}
 }

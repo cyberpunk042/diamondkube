@@ -214,6 +214,11 @@ func TestReconcileHealthHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := reconcileHealthHandler(ctrl)
+	live := httptest.NewRecorder()
+	h.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/livez", nil))
+	if live.Code != http.StatusOK {
+		t.Fatalf("liveness before successful cycle = %d", live.Code)
+	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if w.Code != http.StatusServiceUnavailable {

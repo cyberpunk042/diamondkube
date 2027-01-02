@@ -1,6 +1,7 @@
 package guard
 
 import (
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	"slices"
 	"strings"
 	"testing"
@@ -110,5 +111,30 @@ spec:
 	}
 	if _, err := CompileIntent(nil, caps, nil); err == nil {
 		t.Fatal("expected nil intent rejection")
+	}
+}
+
+func TestCompileLiveIntentWithoutBaseline(t *testing.T) {
+	c := &Cluster{kube: kubefake.NewClientset()}
+	intent, err := ParseSecurityIntent([]byte(`apiVersion: diamondkube.io/v1alpha1
+kind: SecurityIntent
+metadata: {name: bare}
+spec:
+  protection:
+    admission: "off"
+    network: "off"
+    identity: "off"
+    runtime: audit
+    supplyChain: "off"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, facts, err := c.CompileLiveIntent(t.Context(), intent, nil, nil, Choices{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compiled.Convergable || compiled.Capabilities.Runtime != "" || compiled.Choices.Runtime != RuntimeOff || facts.Keeper != nil {
+		t.Fatalf("missing runtime provider must be a gap: %+v", compiled)
 	}
 }

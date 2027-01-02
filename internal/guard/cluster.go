@@ -102,9 +102,6 @@ func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read kubeconfig: %w", err)
 	}
-	cfg.Dial = dial
-	cfg.WarningHandler = &warnings{told: map[string]bool{}}
-	cfg.UserAgent, cfg.QPS, cfg.Burst = managedBy, 100, 200
 	if kubeContext == "" {
 		raw, err := cc.RawConfig()
 		if err != nil {
@@ -112,6 +109,23 @@ func Connect(kubeconfig, kubeContext string) (*Cluster, error) {
 		}
 		kubeContext = raw.CurrentContext
 	}
+	return connectConfig(cfg, kubeContext)
+}
+
+// ConnectInCluster requires the pod service account; never falls back to a local kubeconfig.
+func ConnectInCluster() (*Cluster, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("read in-cluster configuration: %w", err)
+	}
+	return connectConfig(cfg, "in-cluster")
+}
+
+// connectConfig applies the common client transport and constructs both API clients.
+func connectConfig(cfg *rest.Config, kubeContext string) (*Cluster, error) {
+	cfg.Dial = dial
+	cfg.WarningHandler = &warnings{told: map[string]bool{}}
+	cfg.UserAgent, cfg.QPS, cfg.Burst = managedBy, 100, 200
 	k, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err

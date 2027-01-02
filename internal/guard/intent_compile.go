@@ -1,8 +1,10 @@
 package guard
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 )
 
@@ -223,4 +225,34 @@ func CompileIntent(intent *SecurityIntent, caps IntentCapabilities, namespaces [
 		Gaps:            gaps,
 		Convergable:     len(gaps) == 0,
 	}, nil
+}
+
+// CompileLiveIntent reads the facts required by the desired intent, even when
+// no applied record exists or the desired protection differs from the baseline.
+// The provisional compilation only selects read paths and is never executed.
+func (c *Cluster) CompileLiveIntent(ctx context.Context, intent *SecurityIntent, ws []Workload, namespaces []string, base Choices) (*CompiledIntent, Facts, error) {
+	probe, err := CompileIntent(intent, IntentCapabilities{Network: "kubernetes", Mesh: "istio", Runtime: "KubeArmor", Scanner: c.scanner()}, namespaces, base)
+	if err != nil {
+		return nil, Facts{}, err
+	}
+	facts, err := c.Facts(ctx, ws, probe.Choices)
+	if err != nil {
+		return nil, Facts{}, err
+	}
+	caps := c.Capabilities(facts)
+	// keeper() supplies a suggested implementation even if none is installed.
+	if facts.Keeper != nil && !c.serves(facts.Keeper.gvr) {
+		caps.Runtime = ""
+	}
+	compiled, err := CompileIntent(intent, caps, namespaces, base)
+	if err != nil {
+		return nil, Facts{}, err
+	}
+	if !reflect.DeepEqual(probe.Choices, compiled.Choices) {
+		facts, err = c.Facts(ctx, ws, compiled.Choices)
+		if err != nil {
+			return nil, Facts{}, err
+		}
+	}
+	return compiled, facts, nil
 }
