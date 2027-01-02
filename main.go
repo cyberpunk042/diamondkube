@@ -464,6 +464,7 @@ func reconcile(args []string) int {
 	leaderElect := f.Bool("leader-elect", false, "coordinate single-active replicas via a namespace Lease during -every")
 	watchEvents := f.Bool("watch", false, "trigger -every reconciliation on Kubernetes policy watch events (coalesced)")
 	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
+	auditLog := f.String("audit-log", "", "optional append-only hash-chained JSONL audit log file for -every")
 	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
 	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
 	complianceFlag := f.String("compliance", "", "optional CompliancePack YAML/JSON file (or 'baseline') to evaluate live")
@@ -553,8 +554,8 @@ func reconcile(args []string) int {
 	if *every < 0 {
 		return fail(errors.New("-every must be positive"))
 	}
-	if (*healthListen != "" || *stateFile != "" || *leaderElect || *watchEvents) && *every == 0 {
-		return fail(errors.New("-health-listen, -state-file, -leader-elect and -watch require -every"))
+	if (*healthListen != "" || *stateFile != "" || *leaderElect || *watchEvents || *auditLog != "") && *every == 0 {
+		return fail(errors.New("-health-listen, -state-file, -leader-elect, -watch and -audit-log require -every"))
 	}
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
@@ -622,7 +623,7 @@ func reconcile(args []string) int {
 		if applied != nil {
 			c.SetBrand(applied.Answers.Name)
 		}
-		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect, *watchEvents, *leaderNamespace); err != nil && !errors.Is(err, context.Canceled) {
+		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *auditLog, *leaderElect, *watchEvents, *leaderNamespace); err != nil && !errors.Is(err, context.Canceled) {
 			return fail(err)
 		}
 		return 0
@@ -1023,11 +1024,18 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 }
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
-func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect, watchEvents bool, leaderNamespace string) error {
+func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile, auditLog string, leaderElect, watchEvents bool, leaderNamespace string) error {
 	if leaderElect {
 		return c.NewLeaderElector(leaderNamespace, "", 0).RunAsLeader(ctx, func(worker context.Context) error {
-			return runReconcileLoop(worker, c, recordPath, intent, intentDigest, every, evidenceDir, healthListen, stateFile, false, watchEvents, "")
+			return runReconcileLoop(worker, c, recordPath, intent, intentDigest, every, evidenceDir, healthListen, stateFile, auditLog, false, watchEvents, "")
 		})
+	}
+	var auditSink *guard.JSONLAuditSink
+	if auditLog != "" {
+		var err error
+		if auditSink, err = guard.OpenJSONLAuditSink(auditLog); err != nil {
+			return fmt.Errorf("open audit log: %w", err)
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1138,6 +1146,23 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 					cancel()
 				}
 			}
+			if auditSink != nil {
+				outcome := s.Reconciliation
+				if s.Err != "" {
+					outcome = "error"
+				}
+				if _, err := auditSink.Emit(guard.AuditEvent{
+					At:      s.At,
+					Cluster: clusterID,
+					Kind:    "cycle",
+					Ref:     s.PlanDigest,
+					Outcome: outcome,
+					Detail:  s.Err,
+				}); err != nil {
+					persistErr = fmt.Errorf("append audit log: %w", err)
+					cancel()
+				}
+			}
 		},
 	})
 	if err != nil {
@@ -1214,6 +1239,9 @@ func govern(args []string) int {
 	compliance := f.String("compliance", "", "CompliancePack YAML/JSON file to evaluate (or 'baseline')")
 	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
 	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
+	verifyAuditLog := f.String("verify-audit-log", "", "JSONL audit log file to verify offline")
+	retainDays := f.Int("retain-days", 0, "optional read-only retention preview age in days for -evidence")
+	keepMin := f.Int("keep-min", 1, "minimum newest bundles to keep for -evidence -retain-days")
 	extraApprovals := f.String("extra-approvals", "", "optional comma-separated additional PlanApproval files for -quorum verification")
 	quorum := f.Int("quorum", 0, "optional minimum distinct valid approvals required with -verify-approval and -plan")
 	planFile := f.String("plan", "", "optional RemediationPlan JSON/YAML file for quorum verification with -verify-approval")
@@ -1255,21 +1283,27 @@ func govern(args []string) int {
 	if *quorum < 0 {
 		return fail(errors.New("-quorum must be non-negative"))
 	}
+	if *retainDays > 0 && *evidence == "" {
+		return fail(errors.New("-retain-days requires -evidence"))
+	}
+	if *retainDays < 0 {
+		return fail(errors.New("-retain-days must be positive"))
+	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *verifyAuditLog, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
 		if s != "" {
 			modes++
 		}
 	}
 	if *auditReport {
-		if modes > 0 && (*inherit != "" || *exceptions != "" || *proposal != "" || *rollout != "" || *verifyApproval != "" || *keygenDir != "" || *createApproval != "" || *anchorEvidence != "") {
+		if modes > 0 && (*inherit != "" || *exceptions != "" || *proposal != "" || *rollout != "" || *verifyApproval != "" || *verifyAuditLog != "" || *keygenDir != "" || *createApproval != "" || *anchorEvidence != "") {
 			return fail(errors.New("-audit-report only combines with -evidence, -provenance, -rollout-state, -compliance, -posture, -revisions-file and -cluster"))
 		}
 		if *asJSON && *asMarkdown {
 			return fail(errors.New("use either -json or -markdown, not both"))
 		}
 	} else if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval, -anchor-evidence or -audit-report"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -verify-audit-log, -compliance, -keygen, -create-approval, -anchor-evidence or -audit-report"))
 	}
 	loadTrustedKey := loadEd25519PublicKey
 	loadPrivateKey := func(path string) (ed25519.PrivateKey, error) {
@@ -1502,7 +1536,34 @@ func govern(args []string) int {
 		return 0
 	}
 
+	if *verifyAuditLog != "" {
+		events, err := guard.VerifyAuditLog(*verifyAuditLog)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *asJSON {
+			if events == nil {
+				events = []guard.AuditEvent{}
+			}
+			return writeJSON(events)
+		}
+		fmt.Printf("Verified %d audit event(s) in %s\n", len(events), *verifyAuditLog)
+		return 0
+	}
+
 	if *evidence != "" {
+		if *retainDays > 0 {
+			rp, err := guard.PlanEvidenceRetention(*evidence, *retainDays, *keepMin, time.Now())
+			if err != nil {
+				return fail(err)
+			}
+			if *asJSON {
+				return writeJSON(rp)
+			}
+			fmt.Print(rp.Text())
+			return 0
+		}
 		chain, err := guard.LoadEvidenceChain(*evidence)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
