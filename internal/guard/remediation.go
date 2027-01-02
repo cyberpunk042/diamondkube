@@ -37,6 +37,7 @@ type RemediationStep struct {
 	Action          string `json:"action"`
 	Risk            string `json:"risk"`
 	Decision        string `json:"decision"`
+	GitOpsOwner     string `json:"gitOpsOwner,omitempty"`
 	DesiredSHA256   string `json:"desiredSHA256,omitempty"`
 	AppliedSHA256   string `json:"appliedSHA256,omitempty"`
 	ObservedSHA256  string `json:"observedSHA256,omitempty"`
@@ -182,6 +183,8 @@ func stepHints(item ThreeWayItem) (rollback, verify string) {
 		return "restore the previous revision from the revision store", "confirm live object matches desired digest and run relevant proof checks"
 	case "delete":
 		return "restore the retired object from the previous revision", "confirm object is absent and dependent traffic still works"
+	case "propose-git":
+		return "revert the pull request in the authoritative Git repository", "wait for GitOps reconciliation and re-run three-way reconciliation"
 	default:
 		return "no automatic rollback; resolve conflict before applying", "re-run three-way reconciliation after manual review"
 	}
@@ -206,6 +209,10 @@ func BuildRemediationPlan(report *ThreeWayReport, mode string) (*RemediationPlan
 		}
 		risk := classifyStepRisk(item)
 		decision := decisionForStep(risk, mode)
+		if item.Action == "propose-git" || item.GitOpsOwner != "" {
+			// Single-writer rule: never execute direct cluster writes against GitOps-owned resources.
+			decision = DecisionStop
+		}
 		rollback, verify := stepHints(item)
 		steps = append(steps, RemediationStep{
 			Key:             item.Key,
@@ -213,6 +220,7 @@ func BuildRemediationPlan(report *ThreeWayReport, mode string) (*RemediationPlan
 			Action:          item.Action,
 			Risk:            risk,
 			Decision:        decision,
+			GitOpsOwner:     item.GitOpsOwner,
 			DesiredSHA256:   item.DesiredSHA256,
 			AppliedSHA256:   item.AppliedSHA256,
 			ObservedSHA256:  item.ObservedSHA256,

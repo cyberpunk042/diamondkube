@@ -46,6 +46,7 @@ func VerifyPlanPreconditions(plan *RemediationPlan, live *ThreeWayReport) error 
 		for _, chk := range []struct{ field, want, got string }{
 			{"status", step.Status, it.Status},
 			{"action", step.Action, it.Action},
+			{"gitOpsOwner", step.GitOpsOwner, it.GitOpsOwner},
 			{"desiredSHA256", step.DesiredSHA256, it.DesiredSHA256},
 			{"appliedSHA256", step.AppliedSHA256, it.AppliedSHA256},
 			{"observedSHA256", step.ObservedSHA256, it.ObservedSHA256},

@@ -130,6 +130,7 @@ func TestBuildRemediationPlanRiskAndDecisions(t *testing.T) {
 		{"observed digest", func(i *ThreeWayItem) { i.ObservedSHA256 = strings.Repeat("9", 64) }},
 		{"observed UID", func(i *ThreeWayItem) { i.ObservedUID = "uid-2" }},
 		{"observed version", func(i *ThreeWayItem) { i.ObservedVersion = "11" }},
+		{"gitops owner", func(i *ThreeWayItem) { i.GitOpsOwner = "argocd" }},
 	} {
 		t.Run(mut.name, func(t *testing.T) {
 			it := baseItem

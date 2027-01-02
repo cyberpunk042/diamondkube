@@ -29,6 +29,7 @@ type ObservedPolicy struct {
 	Key             string `json:"key"`
 	Exists          bool   `json:"exists"`
 	Managed         bool   `json:"managed"`
+	GitOpsOwner     string `json:"gitOpsOwner,omitempty"`
 	Terminating     bool   `json:"terminating,omitempty"`
 	UID             string `json:"uid,omitempty"`
 	ResourceVersion string `json:"resourceVersion,omitempty"`
@@ -40,13 +41,31 @@ type ObservedPolicy struct {
 type ThreeWayItem struct {
 	Key             string `json:"key"`
 	Status          string `json:"status"`
-	Action          string `json:"action"` // none, create, update, delete, or review
+	Action          string `json:"action"` // none, create, update, delete, propose-git, or review
+	GitOpsOwner     string `json:"gitOpsOwner,omitempty"`
 	DesiredSHA256   string `json:"desiredSHA256,omitempty"`
 	AppliedSHA256   string `json:"appliedSHA256,omitempty"`
 	ObservedSHA256  string `json:"observedSHA256,omitempty"`
 	ObservedUID     string `json:"observedUID,omitempty"`
 	ObservedVersion string `json:"observedVersion,omitempty"`
 	Reason          string `json:"reason,omitempty"`
+}
+
+// gitOpsOwner detects an authoritative GitOps controller (Argo CD or Flux) on a live policy.
+// When present, DiamondKube must propose changes through Git rather than competing in-cluster.
+func gitOpsOwner(o *unstructured.Unstructured) string {
+	if o == nil {
+		return ""
+	}
+	ann := o.GetAnnotations()
+	lbl := o.GetLabels()
+	if ann["argocd.argoproj.io/tracking-id"] != "" || lbl["app.kubernetes.io/managed-by"] == "argocd" {
+		return "argocd"
+	}
+	if lbl["kustomize.toolkit.fluxcd.io/name"] != "" || lbl["helm.toolkit.fluxcd.io/name"] != "" {
+		return "flux"
+	}
+	return ""
 }
 
 // ThreeWayReport summarizes desired vs applied vs observed reconciliation for one cluster.
@@ -112,6 +131,7 @@ func (c *Cluster) ObserveThreeWay(ctx context.Context, desired *Plan, applied *R
 			Key:             k,
 			Exists:          true,
 			Managed:         ours(o),
+			GitOpsOwner:     gitOpsOwner(o),
 			Terminating:     o.GetDeletionTimestamp() != nil,
 			UID:             string(o.GetUID()),
 			ResourceVersion: o.GetResourceVersion(),
@@ -142,6 +162,7 @@ func (c *Cluster) ObserveThreeWay(ctx context.Context, desired *Plan, applied *R
 				Key:             k,
 				Exists:          true,
 				Managed:         ours(live),
+				GitOpsOwner:     gitOpsOwner(live),
 				Terminating:     live.GetDeletionTimestamp() != nil,
 				UID:             string(live.GetUID()),
 				ResourceVersion: live.GetResourceVersion(),
@@ -226,6 +247,7 @@ func ReconcileThreeWay(desired *Plan, applied *Record, observed map[string]Obser
 		obs, hasObs := observed[k]
 		item := ThreeWayItem{Key: k, DesiredSHA256: d, AppliedSHA256: a}
 		if hasObs && obs.Exists {
+			item.GitOpsOwner = obs.GitOpsOwner
 			item.ObservedSHA256 = obs.SHA256
 			item.ObservedUID = obs.UID
 			item.ObservedVersion = obs.ResourceVersion
@@ -275,6 +297,10 @@ func ReconcileThreeWay(desired *Plan, applied *Record, observed map[string]Obser
 		default:
 			item.Status, item.Action, item.Reason = ThreeWayConflictDetected, "review", "both desired intent and live state changed since last apply"
 			hasConflict = true
+		}
+		if hasObs && obs.Exists && obs.GitOpsOwner != "" && (item.Action == "create" || item.Action == "update" || item.Action == "delete") {
+			item.Action = "propose-git"
+			item.Reason = fmt.Sprintf("managed by %s; propose change via Git instead of direct cluster write (%s)", obs.GitOpsOwner, item.Reason)
 		}
 		report.Counts[item.Status]++
 		report.Items = append(report.Items, item)
