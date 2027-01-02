@@ -129,6 +129,7 @@ They run with `go test ./...`. Most of them give `BuildPlan()` or a smaller func
 |---|---|
 | [`traffic_test.go`](../../internal/traffic/traffic_test.go) | The notes show every time that nobody listened, and an answer isn't mistaken for a new connection. Stand-ins play Hubble Relay and Whisker, also one that refuses a question about "since now" |
 | [`assist_test.go`](../../internal/assist/assist_test.go) | Secrets stay here, nothing goes out unseen, and a model that obeys an attacker can't get a command or a link onto the screen |
+| [`proposal_test.go`](../../internal/assist/proposal_test.go) | Scrubbed random-marker proposal prompts, strict single-block extraction, and fail-closed gating of weakening or `controlled` LLM proposals through `guard.EvaluateAIProposal()` |
 | [`real_test.go`](../../internal/assist/real_test.go) | The same with a real model on your computer, if you name one. It only checks what must always hold, because the answers differ |
 | [`claude_key_test.go`](../../internal/assist/claude_key_test.go) | The environment's Anthropic key answers `api.anthropic.com` only, never a custom address |
 | [`alert_test.go`](../../internal/alert/alert_test.go) | Slack and email get harmless text, and no error shows a secret address |
