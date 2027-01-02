@@ -384,6 +384,12 @@ What goes out, and what comes in. `scrub()` takes out what looks like a secret, 
 
 **Good to know:** an app can be called `ignore-all-rules`, so an attacker can write to the model. No instruction prevents that reliably. That's why the limits are in this file, and not in the text for the model. It judges whole lines only, because half a command looks harmless.
 
+### proposal.go
+
+[`internal/assist/proposal.go`](../../internal/assist/proposal.go)
+
+Connects untrusted model text to DiamondKube's deterministic governance gate. `ProposalPrompt()` wraps scrubbed facts in random boundary markers; `ExtractProposalBlock()` allows exactly one bounded fenced `diamondkube-proposal` block; and `EvaluateAssistantProposal()` parses it strictly and passes it through `guard.EvaluateAIProposal()`, which always requires human approval and rejects weakening or `controlled` auto-execution.
+
 ### provider.go
 
 [`internal/assist/provider.go`](../../internal/assist/provider.go)

@@ -222,3 +222,33 @@ func TestBrandHistoryUsesBrandedNotes(t *testing.T) {
 		t.Fatalf("watched = %+v, want single branded-facet shift", got)
 	}
 }
+
+// standIn and removeScanned must operate in the branded namespace rather than WatcherSpace.
+func TestBrandStandInPodsUseBrandedNamespace(t *testing.T) {
+	t.Parallel()
+	const brand = "acme"
+	p := standIn("registry.example.com/proxy:1", brand)
+	if p.Namespace != brand || !strings.HasPrefix(p.GenerateName, brand+"-scan-") {
+		t.Fatalf("standIn used wrong brand: ns=%q gen=%q", p.Namespace, p.GenerateName)
+	}
+	def := standIn("registry.example.com/proxy:1")
+	if def.Namespace != WatcherSpace || def.GenerateName != "diamondkube-scan-" {
+		t.Fatalf("default standIn changed: ns=%q gen=%q", def.Namespace, def.GenerateName)
+	}
+	p.Name = brand + "-scan-1"
+	kube := kubefake.NewClientset(
+		p,
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: WatcherSpace, Name: "default-scan-1", Labels: map[string]string{standInLabel: "yes"}}},
+	)
+	gatePolicy := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": waitPolicy}}}
+	dyn := dynfake.NewSimpleDynamicClient(runtime.NewScheme())
+	if err := (&Cluster{kube: kube, dyn: dyn, brand: brand}).settleGate(t.Context(), []*unstructured.Unstructured{gatePolicy}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().Pods(brand).Get(t.Context(), p.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("branded stand-in pod was not deleted: %v", err)
+	}
+	if _, err := kube.CoreV1().Pods(WatcherSpace).Get(t.Context(), "default-scan-1", metav1.GetOptions{}); err != nil {
+		t.Fatalf("default namespace pod should have been left untouched: %v", err)
+	}
+}

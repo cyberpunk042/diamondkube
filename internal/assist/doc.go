@@ -25,6 +25,7 @@
 //
 //   - assist.go: the conversation
 //   - clean.go: what goes out and what comes in
+//   - proposal.go: extracts one untrusted proposal block and gates it through guard.EvaluateAIProposal
 //   - provider.go: who answers, and every service with an API in the style of OpenAI
 //   - claude.go: Claude, through Anthropic's own library
 //   - claude_js.go: the browser demo asks nobody, so it leaves that library out

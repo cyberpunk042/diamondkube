@@ -306,12 +306,13 @@ func (c *Cluster) settleGate(ctx context.Context, before, now []*unstructured.Un
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	stands, err := c.kube.CoreV1().Pods(WatcherSpace).List(ctx, metav1.ListOptions{LabelSelector: standInLabel})
+	brand := c.brandName()
+	stands, err := c.kube.CoreV1().Pods(brand).List(ctx, metav1.ListOptions{LabelSelector: standInLabel})
 	if err != nil {
 		return err
 	}
 	for _, p := range stands.Items {
-		if err := c.kube.CoreV1().Pods(WatcherSpace).Delete(ctx, p.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.kube.CoreV1().Pods(brand).Delete(ctx, p.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
 	}
@@ -503,7 +504,8 @@ func (r *Record) gateHolds() func(p *corev1.Pod) bool {
 // reads the app's own definition, where they aren't. So each gets a pod of its own in the watcher's namespace, which
 // never starts. Once the image was scanned, the pod goes again.
 func (c *Cluster) standIns(ctx context.Context, waiting []corev1.Pod, list []scannedImage) error {
-	pods := c.kube.CoreV1().Pods(WatcherSpace)
+	brand := c.brandName()
+	pods := c.kube.CoreV1().Pods(brand)
 	l, err := pods.List(ctx, metav1.ListOptions{LabelSelector: standInLabel})
 	if err != nil {
 		return fmt.Errorf("list the pods that stand in for a scan: %w", err)
@@ -528,7 +530,7 @@ func (c *Cluster) standIns(ctx context.Context, waiting []corev1.Pod, list []sca
 				continue
 			}
 			there[image] = true
-			if _, err := pods.Create(ctx, standIn(image), metav1.CreateOptions{FieldManager: managedBy}); err != nil {
+			if _, err := pods.Create(ctx, standIn(image, brand), metav1.CreateOptions{FieldManager: managedBy}); err != nil {
 				return fmt.Errorf("have %s scanned: %w", image, err)
 			}
 		}
@@ -542,11 +544,12 @@ const (
 )
 
 // standIn is a pod that never starts. It follows every rule of ours, because they hold for it too.
-func standIn(image string) *corev1.Pod {
+func standIn(image string, brand ...string) *corev1.Pod {
+	ns := cmp.Or(first(brand), WatcherSpace)
 	yes, no, user := true, false, int64(65535)
 	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1m"), corev1.ResourceMemory: resource.MustParse("8Mi")}
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "diamondkube-scan-", Namespace: WatcherSpace, Labels: map[string]string{standInLabel: "yes", managedByLabel: managedBy},
+		ObjectMeta: metav1.ObjectMeta{GenerateName: ns + "-scan-", Namespace: ns, Labels: map[string]string{standInLabel: "yes", managedByLabel: managedBy},
 			Annotations: map[string]string{"diamondkube.io/why": "It never starts. It's only here so that the scanner looks at its image."}},
 		Spec: corev1.PodSpec{
 			SchedulingGates:              []corev1.PodSchedulingGate{{Name: standInLabel}},
