@@ -35,7 +35,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" detect --no-banner --redact --config .gitleaks.toml
       - name: Static analysis with golangci-lint
-        uses: golangci/golangci-lint-action@8f25b365ccfb0031033010d663245469e2b1e7f7 # v10.0.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           args: --timeout 10m ./...
           version: v2.16.0
