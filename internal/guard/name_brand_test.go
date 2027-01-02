@@ -275,3 +275,34 @@ func TestBrandTrafficMapUsesBrandedConfigMap(t *testing.T) {
 		t.Fatalf("default ConfigMap should remain untouched: %+v err=%v", def, err)
 	}
 }
+
+// prometheus monitoring helpers must keep default names byte-identical and honor custom brands.
+func TestBrandPrometheusHelpers(t *testing.T) {
+	t.Parallel()
+	const brand = "acme"
+	p := picker{namespace: "monitoring"}
+	sm := serviceMonitor(p, brand)
+	if sm.GetName() != brand+"-watcher" {
+		t.Fatalf("branded ServiceMonitor name = %q, want %s-watcher", sm.GetName(), brand)
+	}
+	spec := sm.Object["spec"].(map[string]any)
+	nsSel := spec["namespaceSelector"].(map[string]any)["matchNames"].([]any)
+	if len(nsSel) != 1 || nsSel[0] != brand {
+		t.Fatalf("branded ServiceMonitor namespaceSelector = %v, want [%s]", nsSel, brand)
+	}
+	dash, err := dashboard(brand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dash.GetNamespace() != brand || !strings.HasPrefix(dash.GetName(), brand+"-") {
+		t.Fatalf("branded dashboard metadata = %s/%s", dash.GetNamespace(), dash.GetName())
+	}
+	defSM := serviceMonitor(p)
+	if defSM.GetName() != WatcherNotes {
+		t.Fatalf("default ServiceMonitor name changed: %q", defSM.GetName())
+	}
+	ar := alertRules(p, true, brand)
+	if ar.GetName() != brand+"-watcher" {
+		t.Fatalf("branded PrometheusRule name = %q, want %s-watcher", ar.GetName(), brand)
+	}
+}

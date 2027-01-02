@@ -140,26 +140,43 @@ func (c *Cluster) monitoring(ctx context.Context, sends bool, brand ...string) (
 }
 
 // monitoringPart makes one of the Prometheus operator's objects, where that Prometheus looks for them.
-func monitoringPart(kind string, p picker, spec map[string]any) *unstructured.Unstructured {
+func monitoringPart(kind string, p picker, spec map[string]any, brand ...string) *unstructured.Unstructured {
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "monitoring.coreos.com/v1", "kind": kind, "spec": spec}}
-	o.SetName(WatcherNotes)
+	o.SetName(brandedName(WatcherNotes, brand...))
 	o.SetNamespace(p.namespace)
 	o.SetLabels(p.labels)
 	mark(o)
 	return o
 }
 
+// brandedName returns name with a custom brand prefix when brand differs from default.
+func brandedName(name string, brand ...string) string {
+	if b := first(brand); b != "" && b != brandDefault {
+		return b + "-" + strings.TrimPrefix(name, brandDefault+"-")
+	}
+	return name
+}
+
 // serviceMonitor tells Prometheus to read the watcher's numbers.
-func serviceMonitor(p picker) *unstructured.Unstructured {
+func serviceMonitor(p picker, brand ...string) *unstructured.Unstructured {
+	ns := WatcherSpace
+	if b := first(brand); b != "" && b != brandDefault {
+		ns = b
+	}
 	return monitoringPart("ServiceMonitor", p, map[string]any{
-		"selector":          map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/name": WatcherNotes}},
-		"namespaceSelector": map[string]any{"matchNames": []any{WatcherSpace}},
+		"selector":          map[string]any{"matchLabels": map[string]any{"app.kubernetes.io/name": brandedName(WatcherNotes, brand...)}},
+		"namespaceSelector": map[string]any{"matchNames": []any{ns}},
 		"endpoints":         []any{map[string]any{"port": "metrics", "interval": "30s"}},
-	})
+	}, brand...)
 }
 
 // alertRules writes the alerts for Prometheus. The most important one says that the watcher itself is silent.
-func alertRules(p picker, sends bool) *unstructured.Unstructured {
+func alertRules(p picker, sends bool, brand ...string) *unstructured.Unstructured {
+	ns := WatcherSpace
+	if b := first(brand); b != "" && b != brandDefault {
+		ns = b
+	}
+	wn := brandedName(WatcherNotes, brand...)
 	rule := func(name, expr, wait, severity, summary, detail string) any {
 		r := map[string]any{"alert": name, "expr": expr, "labels": map[string]any{"severity": severity},
 			"annotations": map[string]any{"summary": summary, "description": detail}}
@@ -170,10 +187,10 @@ func alertRules(p picker, sends bool) *unstructured.Unstructured {
 	}
 	const last = "diamondkube_last_check_timestamp_seconds"
 	rules := []any{rule(stoppedAlert, "absent("+last+") or time() - max("+last+") > 900", "5m", "critical", "DiamondKube's watcher has stopped",
-		"Nobody would hear about missing protection. Look at the pods in the namespace "+WatcherSpace+".")}
+		"Nobody would hear about missing protection. Look at the pods in the namespace "+ns+".")}
 	if sends {
 		rules = append(rules, rule("DiamondKubeCannotSend", "max(diamondkube_messages_waiting) > 0", "15m", "warning", "DiamondKube can't send its messages",
-			"Look at the log of deployment/"+WatcherNotes+" in the namespace "+WatcherSpace+"."))
+			"Look at the log of deployment/"+wn+" in the namespace "+ns+"."))
 	} else {
 		rules = append(rules,
 			rule("DiamondKubeNotProtected", `max(diamondkube_problems{level="broken"}) > 0`, "", "critical", "{{ $value }} of your protections stopped working",
@@ -194,11 +211,15 @@ func alertRules(p picker, sends bool) *unstructured.Unstructured {
 				"To see what changed: open diamondkube, and look under Over time."),
 			rule("DiamondKubeCannotCheck", `max(diamondkube_problems{level="unsure"}) > 0`, "30m", "warning", "DiamondKube can't check everything", "To see what: diamondkube check"))
 	}
-	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}})
+	return monitoringPart("PrometheusRule", p, map[string]any{"groups": []any{map[string]any{"name": "diamondkube", "rules": rules}}}, brand...)
 }
 
 // dashboard is a config map that Grafana's helper loads by its label.
-func dashboard() (*unstructured.Unstructured, error) {
+func dashboard(brand ...string) (*unstructured.Unstructured, error) {
+	ns := WatcherSpace
+	if b := first(brand); b != "" && b != brandDefault {
+		ns = b
+	}
 	id := 0
 	panel := func(kind, title, expr, legend, unit string, x, y, w, h int, steps ...any) any {
 		id++
@@ -244,7 +265,7 @@ func dashboard() (*unstructured.Unstructured, error) {
 		return nil, err
 	}
 	o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "ConfigMap",
-		"metadata": map[string]any{"name": dashboardName, "namespace": WatcherSpace, "labels": map[string]any{"grafana_dashboard": "1"}},
+		"metadata": map[string]any{"name": brandedName(dashboardName, brand...), "namespace": ns, "labels": map[string]any{"grafana_dashboard": "1"}},
 		"data":     map[string]any{"diamondkube.json": string(b) + "\n"}}}
 	mark(o)
 	return o, nil
