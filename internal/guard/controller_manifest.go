@@ -13,11 +13,12 @@ import (
 // ControllerManifestConfig configures a least-privilege, observe-only Deployment
 // running `diamondkube reconcile -every`. All RBAC verbs are strictly read-only.
 type ControllerManifestConfig struct {
-	Namespace string
-	Name      string
-	Image     string
-	Interval  time.Duration
-	Brand     string
+	Namespace            string
+	Name                 string
+	Image                string
+	Interval             time.Duration
+	Brand                string
+	EnableLeaderElection bool
 }
 
 // RenderControllerManifest emits a hardened, read-only multi-document YAML manifest
@@ -40,6 +41,60 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 		"app.kubernetes.io/name": name,
 		managedByLabel:           managedBy,
 	}
+	args := []any{
+		"reconcile",
+		"-every", cfg.Interval.String(),
+		"-health-listen", ":9464",
+	}
+	rules := []any{
+		map[string]any{
+			"apiGroups": []any{""},
+			"resources": []any{"namespaces", "pods", "services", "configmaps"},
+			"verbs":     []any{"get", "list"},
+		},
+		map[string]any{
+			"apiGroups": []any{"apps", "batch"},
+			"resources": []any{"deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"},
+			"verbs":     []any{"get", "list"},
+		},
+		map[string]any{
+			"apiGroups": []any{"networking.k8s.io", "policies.kyverno.io", "admissionregistration.k8s.io", "cilium.io", "projectcalico.org", "security.istio.io", "policy.linkerd.io", "security.kubearmor.com"},
+			"resources": []any{"networkpolicies", "validatingpolicies", "imagevalidatingpolicies", "generatingpolicies", "validatingadmissionpolicies", "validatingadmissionpolicybindings", "ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies", "globalnetworkpolicies", "authorizationpolicies", "peerauthentications", "servers", "meshtlsauthentications", "kubearmorpolicies", "kubearmorclusterpolicies", "tracingpolicies", "tracingpoliciesnamespaced"},
+			"verbs":     []any{"get", "list"},
+		},
+	}
+	var leaderDocs []map[string]any
+	if cfg.EnableLeaderElection {
+		args = append(args, "-leader-elect")
+		leaderDocs = []map[string]any{
+			{
+				"apiVersion": "rbac.authorization.k8s.io/v1",
+				"kind":       "Role",
+				"metadata":   map[string]any{"name": name + "-leader", "namespace": ns, "labels": labels},
+				// Namespace-scoped Lease rights only: never grants access to kube-system/diamondkube-mutation.
+				"rules": []any{
+					map[string]any{
+						"apiGroups": []any{"coordination.k8s.io"},
+						"resources": []any{"leases"},
+						"verbs":     []any{"get", "create", "update", "delete"},
+					},
+				},
+			},
+			{
+				"apiVersion": "rbac.authorization.k8s.io/v1",
+				"kind":       "RoleBinding",
+				"metadata":   map[string]any{"name": name + "-leader", "namespace": ns, "labels": labels},
+				"roleRef": map[string]any{
+					"apiGroup": "rbac.authorization.k8s.io",
+					"kind":     "Role",
+					"name":     name + "-leader",
+				},
+				"subjects": []any{
+					map[string]any{"kind": "ServiceAccount", "name": name, "namespace": ns},
+				},
+			},
+		}
+	}
 	docs := []map[string]any{
 		{
 			"apiVersion": "v1",
@@ -58,24 +113,8 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 			"apiVersion": "rbac.authorization.k8s.io/v1",
 			"kind":       "ClusterRole",
 			"metadata":   map[string]any{"name": name, "labels": labels},
-			// Strictly read-only observation: zero create, update, patch or delete verbs.
-			"rules": []any{
-				map[string]any{
-					"apiGroups": []any{""},
-					"resources": []any{"namespaces", "pods", "services", "configmaps"},
-					"verbs":     []any{"get", "list"},
-				},
-				map[string]any{
-					"apiGroups": []any{"apps", "batch"},
-					"resources": []any{"deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"},
-					"verbs":     []any{"get", "list"},
-				},
-				map[string]any{
-					"apiGroups": []any{"networking.k8s.io", "policies.kyverno.io", "admissionregistration.k8s.io", "cilium.io", "projectcalico.org", "security.istio.io", "policy.linkerd.io", "security.kubearmor.com"},
-					"resources": []any{"networkpolicies", "validatingpolicies", "imagevalidatingpolicies", "generatingpolicies", "validatingadmissionpolicies", "validatingadmissionpolicybindings", "ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies", "globalnetworkpolicies", "authorizationpolicies", "peerauthentications", "servers", "meshtlsauthentications", "kubearmorpolicies", "kubearmorclusterpolicies", "tracingpolicies", "tracingpoliciesnamespaced"},
-					"verbs":     []any{"get", "list"},
-				},
-			},
+			// Strictly read-only observation unless leader election Lease permissions are explicitly enabled.
+			"rules": rules,
 		},
 		{
 			"apiVersion": "rbac.authorization.k8s.io/v1",
@@ -110,11 +149,7 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 							map[string]any{
 								"name":  "reconciler",
 								"image": cfg.Image,
-								"args": []any{
-									"reconcile",
-									"-every", cfg.Interval.String(),
-									"-health-listen", ":9464",
-								},
+								"args":  args,
 								"ports": []any{map[string]any{"name": "health", "containerPort": 9464}},
 								"securityContext": map[string]any{
 									"allowPrivilegeEscalation": false,
@@ -143,6 +178,7 @@ func RenderControllerManifest(cfg ControllerManifestConfig) (string, error) {
 			},
 		},
 	}
+	docs = append(docs, leaderDocs...)
 	var out strings.Builder
 	for i, doc := range docs {
 		if i > 0 {

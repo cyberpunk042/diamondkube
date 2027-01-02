@@ -176,6 +176,8 @@ spec:
 		{"-file", filepath.Join(dir, "no-such.yaml")},
 		{"-every", "-1s"},
 		{"-health-listen", "127.0.0.1:0"},
+		{"-state-file", filepath.Join(dir, "state.json")},
+		{"-leader-elect"},
 		{"-evidence-dir", filepath.Join(dir, "ev")},
 		{"-manifest"},
 		{"-image", "img:1"},

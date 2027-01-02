@@ -63,10 +63,11 @@ type Controller struct {
 	hooks   ControllerHooks
 	trigger chan struct{}
 
-	mu     sync.Mutex
-	cycles int
-	last   CycleStatus
-	ran    bool
+	mu      sync.Mutex
+	cycles  int
+	last    CycleStatus
+	history []CycleStatus
+	ran     bool
 }
 
 // NewController validates config and hooks and returns a Controller with a coalesced trigger queue.
@@ -149,6 +150,10 @@ func (c *Controller) finish(s CycleStatus) CycleStatus {
 	c.mu.Lock()
 	c.last = s
 	c.ran = true
+	c.history = append(c.history, s)
+	if len(c.history) > maxControllerHistory {
+		c.history = c.history[len(c.history)-maxControllerHistory:]
+	}
 	c.mu.Unlock()
 	if c.hooks.Record != nil {
 		c.hooks.Record(s)
