@@ -457,6 +457,10 @@ func reconcile(args []string) int {
 	mode := f.String("mode", "", "remediation mode: observe, recommend, approval-required or controlled (default: intent mode or observe)")
 	every := f.Duration("every", 0, "optional observe-only loop interval, such as 5m (0 runs once)")
 	stateFile := f.String("state-file", "", "optional durable ControllerState JSON file for -every")
+	inCluster := f.Bool("in-cluster", false, "use only the pod service account configuration")
+	leaderNamespace := f.String("leader-namespace", "", "namespace for the reconciler Lease (requires -leader-elect)")
+	configSecret := f.String("controller-config-secret", "", "existing config Secret for -manifest")
+	statePVC := f.String("controller-pvc", "", "existing state PVC for -manifest")
 	leaderElect := f.Bool("leader-elect", false, "coordinate single-active replicas via a namespace Lease during -every")
 	watchEvents := f.Bool("watch", false, "trigger -every reconciliation on Kubernetes policy watch events (coalesced)")
 	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
@@ -490,7 +494,7 @@ func reconcile(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	if *manifest {
-		if *validateOnly || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR || *applyApproved {
+		if *inCluster || *leaderNamespace != "" || *intentPath != "" || *stateFile != "" || *validateOnly || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR || *applyApproved {
 			return fail(errors.New("-manifest cannot be combined with cluster reconciliation, -apply or -validate flags"))
 		}
 		doc, err := guard.RenderControllerManifest(guard.ControllerManifestConfig{
@@ -499,6 +503,8 @@ func reconcile(args []string) int {
 			Brand:                *brand,
 			EnableLeaderElection: *leaderElect,
 			EnableWatch:          *watchEvents,
+			ConfigSecret:         *configSecret,
+			StatePVC:             *statePVC,
 		})
 		if err != nil {
 			return fail(err)
@@ -506,8 +512,14 @@ func reconcile(args []string) int {
 		fmt.Print(doc)
 		return 0
 	}
-	if *image != "" || *brand != "" {
-		return fail(errors.New("-image and -brand require -manifest"))
+	if *image != "" || *brand != "" || *configSecret != "" || *statePVC != "" {
+		return fail(errors.New("-image, -brand, -controller-config-secret and -controller-pvc require -manifest"))
+	}
+	if *inCluster && (o.kubeconfig != "" || o.context != "" || *validateOnly || *every <= 0) {
+		return fail(errors.New("-in-cluster requires -every and cannot be combined with kubeconfig, context or validation"))
+	}
+	if *leaderNamespace != "" && (!*leaderElect || *leaderNamespace == "kube-system") {
+		return fail(errors.New("-leader-namespace requires -leader-elect and must not be kube-system"))
 	}
 	if *applyApproved {
 		if *intentPath == "" || *approvalFile == "" || *trustedKey == "" {
@@ -587,7 +599,12 @@ func reconcile(args []string) int {
 	if errors.Is(err, os.ErrNotExist) {
 		applied = nil
 	}
-	c, err := guard.Connect(o.kubeconfig, o.context)
+	var c *guard.Cluster
+	if *inCluster {
+		c, err = guard.ConnectInCluster()
+	} else {
+		c, err = guard.Connect(o.kubeconfig, o.context)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -595,7 +612,10 @@ func reconcile(args []string) int {
 	defer stop()
 
 	if *every > 0 {
-		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect, *watchEvents); err != nil && !errors.Is(err, context.Canceled) {
+		if applied != nil {
+			c.SetBrand(applied.Answers.Name)
+		}
+		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect, *watchEvents, *leaderNamespace); err != nil && !errors.Is(err, context.Canceled) {
 			return fail(err)
 		}
 		return 0
@@ -636,11 +656,6 @@ func reconcile(args []string) int {
 		if applied != nil {
 			base = applied.Answers
 		}
-		facts, err := c.Facts(ctx, ws, base)
-		if err != nil {
-			return fail(err)
-		}
-		caps = c.Capabilities(facts)
 		nsSet := map[string]bool{}
 		for _, w := range ws {
 			nsSet[w.Namespace] = true
@@ -650,10 +665,12 @@ func reconcile(args []string) int {
 			namespaces = append(namespaces, ns)
 		}
 		slices.Sort(namespaces)
-		compiled, err = guard.CompileIntent(intent, caps, namespaces, base)
+		var facts guard.Facts
+		compiled, facts, err = c.CompileLiveIntent(ctx, intent, ws, namespaces, base)
 		if err != nil {
 			return fail(err)
 		}
+		caps = compiled.Capabilities
 		desired, err = guard.BuildPlan(ws, compiled.Choices, facts)
 		if err != nil {
 			return fail(err)
@@ -914,6 +931,7 @@ func appendCycleEvidence(cluster, dir, intentDigest, recon, planDigest, level st
 // reconcileHealthHandler serves read-only /healthz and /status endpoints for a Controller loop.
 func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		if ctrl.Healthy() {
 			w.WriteHeader(http.StatusOK)
@@ -935,7 +953,15 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 }
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
-func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect, watchEvents bool) error {
+func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect, watchEvents bool, leaderNamespace string) error {
+	if leaderElect {
+		return c.NewLeaderElector(leaderNamespace, "", 0).RunAsLeader(ctx, func(worker context.Context) error {
+			return runReconcileLoop(worker, c, recordPath, intent, intentDigest, every, evidenceDir, healthListen, stateFile, false, watchEvents, "")
+		})
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var persistErr error
 	clusterID, err := c.ClusterID(ctx)
 	if err != nil {
 		return err
@@ -944,12 +970,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 		lastReport *guard.ThreeWayReport
 		lastGaps   []guard.IntentGap
 		ctrl       *guard.Controller
-		elector    *guard.LeaderElector
 	)
-	if leaderElect {
-		elector = c.NewLeaderElector("", "", 0)
-		defer func() { _ = elector.Release(context.Background()) }()
-	}
 	ctrl, err = guard.NewController(guard.ControllerConfig{
 		Cluster:  clusterID,
 		Mode:     guard.IntentRemediationObserve,
@@ -959,15 +980,6 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 		Observe: func(octx context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
 			if err := guard.CheckReconciliationPending(recordPath); err != nil {
 				return nil, nil, nil, err
-			}
-			if elector != nil {
-				ok, err := elector.TryAcquireOrRenew(octx)
-				if err != nil {
-					return nil, nil, nil, err
-				}
-				if !ok {
-					return nil, nil, nil, errors.New("standing by: another replica holds the reconciler leader lease")
-				}
 			}
 			lastGaps = nil
 			octx, cancel := context.WithTimeout(octx, 2*time.Minute)
@@ -998,10 +1010,6 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 				if applied != nil {
 					base = applied.Answers
 				}
-				facts, err := c.Facts(octx, ws, base)
-				if err != nil {
-					return nil, nil, nil, err
-				}
 				nsSet := map[string]bool{}
 				for _, w := range ws {
 					nsSet[w.Namespace] = true
@@ -1011,7 +1019,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 					namespaces = append(namespaces, ns)
 				}
 				slices.Sort(namespaces)
-				compiled, err := guard.CompileIntent(intent, c.Capabilities(facts), namespaces, base)
+				compiled, facts, err := c.CompileLiveIntent(octx, intent, ws, namespaces, base)
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -1034,6 +1042,9 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 			return desired, applied, observed, err
 		},
 		Record: func(s guard.CycleStatus) {
+			if ctx.Err() != nil {
+				return
+			}
 			fmt.Printf("%s cycle=%d stage=%s reconciliation=%s converged=%v err=%q\n",
 				s.At.Format(time.RFC3339), s.Cycle, s.Stage, s.Reconciliation, s.Converged, s.Err)
 			if evidenceDir != "" && s.Err == "" && lastReport != nil {
@@ -1043,14 +1054,18 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 					status, level = intentReconciliation(status, &guard.CompiledIntent{Gaps: s.Gaps}), guard.AssuranceUnknown
 				}
 				if _, err := appendCycleEvidence(clusterID, evidenceDir, intentDigest, status, s.PlanDigest, level, s.At); err != nil {
-					fmt.Fprintln(os.Stderr, "diamondkube reconcile: append evidence:", err)
+					persistErr = fmt.Errorf("append controller evidence: %w", err)
+					cancel()
+					return
 				}
 			}
 			if stateFile != "" {
 				if snap, sErr := ctrl.Snapshot(); sErr != nil {
-					fmt.Fprintln(os.Stderr, "diamondkube reconcile: snapshot state:", sErr)
+					persistErr = fmt.Errorf("snapshot controller state: %w", sErr)
+					cancel()
 				} else if err := guard.SaveControllerState(stateFile, snap); err != nil {
-					fmt.Fprintln(os.Stderr, "diamondkube reconcile: save state:", err)
+					persistErr = fmt.Errorf("save controller state: %w", err)
+					cancel()
 				}
 			}
 		},
@@ -1100,7 +1115,11 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 			}, ctrl.Trigger)
 		}()
 	}
-	return ctrl.Run(ctx)
+	err = ctrl.Run(ctx)
+	if persistErr != nil {
+		return persistErr
+	}
+	return err
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed

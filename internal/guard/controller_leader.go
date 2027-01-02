@@ -183,3 +183,61 @@ func (e *LeaderElector) setLeading(leading bool, uid types.UID, version string) 
 	e.leading, e.uid, e.version = leading, uid, version
 	e.mu.Unlock()
 }
+
+// RunAsLeader renews independently of reconciliation frequency. The worker is
+// cancelled and joined before relinquishing leadership; loss is fatal rather
+// than allowing an unconfirmed leader to continue processing cycles.
+func (e *LeaderElector) RunAsLeader(ctx context.Context, run func(context.Context) error) error {
+	interval := e.duration / 3
+	if interval <= 0 {
+		return errors.New("invalid leader renewal interval")
+	}
+	acquire := func(ctx context.Context) (bool, error) {
+		request, cancel := context.WithTimeout(ctx, interval)
+		defer cancel()
+		return e.TryAcquireOrRenew(request)
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		ok, err := acquire(ctx)
+		if err != nil {
+			return err
+		}
+		if ok {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+	worker, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(worker) }()
+	for {
+		select {
+		case err := <-done:
+			cancel()
+			return errors.Join(err, e.Release(ctx))
+		case <-ctx.Done():
+			cancel()
+			return errors.Join(<-done, ctx.Err(), e.Release(ctx))
+		case <-ticker.C:
+			ok, err := acquire(worker)
+			if !ok || err != nil {
+				cancel()
+				<-done
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err == nil {
+					err = errors.New("lease no longer held")
+				}
+				return fmt.Errorf("reconciler leadership lost: %w", err)
+			}
+		}
+	}
+}

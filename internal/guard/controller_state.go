@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -128,16 +129,27 @@ func SaveControllerState(path string, s *ControllerState) error {
 	defer root.Close()
 	if info, err := root.Lstat(base); err == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("controller state path %q is not a regular file", base)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	f, err := root.OpenFile(base, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	tmp := ".controller-state-" + rand.Text()
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = root.Remove(tmp) }()
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Rename(tmp, base)
 }
 
 // LoadControllerState reads and strictly verifies a bounded regular ControllerState file.

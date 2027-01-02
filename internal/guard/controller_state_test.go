@@ -60,6 +60,29 @@ func TestControllerStatePersistenceAndResume(t *testing.T) {
 		t.Fatalf("resumed cycle = %d, want 3", s3.Cycle)
 	}
 
+	// Saving a subsequent snapshot publishes a new file, not an in-place truncation.
+	oldInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := c2.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveControllerState(path, next); err != nil {
+		t.Fatal(err)
+	}
+	newInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(oldInfo, newInfo) {
+		t.Fatal("state was overwritten in place")
+	}
+	if latest, err := LoadControllerState(path); err != nil || latest.Cycles != 3 {
+		t.Fatalf("replacement state: %v, %v", latest, err)
+	}
+
 	// Cross-cluster restore and tampered files fail closed.
 	wrong := makeCtrl("staging")
 	if err := wrong.RestoreState(loaded); err == nil || !strings.Contains(err.Error(), "another cluster") {

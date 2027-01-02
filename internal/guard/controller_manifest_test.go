@@ -28,6 +28,19 @@ func TestRenderControllerManifest(t *testing.T) {
 		"kind: ClusterRole",
 		"kind: ClusterRoleBinding",
 		"kind: Deployment",
+		"kind: PersistentVolumeClaim",
+		"- -in-cluster",
+		"/etc/diamondkube/intent.yaml",
+		"/etc/diamondkube/diamondkube.yaml",
+		"/var/lib/diamondkube/controller-state.json",
+		"/var/lib/diamondkube/evidence",
+		"secretName: acme-reconciler-config",
+		"claimName: acme-reconciler-state",
+		"type: Recreate",
+		"fsGroup: 65532",
+		"path: /livez",
+		"replicasets",
+		"serviceaccounts",
 		"name: acme-reconciler",
 		"namespace: acme",
 		"runAsNonRoot: true",
@@ -59,7 +72,7 @@ func TestRenderControllerManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"- -leader-elect", "- -watch", "- watch", "kind: Role\n", "kind: RoleBinding\n", "name: acme-reconciler-leader", "coordination.k8s.io"} {
+	for _, want := range []string{"- -leader-elect", "- -watch", "- watch", "kind: Role\n", "kind: RoleBinding\n", "name: acme-reconciler-leader", "coordination.k8s.io", "- -leader-namespace", LeaderLeaseName} {
 		if !strings.Contains(leDoc, want) {
 			t.Errorf("leader-election+watch manifest missing %q:\n%s", want, leDoc)
 		}
@@ -68,5 +81,25 @@ func TestRenderControllerManifest(t *testing.T) {
 		if strings.Contains(leDoc, verb) {
 			t.Errorf("manifest must not grant %q:\n%s", verb, leDoc)
 		}
+	}
+}
+
+func TestRenderControllerExistingInputs(t *testing.T) {
+	doc, err := RenderControllerManifest(ControllerManifestConfig{Image: "img:1", ConfigSecret: "existing-config", StatePVC: "existing-state"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"secretName: existing-config", "claimName: existing-state"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, forbidden := range []string{"kind: PersistentVolumeClaim", "kind: Secret", "- secrets\n", "- nodes/proxy", "- pods/exec", "- pods/portforward", "- -apply"} {
+		if strings.Contains(doc, forbidden) {
+			t.Errorf("unexpected %s", forbidden)
+		}
+	}
+	if _, err := RenderControllerManifest(ControllerManifestConfig{Image: "img:1", Namespace: "kube-system", EnableLeaderElection: true}); err == nil {
+		t.Fatal("expected unsafe lease namespace rejection")
 	}
 }
