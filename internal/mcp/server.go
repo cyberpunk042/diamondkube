@@ -96,6 +96,23 @@ func Tools() []Tool {
 				},
 			},
 		},
+		{
+			Name:        "diamondkube_verify_audit_log",
+			Description: "Verify a local hash-chained JSONL audit log file offline.",
+			InputSchema: map[string]any{"type": "object", "required": []string{"path"}, "properties": map[string]any{"path": map[string]any{"type": "string"}}},
+		},
+		{
+			Name:        "diamondkube_investigate_graph",
+			Description: "Build a deterministic SecurityGraph, InvestigationBrief, and optional PlanSimulation from supplied read-only JSON snapshots offline.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"input":      map[string]any{"type": "object"},
+					"plan":       map[string]any{"type": "object"},
+					"exceptions": map[string]any{"type": "array"},
+				},
+			},
+		},
 	}
 }
 
@@ -232,6 +249,37 @@ func callTool(name string, rawArgs json.RawMessage) (any, error) {
 			ai.IntentDigest = rs.IntentDigest
 		}
 		return guard.BuildAuditReport(ai)
+	case "diamondkube_verify_audit_log":
+		var in struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, err
+		}
+		events, err := guard.VerifyAuditLog(in.Path)
+		if err != nil {
+			return nil, err
+		}
+		if events == nil {
+			events = []guard.AuditEvent{}
+		}
+		return map[string]any{"valid": true, "count": len(events), "events": events}, nil
+	case "diamondkube_investigate_graph":
+		var in struct {
+			Input      guard.GraphInput            `json:"input"`
+			Plan       *guard.RemediationPlan      `json:"plan"`
+			Exceptions []guard.ExceptionEvaluation `json:"exceptions"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, err
+		}
+		g := guard.BuildSecurityGraph(in.Input)
+		brief := guard.BuildInvestigationBrief(g, in.Input.Report, in.Input.Posture, in.Exceptions)
+		res := map[string]any{"graph": g, "brief": brief}
+		if in.Plan != nil {
+			res["simulation"] = guard.SimulatePlanImpact(in.Plan, g)
+		}
+		return res, nil
 	default:
 		return nil, fmt.Errorf("unknown read-only tool %q", name)
 	}

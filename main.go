@@ -1240,6 +1240,7 @@ func govern(args []string) int {
 	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
 	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
 	verifyAuditLog := f.String("verify-audit-log", "", "JSONL audit log file to verify offline")
+	intentRevisions := f.String("intent-revisions", "", "directory containing a diamondkube-intent-revisions ControlRevision chain to verify offline")
 	retainDays := f.Int("retain-days", 0, "optional read-only retention preview age in days for -evidence")
 	keepMin := f.Int("keep-min", 1, "minimum newest bundles to keep for -evidence -retain-days")
 	extraApprovals := f.String("extra-approvals", "", "optional comma-separated additional PlanApproval files for -quorum verification")
@@ -1290,20 +1291,20 @@ func govern(args []string) int {
 		return fail(errors.New("-retain-days must be positive"))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *verifyAuditLog, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *verifyAuditLog, *intentRevisions, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
 		if s != "" {
 			modes++
 		}
 	}
 	if *auditReport {
-		if modes > 0 && (*inherit != "" || *exceptions != "" || *proposal != "" || *rollout != "" || *verifyApproval != "" || *verifyAuditLog != "" || *keygenDir != "" || *createApproval != "" || *anchorEvidence != "") {
+		if modes > 0 && (*inherit != "" || *exceptions != "" || *proposal != "" || *rollout != "" || *verifyApproval != "" || *verifyAuditLog != "" || *intentRevisions != "" || *keygenDir != "" || *createApproval != "" || *anchorEvidence != "") {
 			return fail(errors.New("-audit-report only combines with -evidence, -provenance, -rollout-state, -compliance, -posture, -revisions-file and -cluster"))
 		}
 		if *asJSON && *asMarkdown {
 			return fail(errors.New("use either -json or -markdown, not both"))
 		}
 	} else if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -verify-audit-log, -compliance, -keygen, -create-approval, -anchor-evidence or -audit-report"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -verify-audit-log, -intent-revisions, -compliance, -keygen, -create-approval, -anchor-evidence or -audit-report"))
 	}
 	loadTrustedKey := loadEd25519PublicKey
 	loadPrivateKey := func(path string) (ed25519.PrivateKey, error) {
@@ -1532,6 +1533,29 @@ func govern(args []string) int {
 		}
 		if plan.Halted || (!plan.Complete && len(plan.Ready) == 0) {
 			return 1
+		}
+		return 0
+	}
+
+	if *intentRevisions != "" {
+		chain, err := guard.LoadControlRevisionChain(*intentRevisions)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *asJSON {
+			if chain == nil {
+				chain = []*guard.ControlRevision{}
+			}
+			return writeJSON(chain)
+		}
+		if len(chain) == 0 {
+			fmt.Println("No intent revisions saved.")
+			return 0
+		}
+		for _, r := range chain {
+			fmt.Printf("Revision %d (%s) cluster=%s intent=%s assurance=%s approvers=%v\n",
+				r.Seq, r.At.Format(time.RFC3339), r.Cluster, r.IntentDigest[:12], r.VerificationLevel, r.Approvers)
 		}
 		return 0
 	}
