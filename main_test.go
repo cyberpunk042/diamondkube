@@ -512,6 +512,19 @@ func TestGovernCLI(t *testing.T) {
 	if got := govern([]string{"-verify-audit-log", auditLog}); got != 0 {
 		t.Fatalf("verify-audit-log valid: got %d, want 0", got)
 	}
+	irDir := filepath.Join(dir, "intent-revs")
+	if _, err := guard.AppendControlRevision(irDir, guard.ControlRevision{
+		At:                time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC),
+		Cluster:           "prod",
+		IntentDigest:      ref,
+		Approvers:         []string{"alice"},
+		VerificationLevel: guard.AssuranceVerified,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-intent-revisions", irDir}); got != 0 {
+		t.Fatalf("intent-revisions valid: got %d, want 0", got)
+	}
 	if got := clusters([]string{"-intent", filepath.Join(dir, "x.yaml")}); got != 2 {
 		t.Fatalf("clusters -intent without -posture: got %d, want 2", got)
 	}

@@ -249,6 +249,12 @@ Compares the cluster with that file, and finds what's missing or weaker. This is
 
 Stores an append-only chain of immutable `Record` revisions alongside `diamondkube.yaml` (`diamondkube-revisions/`). `SaveRevision()` validates the record strictly, links each entry to its predecessor by SHA-256 digest, refuses to mix clusters or overwrite existing files, and writes atomically with owner-only permissions. `ListRevisions()` and `LoadRevision()` read through `os.Root`, refuse symlinks and unexpected files, and verify every digest, filename, and chain link. `DiffRevisions()` compares answers via `Compare()` and policy contents via `policyContentDigest()` fingerprints. `RestoreRevision()` verifies the chain and cluster UID, then restores the saved policies through `Restore()` and its protected mutation lifecycle.
 
+### intent_revision.go
+
+[`internal/guard/intent_revision.go`](../../internal/guard/intent_revision.go)
+
+Extends revision tracking to the full control-plane lifecycle (`diamondkube-intent-revisions/`) by binding `SecurityIntent`, compiler capabilities/gaps, generated plan digest, quorum approval digests/actors, journal reference, evidence digest, and assurance level inside one hash-chained `ControlRevision`. Provides `SealControlRevision()`, `VerifyControlRevisionChain()`, `LoadControlRevisionChain()`, `AppendControlRevision()`, and `DiffControlRevisions()`, exposed offline via `diamondkube govern -intent-revisions`.
+
 ### export.go
 
 [`internal/guard/export.go`](../../internal/guard/export.go)

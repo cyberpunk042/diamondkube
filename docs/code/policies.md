@@ -167,6 +167,12 @@ Simulates graph-backed policy change impact (`SimulatePlanImpact()`) across a `R
 
 Unifies internet exposure, attack paths, RBAC permissions, cloud IAM identities, exploited CVEs, AI lethal-trifecta workloads, policy state, and effective control assurance into one deterministic, sorted `SecurityGraph` via `BuildSecurityGraph()`, with `BlastRadius()` (outgoing), `Incoming()` (reverse), and `CriticalWorkloads()` queries.
 
+### investigate.go
+
+[`internal/guard/investigate.go`](../../internal/guard/investigate.go)
+
+Produces deterministic, prioritized `InvestigationBrief` summaries (`BuildInvestigationBrief()`) correlating `SecurityGraph.CriticalWorkloads()`, policy drift, effective assurance gaps, and unusable managed exceptions. Treats cluster labels/names strictly as untrusted data and exposes offline read-only MCP tool `diamondkube_investigate_graph`.
+
 ### gitops_plan.go
 
 [`internal/guard/gitops_plan.go`](../../internal/guard/gitops_plan.go)
