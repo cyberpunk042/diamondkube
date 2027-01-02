@@ -106,7 +106,7 @@
 //
 // The overview:
 //
-//   - diamond.go, effective.go, evidence.go, evidence_store.go, evidence_anchor.go, audit_report.go, compliance.go, provider.go, impact.go, security_graph.go: the facets, how each one is judged, effective assurance tiers, tamper-evident evidence bundles, append-only evidence store, Ed25519 chain anchors, chronological audit reports, compliance-as-code packs, provider registry, plan blast-radius impact analysis, and unified security graph
+//   - diamond.go, effective.go, evidence.go, evidence_store.go, evidence_anchor.go, audit_report.go, compliance.go, provider.go, impact.go, impact_sim.go, security_graph.go: the facets, how each one is judged, effective assurance tiers, tamper-evident evidence bundles, append-only evidence store, Ed25519 chain anchors, chronological audit reports, compliance-as-code packs, provider registry, plan blast-radius impact analysis, graph-backed impact simulation, and unified security graph
 //   - ready.go: what else a cluster needs in production
 //   - nirmata.go: recognising the Nirmata agent, which opens fix pull requests
 //   - fleet.go, fleet_posture.go, rollout.go, rollout_store.go, rollout_coordinator.go: several clusters next to each other, fleet-wide posture and compliance aggregation, progressive fleet rollout gates, persistent rollout state, and crash-safe rollout coordination

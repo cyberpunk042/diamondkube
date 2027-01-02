@@ -303,25 +303,37 @@ func (s *Server) compliance(r *http.Request) (any, error) {
 }
 
 // securityGraph returns the unified read-only security graph combining attack paths,
-// saved-setup policy reconciliation (if present), and effective assurance tiers.
+// RBAC rights, cloud IAM identities, exploited vulnerabilities, AI risk, saved-setup
+// policy reconciliation (if present), and effective assurance tiers. Optional domain
+// reads degrade cleanly so partial cluster permissions never break the endpoint.
 func (s *Server) securityGraph(r *http.Request) (any, error) {
-	paths, err := s.cluster.Paths(r.Context(), "")
+	ctx := r.Context()
+	paths, err := s.cluster.Paths(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	var (
-		report  *guard.ThreeWayReport
-		posture *guard.EffectivePosture
-	)
+	in := guard.GraphInput{Paths: paths}
 	if saved, err := guard.LoadRecord(s.file); err == nil {
-		if rep, rErr := s.cluster.ReconcileRecord(r.Context(), saved); rErr == nil {
-			report = rep
-			posture = guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: rep}), rep.At)
+		if rep, rErr := s.cluster.ReconcileRecord(ctx, saved); rErr == nil {
+			in.Report = rep
+			in.Posture = guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: rep}), rep.At)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return guard.BuildSecurityGraph(guard.GraphInput{Paths: paths, Report: report, Posture: posture}), nil
+	if rights, err := s.cluster.Rights(ctx); err == nil {
+		in.Rights = rights
+	}
+	if cloud, err := s.cluster.Cloud(ctx, nil); err == nil {
+		in.Cloud = cloud
+	}
+	if vulns, err := s.cluster.Vulnerabilities(ctx); err == nil {
+		in.Vulns = vulns
+	}
+	if ai, err := s.cluster.AIApps(ctx); err == nil {
+		in.AI = ai
+	}
+	return guard.BuildSecurityGraph(in), nil
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.
