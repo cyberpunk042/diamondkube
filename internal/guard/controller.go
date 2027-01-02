@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -114,6 +115,31 @@ func (c *Controller) Healthy() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.ran && c.last.Err == ""
+}
+
+// Metrics formats the controller's latest cycle status in Prometheus exposition format.
+func (c *Controller) Metrics() string {
+	c.mu.Lock()
+	s, ran := c.last, c.ran
+	c.mu.Unlock()
+	boolNum := func(v bool) int {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	var b strings.Builder
+	b.WriteString("# HELP diamondkube_reconcile_cycle Total reconciliation cycles started.\n# TYPE diamondkube_reconcile_cycle gauge\n")
+	fmt.Fprintf(&b, "diamondkube_reconcile_cycle %d\n", s.Cycle)
+	b.WriteString("# HELP diamondkube_reconcile_healthy Whether the last reconciliation cycle succeeded without error.\n# TYPE diamondkube_reconcile_healthy gauge\n")
+	fmt.Fprintf(&b, "diamondkube_reconcile_healthy %d\n", boolNum(ran && s.Err == ""))
+	b.WriteString("# HELP diamondkube_reconcile_converged Whether the last reconciliation cycle reported converged.\n# TYPE diamondkube_reconcile_converged gauge\n")
+	fmt.Fprintf(&b, "diamondkube_reconcile_converged{mode=%s,reconciliation=%s} %d\n", label(s.Mode), label(s.Reconciliation), boolNum(s.Converged))
+	b.WriteString("# HELP diamondkube_reconcile_executed Whether the last reconciliation cycle ran an approved mutation.\n# TYPE diamondkube_reconcile_executed gauge\n")
+	fmt.Fprintf(&b, "diamondkube_reconcile_executed %d\n", boolNum(s.Executed))
+	b.WriteString("# HELP diamondkube_reconcile_verified Whether the last reconciliation cycle completed post-execution verification.\n# TYPE diamondkube_reconcile_verified gauge\n")
+	fmt.Fprintf(&b, "diamondkube_reconcile_verified %d\n", boolNum(s.Verified))
+	return b.String()
 }
 
 // finish saves and optionally records the outcome of a cycle.

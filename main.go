@@ -719,6 +719,10 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(ctrl.Status())
 	})
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = io.WriteString(w, ctrl.Metrics())
+	})
 	return mux
 }
 
@@ -822,8 +826,9 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed
-// SecurityExceptions, untrusted AIProposals, rollout gates, approvals, compliance packs
-// and evidence chains. Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
+// SecurityExceptions, untrusted AIProposals, rollout gates, approvals, compliance packs,
+// provenance chains and evidence chains.
+// Exit codes: 0 accepted/usable/valid, 1 rejected/unusable/halted/invalid, 2 error.
 func govern(args []string) int {
 	f := flag.NewFlagSet("diamondkube govern", flag.ContinueOnError)
 	inherit := f.String("inherit", "", "comma-separated SecurityIntent YAML/JSON files (organization,environment,cluster)")
@@ -832,6 +837,7 @@ func govern(args []string) int {
 	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
 	rollout := f.String("rollout", "", "RolloutInput YAML/JSON file to evaluate progressive stage gates")
 	evidence := f.String("evidence", "", "directory containing a diamondkube-evidence bundle chain to verify")
+	provenance := f.String("provenance", "", "directory containing a diamondkube-provenance chain to verify")
 	anchor := f.String("anchor", "", "optional signed EvidenceAnchor file for -evidence")
 	compliance := f.String("compliance", "", "CompliancePack YAML/JSON file to evaluate (or 'baseline')")
 	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
@@ -849,13 +855,13 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *verifyApproval, *compliance} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *provenance, *verifyApproval, *compliance} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -verify-approval or -compliance"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -provenance, -verify-approval or -compliance"))
 	}
 	if *anchor != "" && *evidence == "" {
 		return fail(errors.New("-anchor requires -evidence"))
@@ -1008,6 +1014,27 @@ func govern(args []string) int {
 		}
 		last := chain[len(chain)-1]
 		fmt.Printf("Verified %d evidence bundle(s) for cluster %s (head %s)\n", len(chain), last.Cluster, last.Digest[:12])
+		return 0
+	}
+
+	if *provenance != "" {
+		chain, err := guard.LoadProvenanceChain(*provenance)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *asJSON {
+			if chain == nil {
+				chain = []*guard.ProvenanceRecord{}
+			}
+			return writeJSON(chain)
+		}
+		if len(chain) == 0 {
+			fmt.Println("No provenance records.")
+			return 0
+		}
+		last := chain[len(chain)-1]
+		fmt.Printf("Verified %d provenance record(s) for cluster %s (head %s)\n", len(chain), last.Cluster, last.Digest[:12])
 		return 0
 	}
 

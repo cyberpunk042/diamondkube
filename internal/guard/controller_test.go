@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,12 @@ func TestControllerModesAndLifecycle(t *testing.T) {
 	}
 	if len(recorded) != 1 || obsCtrl.Status().PlanDigest != s.PlanDigest {
 		t.Fatalf("status not recorded: recorded=%d last=%+v", len(recorded), obsCtrl.Status())
+	}
+	metrics := obsCtrl.Metrics()
+	for _, want := range []string{"diamondkube_reconcile_cycle 1", "diamondkube_reconcile_healthy 1", `reconciliation="drift-detected"`} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("Metrics() missing %q:\n%s", want, metrics)
+		}
 	}
 
 	// Recommend mode also never executes.

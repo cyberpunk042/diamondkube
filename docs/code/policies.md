@@ -95,6 +95,12 @@ Signs an evidence chain's cluster, length, head digest, and timestamp with Ed255
 
 Defines versioned `CompliancePack` (`diamondkube.io/v1alpha1`) mappings and `BaselineCompliancePack()`. `EvaluateCompliancePack()` maps `EffectivePosture` into `technically-verified`, `partially-supported`, `administratively-dependent`, `not-evaluated`, or `not-applicable`, always carrying an explicit non-certification disclaimer.
 
+### provenance.go
+
+[`internal/guard/provenance.go`](../../internal/guard/provenance.go)
+
+Binds intent digest, compiler version/capabilities, saved record digest, remediation plan, approval actor/digest, journal reference, evidence bundle digest, and assurance tier into one tamper-evident, hash-chained `ProvenanceRecord` store (`diamondkube-provenance/`). Provides `SealProvenance()`, `ProvenanceFromExecution()`, `VerifyProvenanceChain()`, `LoadProvenanceChain()`, and `AppendProvenance()`.
+
 ### provider.go
 
 [`internal/guard/provider.go`](../../internal/guard/provider.go)
