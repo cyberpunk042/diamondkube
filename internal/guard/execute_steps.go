@@ -30,6 +30,7 @@ type ExecuteStepsRequest struct {
 	Exceptions       []ExceptionEvaluation
 	Proofs           func(context.Context) ([]Proof, error)
 	Now              func() time.Time
+	commitRecord     func(context.Context) (*RevisionSummary, error)
 }
 
 // ExecuteApprovedSteps executes only the exact approved create, update, and delete steps
@@ -228,5 +229,6 @@ func (c *Cluster) ExecuteApprovedSteps(ctx context.Context, req ExecuteStepsRequ
 		Apply:            applyConstrained,
 		Verify:           verifyLive,
 		Now:              req.Now,
+		commitRecord:     req.commitRecord,
 	})
 }

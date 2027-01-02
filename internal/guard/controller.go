@@ -202,6 +202,12 @@ func (c *Controller) RunOnce(ctx context.Context) CycleStatus {
 	s.PlanDigest = plan.Digest
 	s.OverallRisk = plan.OverallRisk
 	s.Decision = plan.Decision
+	if len(s.Gaps) > 0 {
+		s.Decision = DecisionStop
+		s.Reason = "security intent has unresolved capability gaps"
+		s.Stage = "done"
+		return c.finish(s)
+	}
 
 	s.Stage = "authorize"
 	var approval *PlanApproval
@@ -218,7 +224,7 @@ func (c *Controller) RunOnce(ctx context.Context) CycleStatus {
 
 	canExecute := c.hooks.Execute != nil &&
 		(c.cfg.Mode == IntentRemediationApprovalRequired || c.cfg.Mode == IntentRemediationControlled) &&
-		auth.Allowed && len(plan.Steps) > 0
+		auth.Allowed && len(plan.Steps) > 0 && len(s.Gaps) == 0
 	if !canExecute {
 		s.Stage = "done"
 		return c.finish(s)

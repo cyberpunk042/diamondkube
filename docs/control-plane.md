@@ -197,7 +197,7 @@ diamondkube reconcile -context my-cluster -file diamondkube.yaml \
   -intent intent.yaml -json
 ```
 
-The command emits a reconciliation report and remediation proposal; with intent it also returns compiled Choices and capability gaps. Its live exit codes are 0 for a converged policy report, 1 for drift/conflict, 2 for unknown/error. **Check the compiled gaps and `convergable` separately**: policy equivalence alone does not establish that the intent is satisfiable. This command never applies the proposed changes, even when `-mode controlled` is selected.
+The command emits a reconciliation report and remediation proposal; with intent it also returns compiled Choices and capability gaps. Its live exit codes are 0 for converged policies and no compiler capability gaps, 1 for drift/conflict or unresolved capability gaps, and 2 for unknown/error. Policy equivalence alone does not establish that the intent is satisfiable. Without an explicit `-apply`, reconciliation does not write policies, even when `-mode controlled` is selected.
 
 See [reconcile_threeway.go](../internal/guard/reconcile_threeway.go).
 
@@ -218,7 +218,32 @@ Risk levels are low, moderate, high, critical and unknown. An unknown/conflict/o
 
 PR #35 added `PlanApproval`, scoped to a plan digest, cluster and optional namespaces, with expiration, reason, approver allowlists, elevated approval and an optional separation-of-duties policy. An approval expires (maximum seven days). This is a model and authorization validator; it is not a trusted identity provider or signed approval workflow.
 
-**Important integration boundary:** the current remediation digest covers the proposal's steps and decisions, not the full concrete desired/applied/observed resource payloads and their live UID/resource-version preconditions. It must not be treated as an authorization to apply arbitrary manifests. Before a live execution adapter is enabled, bind the reviewed plan to exact resource contents, target cluster identity, fresh observed identities/versions and the authenticated approval. Rebuild/re-authorize stale plans and execute only through the protected mutation layer.
+**Important integration boundary:** the remediation digest binds reviewed policy content fingerprints, live identities and resource versions. The exact-step executor rechecks those values and uses Kubernetes write preconditions. It must not be treated as authorization to apply arbitrary manifests. Rebuild and re-authorize stale plans.
+
+### Durable governed reconciliation
+
+The explicit `reconcile -apply` path now commits the applied baseline only after independent live verification. For a previously reviewed and signed plan:
+
+```bash
+diamondkube reconcile -context my-cluster -file diamondkube.yaml \
+  -intent intent.yaml -mode approval-required -apply \
+  -approval approval.yaml -trusted-key approval.pub
+```
+
+The lifecycle is deliberately ordered:
+
+1. Reject an unsatisfied compiled intent or an applied record belonging to another cluster.
+2. Reserve an exclusive `diamondkube.yaml.reconcile-pending` marker and preserve the previous record in the revision store.
+3. Execute exact authorized mutations under the protected mutation Lease.
+4. Re-read live policy state and append evidence using the stable Kubernetes cluster UID.
+5. Independently re-read and capture the verified record, append a new immutable revision if necessary, and atomically replace the saved setup.
+6. Append provenance referencing the committed revision and evidence; only then remove the pending marker.
+
+Evidence and provenance are persisted by default in `diamondkube-evidence/` and `diamondkube-provenance/` alongside the setup; use a separate directory per cluster. An unchanged, freshly verified no-op does not create another revision. Its evidence records a skipped mutation, not a successful write. Policy convergence does not mean behavioral proof: use `-prove` for additional live checks.
+
+**Interrupted execution:** the pending marker remains if mutation or commit completion cannot be established. Reconciliation refuses to proceed rather than silently adopting live state on restart. Stop the previous writer and any competing writer; use `mutation-lock` and `mutation-journal` to inspect and resolve outstanding mutation evidence, then compare the saved record, revision history, evidence and provenance against the actual cluster. Archive the pending marker outside the setup directory only after an operator has established the correct baseline and reconciled the journal. Re-run a fresh observation and obtain a new approval for any remaining mutations. Do not remove the marker simply because a Lease has disappeared. Recovery is operator-mediated, not automatic rollback.
+
+Existing observation chains created with a kubeconfig context name are not silently rewritten or mixed with UID-based chains. Preserve those old chains and select a new evidence directory when needed. The local marker is cooperative exclusion for the selected setup path; the Kubernetes Lease excludes cooperating cluster writers during mutations. This is not a distributed transaction, API-server fencing, or a guarantee against simultaneous independent changes or power loss.
 
 ### First-class exceptions
 

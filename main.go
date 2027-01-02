@@ -467,7 +467,7 @@ func reconcile(args []string) int {
 	manifest := f.Bool("manifest", false, "emit a hardened observe-only controller YAML manifest offline (requires -image)")
 	image := f.String("image", "", "container image for -manifest (prefer a pinned digest)")
 	brand := f.String("brand", "", "optional brand/namespace name for -manifest")
-	applyApproved := f.Bool("apply", false, "execute exact approved steps via ExecuteApprovedSteps (requires -intent, -approval, -trusted-key)")
+	applyApproved := f.Bool("apply", false, "execute exact approved steps and commit verified baseline (requires -intent, -approval, -trusted-key)")
 	approvalFile := f.String("approval", "", "signed PlanApproval file for -apply")
 	trustedKey := f.String("trusted-key", "", "base64 Ed25519 public key file for -apply")
 	provenanceDir := f.String("provenance-dir", "", "optional append-only diamondkube-provenance directory for -apply")
@@ -577,6 +577,9 @@ func reconcile(args []string) int {
 		return 0
 	}
 
+	if err := guard.CheckReconciliationPending(o.file); err != nil {
+		return fail(err)
+	}
 	applied, err := guard.LoadRecord(o.file)
 	if err != nil && (!errors.Is(err, os.ErrNotExist) || intent == nil) {
 		return fail(err)
@@ -601,6 +604,19 @@ func reconcile(args []string) int {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
+	clusterID, err := c.ClusterID(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	if applied != nil {
+		same, err := c.Is(ctx, applied)
+		if err != nil {
+			return fail(err)
+		}
+		if !same {
+			return fail(errors.New("saved setup belongs to another cluster"))
+		}
+	}
 	var (
 		compiled *guard.CompiledIntent
 		desired  *guard.Plan
@@ -672,6 +688,9 @@ func reconcile(args []string) int {
 		return fail(err)
 	}
 	if *applyApproved {
+		if err := guard.RequireConvergableIntent(compiled); err != nil {
+			return fail(err)
+		}
 		if planMode != guard.IntentRemediationApprovalRequired && planMode != guard.IntentRemediationControlled {
 			return fail(fmt.Errorf("-apply requires -mode approval-required or controlled (got %q)", planMode))
 		}
@@ -687,7 +706,7 @@ func reconcile(args []string) int {
 		if *prove {
 			proofsFn = c.Prove
 		}
-		execRes, err := c.ExecuteApprovedSteps(ctx, guard.ExecuteStepsRequest{
+		execRes, err := c.ExecuteAndCommitApprovedSteps(ctx, o.file, guard.ExecuteStepsRequest{
 			IntentDigest:  intentDigest,
 			Desired:       desired,
 			Applied:       applied,
@@ -711,11 +730,11 @@ func reconcile(args []string) int {
 		if !*asJSON {
 			fmt.Printf("Executed=%v Verified=%v Reconciliation=%s Assurance=%s\n",
 				execRes.Executed, execRes.Verified, execRes.Evidence.Reconciliation, execRes.Evidence.VerificationLevel)
+			if execRes.Revision != nil {
+				fmt.Printf("Committed revision %d (%s)\n", execRes.Revision.Seq, execRes.Revision.Digest)
+			}
 		}
-		if execRes.PostReport != nil && execRes.PostReport.Status == guard.ThreeWayConverged && execRes.Verified {
-			return 0
-		}
-		if len(plan.Steps) == 0 {
+		if execRes.PostReport != nil && execRes.PostReport.Status == guard.ThreeWayConverged && execRes.Verified && execRes.Revision != nil {
 			return 0
 		}
 		return 1
@@ -723,7 +742,11 @@ func reconcile(args []string) int {
 
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	if *evidenceDir != "" {
-		if _, err := appendCycleEvidence(c.Context, *evidenceDir, intentDigest, report.Status, plan.Digest, posture.LowestLevel, report.At); err != nil {
+		level := posture.LowestLevel
+		if compiled != nil && guard.RequireConvergableIntent(compiled) != nil {
+			level = guard.AssuranceUnknown
+		}
+		if _, err := appendCycleEvidence(clusterID, *evidenceDir, intentDigest, intentReconciliation(report.Status, compiled), plan.Digest, level, report.At); err != nil {
 			return fail(err)
 		}
 	}
@@ -836,6 +859,9 @@ func reconcile(args []string) int {
 			fmt.Printf("\nGitOps PR branch=%s pushed=%v digest=%s link=%s\n", pushedPR.Branch, pushedPR.Pushed, pushedPR.Digest, pushedPR.Link)
 		}
 	}
+	if compiled != nil && guard.RequireConvergableIntent(compiled) != nil && report.Status != guard.ThreeWayUnknownState {
+		return 1
+	}
 	switch report.Status {
 	case guard.ThreeWayConverged:
 		if compliance != nil && (compliance.Counts[guard.CompliancePartial] > 0 || compliance.Counts[guard.ComplianceNotEvaluated] > 0) {
@@ -847,6 +873,15 @@ func reconcile(args []string) int {
 	default:
 		return 1
 	}
+}
+
+// intentReconciliation distinguishes policy equality from satisfaction of the
+// declared security intent. A required capability gap is never converged evidence.
+func intentReconciliation(status string, compiled *guard.CompiledIntent) string {
+	if status == guard.ThreeWayConverged && compiled != nil && guard.RequireConvergableIntent(compiled) != nil {
+		return guard.ThreeWayUnknownState
+	}
+	return status
 }
 
 // appendCycleEvidence seals and appends one read-only reconciliation cycle bundle,
@@ -901,6 +936,10 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
 func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect, watchEvents bool) error {
+	clusterID, err := c.ClusterID(ctx)
+	if err != nil {
+		return err
+	}
 	var (
 		lastReport *guard.ThreeWayReport
 		lastGaps   []guard.IntentGap
@@ -912,12 +951,15 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 		defer func() { _ = elector.Release(context.Background()) }()
 	}
 	ctrl, err := guard.NewController(guard.ControllerConfig{
-		Cluster:  c.Context,
+		Cluster:  clusterID,
 		Mode:     guard.IntentRemediationObserve,
 		Interval: every,
 	}, guard.ControllerHooks{
 		Gaps: func() []guard.IntentGap { return lastGaps },
 		Observe: func(octx context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
+			if err := guard.CheckReconciliationPending(recordPath); err != nil {
+				return nil, nil, nil, err
+			}
 			if elector != nil {
 				ok, err := elector.TryAcquireOrRenew(octx)
 				if err != nil {
@@ -936,6 +978,15 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 			}
 			if errors.Is(err, os.ErrNotExist) {
 				applied = nil
+			}
+			if applied != nil {
+				same, err := c.Is(octx, applied)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if !same {
+					return nil, nil, nil, errors.New("saved setup belongs to another cluster")
+				}
 			}
 			var desired *guard.Plan
 			if intent != nil {
@@ -987,7 +1038,11 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 				s.At.Format(time.RFC3339), s.Cycle, s.Stage, s.Reconciliation, s.Converged, s.Err)
 			if evidenceDir != "" && s.Err == "" && lastReport != nil {
 				posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: lastReport}), s.At)
-				if _, err := appendCycleEvidence(c.Context, evidenceDir, intentDigest, s.Reconciliation, s.PlanDigest, posture.LowestLevel, s.At); err != nil {
+				status, level := s.Reconciliation, posture.LowestLevel
+				if len(s.Gaps) > 0 {
+					status, level = intentReconciliation(status, &guard.CompiledIntent{Gaps: s.Gaps}), guard.AssuranceUnknown
+				}
+				if _, err := appendCycleEvidence(clusterID, evidenceDir, intentDigest, status, s.PlanDigest, level, s.At); err != nil {
 					fmt.Fprintln(os.Stderr, "diamondkube reconcile: append evidence:", err)
 				}
 			}
@@ -1706,7 +1761,7 @@ func clusters(args []string) int {
 		if rep.Unreachable > 0 {
 			return 2
 		}
-		if rep.Drifted > 0 {
+		if rep.Drifted > 0 || rep.Converged < rep.Reachable {
 			return 1
 		}
 		return 0

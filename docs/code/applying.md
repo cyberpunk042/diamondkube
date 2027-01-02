@@ -45,6 +45,10 @@ The hard part is the time in between. Rules arrive one by one, and each works at
 
 Bridges `AuthorizeRemediation()`, `WithMutationOperation()`, mandatory live precondition checks (`Precheck` / `VerifyPlanPreconditions()` on non-empty plans), post-execution verification, `SealEvidence()`, and optional `ProvenanceDir` persistence into one fail-closed call (`ExecuteApprovedPlan()`). Independently verifies the plan digest from its current contents and snapshots steps before authorization, refuses unauthorized plans before acquiring a Lease, re-checks bound policy digests and live `UID`/`ResourceVersion` preconditions under the Lease before running `Apply`, forbids direct execution on GitOps-owned or review-only steps, never claims `operational` assurance without post-execution verification (`Verified`), records the active mutation's `JournalRef()` (`holder/leaseUID`), and always returns a sealed, tamper-evident `EvidenceBundle`. When `EvidenceDir` or `ProvenanceDir` is set, it validates and auto-chains before mutating and appends sealed records afterward.
 
+### reconcile_commit.go
+
+[`internal/guard/reconcile_commit.go`](../../internal/guard/reconcile_commit.go) composes the constrained executor with the applied-state record and immutable revision chain. A local exclusive pending marker survives an interrupted commit; only verified policy convergence, saved state and persisted evidence/provenance clear it. Recovery is operator-mediated.
+
 ### execute_steps.go
 
 [`internal/guard/execute_steps.go`](../../internal/guard/execute_steps.go)
