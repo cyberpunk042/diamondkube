@@ -47,4 +47,19 @@ func TestRenderControllerManifest(t *testing.T) {
 			t.Errorf("observe-only manifest must not grant write verb %q:\n%s", verb, doc)
 		}
 	}
+
+	// Leader election adds a namespace-scoped Role for leases without touching the ClusterRole.
+	leDoc, err := RenderControllerManifest(ControllerManifestConfig{
+		Image:                "ghcr.io/cyberpunk042/diamondkube:v0.1.0",
+		Brand:                "acme",
+		EnableLeaderElection: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"- -leader-elect", "kind: Role\n", "kind: RoleBinding\n", "name: acme-reconciler-leader", "coordination.k8s.io"} {
+		if !strings.Contains(leDoc, want) {
+			t.Errorf("leader-election manifest missing %q:\n%s", want, leDoc)
+		}
+	}
 }

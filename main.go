@@ -455,6 +455,8 @@ func reconcile(args []string) int {
 	validateOnly := f.Bool("validate", false, "validate and normalize -intent offline without connecting to a cluster")
 	mode := f.String("mode", "", "remediation mode: observe, recommend, approval-required or controlled (default: intent mode or observe)")
 	every := f.Duration("every", 0, "optional observe-only loop interval, such as 5m (0 runs once)")
+	stateFile := f.String("state-file", "", "optional durable ControllerState JSON file for -every")
+	leaderElect := f.Bool("leader-elect", false, "coordinate single-active replicas via a namespace Lease during -every")
 	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
 	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
 	showProviders := f.Bool("providers", false, "include standardized per-provider status in the output")
@@ -519,8 +521,8 @@ func reconcile(args []string) int {
 	if *every < 0 {
 		return fail(errors.New("-every must be positive"))
 	}
-	if *healthListen != "" && *every == 0 {
-		return fail(errors.New("-health-listen requires -every"))
+	if (*healthListen != "" || *stateFile != "" || *leaderElect) && *every == 0 {
+		return fail(errors.New("-health-listen, -state-file and -leader-elect require -every"))
 	}
 	if *evidenceDir != "" && *intentPath == "" {
 		return fail(errors.New("-evidence-dir requires -intent"))
@@ -577,7 +579,7 @@ func reconcile(args []string) int {
 	defer stop()
 
 	if *every > 0 {
-		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen); err != nil && !errors.Is(err, context.Canceled) {
+		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen, *stateFile, *leaderElect); err != nil && !errors.Is(err, context.Canceled) {
 			return fail(err)
 		}
 		return 0
@@ -861,11 +863,17 @@ func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
 }
 
 // runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
-func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen string) error {
+func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen, stateFile string, leaderElect bool) error {
 	var (
 		lastReport *guard.ThreeWayReport
 		lastGaps   []guard.IntentGap
+		ctrl       *guard.Controller
+		elector    *guard.LeaderElector
 	)
+	if leaderElect {
+		elector = c.NewLeaderElector("", "", 0)
+		defer func() { _ = elector.Release(context.Background()) }()
+	}
 	ctrl, err := guard.NewController(guard.ControllerConfig{
 		Cluster:  c.Context,
 		Mode:     guard.IntentRemediationObserve,
@@ -873,6 +881,15 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 	}, guard.ControllerHooks{
 		Gaps: func() []guard.IntentGap { return lastGaps },
 		Observe: func(octx context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
+			if elector != nil {
+				ok, err := elector.TryAcquireOrRenew(octx)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if !ok {
+					return nil, nil, nil, errors.New("standing by: another replica holds the reconciler leader lease")
+				}
+			}
 			lastGaps = nil
 			octx, cancel := context.WithTimeout(octx, 2*time.Minute)
 			defer cancel()
@@ -937,10 +954,28 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 					fmt.Fprintln(os.Stderr, "diamondkube reconcile: append evidence:", err)
 				}
 			}
+			if stateFile != "" {
+				if snap, sErr := ctrl.Snapshot(); sErr != nil {
+					fmt.Fprintln(os.Stderr, "diamondkube reconcile: snapshot state:", sErr)
+				} else if err := guard.SaveControllerState(stateFile, snap); err != nil {
+					fmt.Fprintln(os.Stderr, "diamondkube reconcile: save state:", err)
+				}
+			}
 		},
 	})
 	if err != nil {
 		return err
+	}
+	if stateFile != "" {
+		prev, err := guard.LoadControllerState(stateFile)
+		if err != nil {
+			return fmt.Errorf("load controller state: %w", err)
+		}
+		if prev != nil {
+			if err := ctrl.RestoreState(prev); err != nil {
+				return fmt.Errorf("restore controller state: %w", err)
+			}
+		}
 	}
 	if healthListen != "" {
 		if host, _, err := net.SplitHostPort(healthListen); err != nil || !loopbackHost(host) {

@@ -300,7 +300,19 @@ Runs the optional persistent control loop (`Observe → Evaluate → Plan → Au
 
 [`internal/guard/controller_manifest.go`](../../internal/guard/controller_manifest.go)
 
-Generates a hardened, least-privilege, read-only multi-document Kubernetes manifest (`Namespace`, `ServiceAccount`, `ClusterRole` with `get`/`list` only, `ClusterRoleBinding`, `Deployment`) for `diamondkube reconcile -every` via `RenderControllerManifest()`.
+Generates a hardened, least-privilege, read-only multi-document Kubernetes manifest (`Namespace`, `ServiceAccount`, read-only `ClusterRole` with `get`/`list` only, `ClusterRoleBinding`, `Deployment`) for `diamondkube reconcile -every` via `RenderControllerManifest()`. When `EnableLeaderElection` is set, it adds a namespace-scoped `Role` and `RoleBinding` for `leases` (never granting cluster-wide Lease access or access to `kube-system/diamondkube-mutation`).
+
+### controller_state.go
+
+[`internal/guard/controller_state.go`](../../internal/guard/controller_state.go)
+
+Persists bounded, digest-verified `ControllerState` (cycle count, latest status, and up to 50 recent cycles) across restarts via `Snapshot()`, `RestoreState()`, `SaveControllerState()`, and `LoadControllerState()`.
+
+### controller_leader.go
+
+[`internal/guard/controller_leader.go`](../../internal/guard/controller_leader.go)
+
+Coordinates single-active observe-only reconciler replicas using a time-bounded `coordination.k8s.io/v1` `Lease` (`diamondkube-reconciler-leader`, separate from `diamondkube-mutation`). `TryAcquireOrRenew()` acquires absent/expired leases or renews owned ones; `Release()` checks exact `UID`/`ResourceVersion` preconditions.
 
 ### watch.go
 
