@@ -619,3 +619,19 @@ func TestMutationJournalFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestIntentReconciliationCapabilityGap(t *testing.T) {
+	for _, tc := range []struct {
+		compiled *guard.CompiledIntent
+		want     string
+	}{
+		{nil, guard.ThreeWayConverged},
+		{&guard.CompiledIntent{Convergable: true}, guard.ThreeWayConverged},
+		{&guard.CompiledIntent{Gaps: []guard.IntentGap{{Domain: "identity"}}}, guard.ThreeWayUnknownState},
+		{&guard.CompiledIntent{Convergable: true, Gaps: []guard.IntentGap{{Domain: "identity"}}}, guard.ThreeWayUnknownState},
+	} {
+		if got := intentReconciliation(guard.ThreeWayConverged, tc.compiled); got != tc.want {
+			t.Errorf("compiled=%+v: got %s want %s", tc.compiled, got, tc.want)
+		}
+	}
+}

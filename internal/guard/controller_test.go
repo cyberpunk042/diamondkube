@@ -220,3 +220,29 @@ func TestReconcileRecordShortcut(t *testing.T) {
 		t.Fatal("expected nil record rejection")
 	}
 }
+
+func TestControllerCapabilityGapBlocksExecution(t *testing.T) {
+	policy := threeWayNP(policyPrefix+"gap", nil, nil)
+	desired := &Plan{policies: []*unstructured.Unstructured{policy}}
+	ctrl, err := NewController(ControllerConfig{Cluster: "cluster", Mode: IntentRemediationControlled}, ControllerHooks{
+		Observe: func(context.Context) (*Plan, *Record, map[string]ObservedPolicy, error) {
+			return desired, nil, map[string]ObservedPolicy{key(policy): {Key: key(policy), Exists: false}}, nil
+		},
+		Gaps: func() []IntentGap { return []IntentGap{{Domain: "identity", Reason: "no service mesh"}} },
+		Approval: func(*RemediationPlan) *PlanApproval {
+			t.Fatal("approval requested despite capability gap")
+			return nil
+		},
+		Execute: func(context.Context, *RemediationPlan, *AuthorizationResult) error {
+			t.Fatal("mutation attempted despite capability gap")
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := ctrl.RunOnce(t.Context())
+	if status.Decision != DecisionStop || status.Authorized || status.Executed || status.Converged {
+		t.Fatalf("capability gap not fail-closed: %+v", status)
+	}
+}

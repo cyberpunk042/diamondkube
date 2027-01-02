@@ -83,7 +83,7 @@
 //
 // Turning them on and trying them:
 //
-//   - apply.go, execute.go, execute_steps.go: Apply, Restore, the passage, unsafe pods, approved-plan execution with sealed evidence, and the zero-callback exact-step executor
+//   - apply.go, execute.go, execute_steps.go, reconcile_commit.go: Apply, Restore, the passage, unsafe pods, approved-plan execution with sealed evidence, and the zero-callback exact-step executor and verified saved-baseline commit
 //   - mutation_lease.go: the cluster-wide mutation Lease and protected mutation lifecycle
 //   - mutation_journal.go: immutable mutation intent and outcome storage
 //   - mutation_checkpoint.go: durable before-state policy fingerprints and list identities

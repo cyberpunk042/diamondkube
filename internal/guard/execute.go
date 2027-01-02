@@ -26,6 +26,7 @@ type ExecuteRequest struct {
 	Apply            func(context.Context, *Mutation) error
 	Verify           func(context.Context) (*ThreeWayReport, *EffectivePosture, error)
 	Now              func() time.Time
+	commitRecord     func(context.Context) (*RevisionSummary, error)
 }
 
 // VerifyPlanPreconditions confirms a fresh ThreeWayReport still matches every bound
@@ -82,6 +83,7 @@ type ExecuteResult struct {
 	Evidence      *EvidenceBundle      `json:"evidence"`
 	EvidenceEntry *EvidenceEntry       `json:"evidenceEntry,omitempty"`
 	Provenance    *ProvenanceRecord    `json:"provenance,omitempty"`
+	Revision      *RevisionSummary     `json:"revision,omitempty"`
 }
 
 // ExecuteApprovedPlan verifies plan integrity, gates req.Apply behind AuthorizeRemediation,
@@ -183,12 +185,22 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			}
 			result.EvidenceEntry = entry
 		}
+		if req.commitRecord != nil && result.Verified && reconciliation == ThreeWayConverged {
+			rev, err := req.commitRecord(ctx)
+			if err != nil {
+				return fmt.Errorf("commit verified baseline: %w", err)
+			}
+			result.Revision = rev
+		}
 		if req.ProvenanceDir != "" {
 			prov, pErr := ProvenanceFromExecution(req.IntentDigest, req.Compiled, req.Approval, result)
 			if pErr != nil {
 				return pErr
 			}
 			prov.RecordDigest = req.RecordDigest
+			if result.Revision != nil {
+				prov.RecordDigest = result.Revision.Digest
+			}
 			sealedProv, aErr := AppendProvenance(req.ProvenanceDir, prov)
 			if aErr != nil {
 				return aErr
@@ -209,10 +221,23 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 		return result, fmt.Errorf("remediation not authorized: %s", auth.Reason)
 	}
 	if len(approvedPlan.Steps) == 0 {
-		if sErr := seal(ThreeWayConverged, "skipped", AssuranceConfigured); sErr != nil {
-			return result, sErr
+		recon, level := ThreeWayConverged, AssuranceConfigured
+		var verifyErr error
+		if req.Verify != nil {
+			recon, level = ThreeWayUnknownState, AssuranceUnknown
+			result.PostReport, result.Posture, verifyErr = req.Verify(ctx)
+			if verifyErr == nil && result.PostReport != nil {
+				result.Verified = true
+				recon = result.PostReport.Status
+				if result.Posture != nil {
+					level = result.Posture.LowestLevel
+				}
+			}
 		}
-		return result, nil
+		if sErr := seal(recon, "skipped", level); sErr != nil {
+			return result, errors.Join(verifyErr, sErr)
+		}
+		return result, verifyErr
 	}
 	if req.Precheck == nil {
 		return result, errors.New("execution of a non-empty plan requires a live Precheck hook")
