@@ -77,6 +77,18 @@ Plans progressive fleet rollouts across `dev → staging → canary → producti
 
 Persists digest-verified `RolloutState` records across invocations via `NewRolloutState()`, `UpdateRolloutTarget()`, `SaveRolloutState()`, and `LoadRolloutState()`, recomputing stage gates on every update and preventing silent recovery from failed targets.
 
+### rollout_coordinator.go
+
+[`internal/guard/rollout_coordinator.go`](../../internal/guard/rollout_coordinator.go)
+
+Runs crash-safe, stage-gated fleet rollout passes via `CoordinateRollout()`. Executes only ready targets in the current unblocked stage (optionally capped by `MaxReady` or previewed with `DryRun`), persists `RolloutState` after every cluster attempt, halts immediately on the first failure for per-cluster failure isolation, and refuses to promote past unverified successes.
+
+### fleet_posture.go
+
+[`internal/guard/fleet_posture.go`](../../internal/guard/fleet_posture.go)
+
+Aggregates read-only per-cluster reconciliation state, effective assurance tiers, weakest clusters, and cross-cluster compliance-supporting evidence via `AggregateFleetPosture()` and `CollectFleetPosture()` (reusing bounded concurrency and the orphan semaphore from `fleet.go`). Exposed via `diamondkube clusters -posture`.
+
 ### evidence.go
 
 [`internal/guard/evidence.go`](../../internal/guard/evidence.go)
@@ -94,6 +106,12 @@ Verifies ordered chains of `EvidenceBundle` records and stores them in an append
 [`internal/guard/evidence_anchor.go`](../../internal/guard/evidence_anchor.go)
 
 Signs an evidence chain's cluster, length, head digest, and timestamp with Ed25519 (`AnchorEvidenceChain()` / `VerifyChain()`), detecting truncation or full chain replacement. Reuses `matchTrustedEd25519()`, `writeExclusiveJSON()`, and `readBoundedFile()` from `approval.go`.
+
+### audit_report.go
+
+[`internal/guard/audit_report.go`](../../internal/guard/audit_report.go)
+
+Builds a deterministic, chronological `AuditReport` (`BuildAuditReport()`, `Text()`, `Markdown()`) uniting saved-setup revisions, evidence chain integrity, provenance chain integrity, rollout state, and compliance-supporting evidence with an explicit non-certification disclaimer. Exposed via `diamondkube govern -audit-report` and read-only MCP tool `diamondkube_build_audit_report`.
 
 ### compliance.go
 

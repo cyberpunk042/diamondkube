@@ -1082,6 +1082,9 @@ func govern(args []string) int {
 	signKey := f.String("sign-key", "", "file containing a base64 Ed25519 private key for signing approvals or anchors")
 	outPath := f.String("out", "", "output file path for -create-approval or -anchor-evidence (never overwrites)")
 	trustedKey := f.String("trusted-key", "", "optional file containing a base64 Ed25519 public key for -verify-approval or -anchor")
+	auditReport := f.Bool("audit-report", false, "build a chronological AuditReport from local stores (combines -evidence, -provenance, -rollout-state, -compliance, -revisions-file)")
+	revisionsFile := f.String("revisions-file", "", "optional saved setup file whose sibling diamondkube-revisions store is included in -audit-report")
+	asMarkdown := f.Bool("markdown", false, "write Markdown output (for -audit-report)")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
@@ -1093,14 +1096,27 @@ func govern(args []string) int {
 	if f.NArg() > 0 {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
+	if *asMarkdown && !*auditReport {
+		return fail(errors.New("-markdown requires -audit-report"))
+	}
+	if *revisionsFile != "" && !*auditReport {
+		return fail(errors.New("-revisions-file requires -audit-report"))
+	}
 	modes := 0
 	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
 		if s != "" {
 			modes++
 		}
 	}
-	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval or -anchor-evidence"))
+	if *auditReport {
+		if modes > 0 && (*inherit != "" || *exceptions != "" || *proposal != "" || *rollout != "" || *verifyApproval != "" || *keygenDir != "" || *createApproval != "" || *anchorEvidence != "") {
+			return fail(errors.New("-audit-report only combines with -evidence, -provenance, -rollout-state, -compliance, -posture, -revisions-file and -cluster"))
+		}
+		if *asJSON && *asMarkdown {
+			return fail(errors.New("use either -json or -markdown, not both"))
+		}
+	} else if modes != 1 {
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval, -anchor-evidence or -audit-report"))
 	}
 	loadTrustedKey := loadEd25519PublicKey
 	loadPrivateKey := func(path string) (ed25519.PrivateKey, error) {
@@ -1128,6 +1144,88 @@ func govern(args []string) int {
 		e.SetIndent("", "  ")
 		if err := e.Encode(v); err != nil {
 			return fail(err)
+		}
+		return 0
+	}
+
+	if *auditReport {
+		ai := guard.AuditReportInput{Cluster: *clusterID}
+		if *revisionsFile != "" {
+			revs, err := guard.ListRevisions(guard.RevisionsNextTo(*revisionsFile))
+			if err != nil {
+				return fail(err)
+			}
+			ai.Revisions = revs
+		}
+		if *evidence != "" {
+			chain, err := guard.LoadEvidenceChain(*evidence)
+			if err != nil {
+				ai.EvidenceErr = err.Error()
+			} else {
+				ai.Evidence = chain
+			}
+		}
+		if *provenance != "" {
+			chain, err := guard.LoadProvenanceChain(*provenance)
+			if err != nil {
+				ai.ProvenanceErr = err.Error()
+			} else {
+				ai.Provenance = chain
+			}
+		}
+		if *rolloutState != "" {
+			rs, err := guard.LoadRolloutState(*rolloutState)
+			if err != nil {
+				return fail(err)
+			}
+			ai.Rollout = rs
+			ai.IntentDigest = rs.IntentDigest
+		}
+		if *compliance != "" {
+			var pack *guard.CompliancePack
+			if *compliance == "baseline" {
+				pack = guard.BaselineCompliancePack()
+			} else {
+				pb, err := os.ReadFile(*compliance)
+				if err != nil {
+					return fail(err)
+				}
+				if pack, err = guard.ParseCompliancePack(pb); err != nil {
+					return fail(err)
+				}
+			}
+			var posture *guard.EffectivePosture
+			if *postureFile != "" {
+				jb, err := os.ReadFile(*postureFile)
+				if err != nil {
+					return fail(err)
+				}
+				posture = &guard.EffectivePosture{}
+				if err := json.Unmarshal(jb, posture); err != nil {
+					return fail(err)
+				}
+			}
+			var err error
+			if ai.Compliance, err = guard.EvaluateCompliancePack(pack, posture); err != nil {
+				return fail(err)
+			}
+		}
+		rep, err := guard.BuildAuditReport(ai)
+		if err != nil {
+			return fail(err)
+		}
+		switch {
+		case *asJSON:
+			if code := writeJSON(rep); code != 0 {
+				return code
+			}
+		case *asMarkdown:
+			fmt.Print(rep.Markdown())
+		default:
+			fmt.Print(rep.Text())
+		}
+		if !rep.EvidenceValid || !rep.ProvenanceValid {
+			return 1
 		}
 		return 0
 	}
@@ -1530,6 +1628,9 @@ func clusters(args []string) int {
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig file (default: the usual kubectl rules)")
 	f.StringVar(&o.file, "file", "diamondkube.yaml", "the file with your saved setup")
 	least := f.String("least", "", "fail if a cluster is below this level: baseline, intermediary or zero-trust")
+	showPosture := f.Bool("posture", false, "collect read-only fleet reconciliation posture and optional cross-cluster compliance evidence")
+	intentPath := f.String("intent", "", "optional SecurityIntent YAML/JSON file for -posture")
+	complianceFlag := f.String("compliance", "", "optional CompliancePack YAML/JSON file (or 'baseline') for -posture")
 	asJSON := f.Bool("json", false, "write JSON")
 	f.Usage = func() {
 		fmt.Fprint(f.Output(), "Usage:\n  diamondkube clusters [options] [CONTEXT...]\n\nWithout names, it reads every cluster in your kubeconfig.\n\nOptions:\n")
@@ -1539,6 +1640,9 @@ func clusters(args []string) int {
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube clusters:", err)
 		return 2
+	}
+	if (*intentPath != "" || *complianceFlag != "") && !*showPosture {
+		return fail(errors.New("-intent and -compliance require -posture"))
 	}
 	level, ok := guard.LevelOf(*least)
 	if *least != "" && !ok {
@@ -1563,6 +1667,50 @@ func clusters(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *showPosture {
+		var intent *guard.SecurityIntent
+		if *intentPath != "" {
+			b, err := os.ReadFile(*intentPath)
+			if err != nil {
+				return fail(err)
+			}
+			if intent, err = guard.ParseSecurityIntent(b); err != nil {
+				return fail(err)
+			}
+		}
+		var pack *guard.CompliancePack
+		if *complianceFlag == "baseline" {
+			pack = guard.BaselineCompliancePack()
+		} else if *complianceFlag != "" {
+			pb, err := os.ReadFile(*complianceFlag)
+			if err != nil {
+				return fail(err)
+			}
+			if pack, err = guard.ParseCompliancePack(pb); err != nil {
+				return fail(err)
+			}
+		}
+		rep, err := guard.CollectFleetPosture(ctx, o.kubeconfig, names, intent, setup, pack, time.Now())
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			e := json.NewEncoder(os.Stdout)
+			e.SetIndent("", "  ")
+			if err := e.Encode(rep); err != nil {
+				return fail(err)
+			}
+		} else {
+			fmt.Print(rep.Text())
+		}
+		if rep.Unreachable > 0 {
+			return 2
+		}
+		if rep.Drifted > 0 {
+			return 1
+		}
+		return 0
+	}
 	l := guard.Fleet(ctx, o.kubeconfig, names, setup)
 	if *asJSON {
 		e := json.NewEncoder(os.Stdout)

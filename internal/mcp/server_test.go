@@ -25,6 +25,7 @@ func TestMCPReadOnlyServer(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"diamondkube_validate_intent","arguments":{"yaml":"apiVersion: diamondkube.io/v1alpha1\nkind: SecurityIntent\nmetadata:\n  name: prod\nspec:\n  protection:\n    admission: strict\n"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"diamondkube_apply","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"diamondkube_evaluate_compliance","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"diamondkube_build_audit_report","arguments":{"cluster":"prod-1"}}}`,
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -32,8 +33,8 @@ func TestMCPReadOnlyServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 5 {
-		t.Fatalf("expected 5 responses (notification produces none), got %d:\n%s", len(lines), out.String())
+	if len(lines) != 6 {
+		t.Fatalf("expected 6 responses (notification produces none), got %d:\n%s", len(lines), out.String())
 	}
 	var resps []response
 	for _, l := range lines {
@@ -57,5 +58,8 @@ func TestMCPReadOnlyServer(t *testing.T) {
 	}
 	if !strings.Contains(lines[4], "not a certification") {
 		t.Errorf("compliance response missing disclaimer: %s", lines[4])
+	}
+	if !strings.Contains(lines[5], "prod-1") || !strings.Contains(lines[5], "not a certification") {
+		t.Errorf("audit_report response missing cluster or disclaimer: %s", lines[5])
 	}
 }
