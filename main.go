@@ -1144,6 +1144,9 @@ func govern(args []string) int {
 	compliance := f.String("compliance", "", "CompliancePack YAML/JSON file to evaluate (or 'baseline')")
 	postureFile := f.String("posture", "", "optional EffectivePosture JSON file for -compliance")
 	verifyApproval := f.String("verify-approval", "", "PlanApproval YAML/JSON file to verify offline")
+	extraApprovals := f.String("extra-approvals", "", "optional comma-separated additional PlanApproval files for -quorum verification")
+	quorum := f.Int("quorum", 0, "optional minimum distinct valid approvals required with -verify-approval and -plan")
+	planFile := f.String("plan", "", "optional RemediationPlan JSON/YAML file for quorum verification with -verify-approval")
 	keygenDir := f.String("keygen", "", "write a new Ed25519 key pair (approval.key and approval.pub) exclusively into DIR")
 	createApproval := f.String("create-approval", "", "RemediationPlan JSON/YAML file to turn into a PlanApproval (requires -cluster, -approver, -out)")
 	anchorEvidence := f.String("anchor-evidence", "", "diamondkube-evidence directory to sign into an EvidenceAnchor (requires -sign-key, -out)")
@@ -1175,6 +1178,12 @@ func govern(args []string) int {
 	}
 	if *revisionsFile != "" && !*auditReport {
 		return fail(errors.New("-revisions-file requires -audit-report"))
+	}
+	if (*extraApprovals != "" || *quorum > 0 || *planFile != "") && *verifyApproval == "" {
+		return fail(errors.New("-extra-approvals, -quorum and -plan require -verify-approval"))
+	}
+	if *quorum < 0 {
+		return fail(errors.New("-quorum must be non-negative"))
 	}
 	modes := 0
 	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
@@ -1640,11 +1649,62 @@ func govern(args []string) int {
 			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
 			return 1
 		}
+		var keys []ed25519.PublicKey
 		if *trustedKey != "" {
-			keys, err := loadTrustedKey(*trustedKey)
+			for _, p := range strings.Split(*trustedKey, ",") {
+				k, err := loadTrustedKey(strings.TrimSpace(p))
+				if err != nil {
+					return fail(err)
+				}
+				keys = append(keys, k...)
+			}
+		}
+		if *quorum > 0 || *extraApprovals != "" || *planFile != "" {
+			if *planFile == "" || *clusterID == "" {
+				return fail(errors.New("quorum verification requires -plan and -cluster"))
+			}
+			pb, err := os.ReadFile(*planFile)
 			if err != nil {
 				return fail(err)
 			}
+			remPlan, err := guard.ParseRemediationPlan(pb)
+			if err != nil {
+				return fail(err)
+			}
+			all := []*guard.PlanApproval{appr}
+			if *extraApprovals != "" {
+				for _, p := range strings.Split(*extraApprovals, ",") {
+					ex, err := guard.LoadPlanApproval(strings.TrimSpace(p))
+					if err != nil {
+						fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+						return 1
+					}
+					all = append(all, ex)
+				}
+			}
+			pol := guard.AuthorizationPolicy{
+				MinApprovers:     max(1, *quorum),
+				RequireSignature: len(keys) > 0,
+				TrustedApprovers: keys,
+			}
+			auth, err := guard.AuthorizeRemediationWithQuorum(remPlan, *clusterID, all, time.Now(), pol)
+			if err != nil {
+				return fail(err)
+			}
+			if *asJSON {
+				if code := writeJSON(auth); code != 0 {
+					return code
+				}
+			} else {
+				fmt.Printf("Quorum allowed=%v decision=%s approvers=%v reason=%s\n",
+					auth.Allowed, auth.Decision, auth.Approvers, auth.Reason)
+			}
+			if !auth.Allowed {
+				return 1
+			}
+			return 0
+		}
+		if len(keys) > 0 {
 			if err := appr.VerifySignature(keys); err != nil {
 				fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
 				return 1

@@ -440,6 +440,23 @@ func TestGovernCLI(t *testing.T) {
 	if got := govern([]string{"-verify-approval", cliAppr, "-trusted-key", pubFile}); got != 0 {
 		t.Fatalf("verify CLI-signed approval: got %d, want 0", got)
 	}
+	// Quorum 2-of-2 with second independent key pair passes; duplicate key fails.
+	keyDir2 := filepath.Join(dir, "keys2")
+	if got := govern([]string{"-keygen", keyDir2}); got != 0 {
+		t.Fatalf("keygen2: got %d, want 0", got)
+	}
+	cliAppr2 := filepath.Join(dir, "cli-approval-2.json")
+	privFile2 := filepath.Join(keyDir2, "approval.key")
+	pubFile2 := filepath.Join(keyDir2, "approval.pub")
+	if got := govern([]string{"-create-approval", planFile, "-cluster", "prod-uid", "-approver", "bob", "-namespaces", "shop", "-sign-key", privFile2, "-out", cliAppr2}); got != 0 {
+		t.Fatalf("create-approval2: got %d, want 0", got)
+	}
+	if got := govern([]string{"-verify-approval", cliAppr, "-extra-approvals", cliAppr2, "-plan", planFile, "-cluster", "prod-uid", "-quorum", "2", "-trusted-key", pubFile + "," + pubFile2}); got != 0 {
+		t.Fatalf("verify 2-of-2 quorum: got %d, want 0", got)
+	}
+	if got := govern([]string{"-verify-approval", cliAppr, "-extra-approvals", cliAppr, "-plan", planFile, "-cluster", "prod-uid", "-quorum", "2", "-trusted-key", pubFile}); got != 1 {
+		t.Fatalf("duplicate approval must fail 2-of-2 quorum: got %d, want 1", got)
+	}
 	cliAnchor := filepath.Join(dir, "cli-anchor.json")
 	if got := govern([]string{"-anchor-evidence", evDir, "-sign-key", privFile, "-out", cliAnchor}); got != 0 {
 		t.Fatalf("anchor-evidence: got %d, want 0", got)

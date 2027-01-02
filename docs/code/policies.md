@@ -45,7 +45,13 @@ Turns a `ThreeWayReport` into a deterministic, digest-bound `RemediationPlan` wi
 
 [`internal/guard/approval.go`](../../internal/guard/approval.go)
 
-Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. Supports detached Ed25519 signatures (`Sign()` / `VerifySignature()`), strict YAML/JSON file persistence (`ParsePlanApproval()`, `SavePlanApproval()`, `LoadPlanApproval()` via `os.Root` without overwriting), and optional `RequireSignature`/`TrustedApprovers` enforcement in `AuthorizeRemediation()`, which fails closed on `stop` decisions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
+Binds an immutable `PlanApproval` to an exact `RemediationPlan.Digest`, target cluster identity, optional namespace scope, expiration window, and approver identity. Supports detached Ed25519 signatures (`Sign()` / `VerifySignature()`), strict YAML/JSON file persistence (`ParsePlanApproval()`, `SavePlanApproval()`, `LoadPlanApproval()` via `os.Root` without overwriting), and optional `RequireSignature`/`TrustedApprovers`, `MinApprovers`, and `RequireValidExceptions` enforcement in `AuthorizeRemediation()`, which fails closed on `stop` decisions, unusable managed exceptions, missing/expired/tampered approvals, scope mismatches, missing elevated approval for critical changes, unauthorized approvers, and separation-of-duties violations.
+
+### approval_quorum.go
+
+[`internal/guard/approval_quorum.go`](../../internal/guard/approval_quorum.go)
+
+Enforces M-of-N distinct-approver quorum authorization via `AuthorizeRemediationWithQuorum()`. Every approval must independently satisfy `AuthorizeRemediation()`, and duplicate approver identities or duplicate Ed25519 signing keys never count twice. Exposed offline via `diamondkube govern -verify-approval -extra-approvals -plan -cluster -quorum`.
 
 ### security_exception.go
 

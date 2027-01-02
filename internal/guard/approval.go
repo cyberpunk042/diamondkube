@@ -43,22 +43,29 @@ type PlanApproval struct {
 	Signature  string    `json:"signature,omitempty"`
 }
 
-// AuthorizationPolicy configures optional allowlists, separation-of-duties and Ed25519 signature checks.
+// AuthorizationPolicy configures optional allowlists, separation-of-duties, quorum,
+// managed exception enforcement, and Ed25519 signature checks.
 type AuthorizationPolicy struct {
-	AuthorizedApprovers []string            `json:"authorizedApprovers,omitempty"`
-	Executor            string              `json:"executor,omitempty"`
-	RequireSeparation   bool                `json:"requireSeparation,omitempty"`
-	RequireSignature    bool                `json:"requireSignature,omitempty"`
-	TrustedApprovers    []ed25519.PublicKey `json:"-"`
+	AuthorizedApprovers    []string             `json:"authorizedApprovers,omitempty"`
+	Executor               string               `json:"executor,omitempty"`
+	RequireSeparation      bool                 `json:"requireSeparation,omitempty"`
+	RequireSignature       bool                 `json:"requireSignature,omitempty"`
+	MinApprovers           int                  `json:"minApprovers,omitempty"`
+	Exceptions             []*SecurityException `json:"exceptions,omitempty"`
+	RequireValidExceptions bool                 `json:"requireValidExceptions,omitempty"`
+	TrustedApprovers       []ed25519.PublicKey  `json:"-"`
 }
 
 // AuthorizationResult records the deterministic allow/deny outcome for executing a RemediationPlan.
 type AuthorizationResult struct {
-	Allowed        bool   `json:"allowed"`
-	Decision       string `json:"decision"`
-	PlanDigest     string `json:"planDigest"`
-	ApprovalDigest string `json:"approvalDigest,omitempty"`
-	Reason         string `json:"reason"`
+	Allowed         bool                  `json:"allowed"`
+	Decision        string                `json:"decision"`
+	PlanDigest      string                `json:"planDigest"`
+	ApprovalDigest  string                `json:"approvalDigest,omitempty"`
+	ApprovalDigests []string              `json:"approvalDigests,omitempty"`
+	Approvers       []string              `json:"approvers,omitempty"`
+	Exceptions      []ExceptionEvaluation `json:"exceptions,omitempty"`
+	Reason          string                `json:"reason"`
 }
 
 // cleanApprovalText trims a short single-line metadata string and rejects control characters.
@@ -343,6 +350,19 @@ func AuthorizeRemediation(plan *RemediationPlan, cluster string, approval *PlanA
 	if err := plan.VerifyDigest(); err != nil {
 		return deny("invalid plan: " + err.Error())
 	}
+	if len(policy.Exceptions) > 0 {
+		res.Exceptions = EvaluateSecurityExceptions(policy.Exceptions, now)
+		if policy.RequireValidExceptions {
+			for _, ev := range res.Exceptions {
+				if !ev.Usable {
+					return deny(fmt.Sprintf("unusable managed exception blocks execution: %s (%s)", ev.Name, ev.Status))
+				}
+			}
+		}
+	}
+	if policy.MinApprovers > 1 && (plan.Decision == DecisionApprovalRequired || plan.Decision == DecisionElevatedApproval) {
+		return deny(fmt.Sprintf("plan requires %d distinct approvers; use AuthorizeRemediationWithQuorum", policy.MinApprovers))
+	}
 	switch plan.Decision {
 	case DecisionNone:
 		res.Allowed, res.Reason = true, "no changes required"
@@ -398,6 +418,8 @@ func AuthorizeRemediation(plan *RemediationPlan, cluster string, approval *PlanA
 	if policy.RequireSeparation && policy.Executor != "" && policy.Executor == approval.Approver {
 		return deny("separation of duties violation: approver cannot execute their own approval")
 	}
+	res.ApprovalDigests = []string{approval.Digest}
+	res.Approvers = []string{approval.Approver}
 	res.Allowed, res.Reason = true, "approved"
 	return res, nil
 }
