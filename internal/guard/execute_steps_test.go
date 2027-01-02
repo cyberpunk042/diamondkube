@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func TestExecuteApprovedStepsLifecycle(t *testing.T) {
@@ -138,4 +142,190 @@ func TestExecuteApprovedStepsLifecycle(t *testing.T) {
 	if gotD != wantD {
 		t.Fatalf("updated policy digest mismatch: got %s want %s", gotD, wantD)
 	}
+}
+
+// TestExecuteApprovedStepsAdversarial exercises concurrent writers, replaced UIDs,
+// mid-flight ResourceVersion bumps, GitOps takeovers, checkpoint failures, proof outages,
+// and allowed-proof assurance downgrades.
+func TestExecuteApprovedStepsAdversarial(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 1, 23, 30, 0, 0, time.UTC)
+	const clusterID = "cluster-adv"
+	intentD := strings.Repeat("f", 64)
+
+	newFixture := func() (*Cluster, *Plan, *Record, *RemediationPlan, *PlanApproval, AuthorizationPolicy, *unstructured.Unstructured, *kubefake.Clientset, *dynfake.FakeDynamicClient) {
+		want := threeWayNP(policyPrefix+"adv", nil, map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "want"}}})
+		live := threeWayNP(policyPrefix+"adv", nil, map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "drifted"}}})
+		live.SetUID("uid-adv")
+		live.SetResourceVersion("10")
+		kube := (&leaseTestAPI{}).client(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: clusterID}})
+		kube.Resources = []*metav1.APIResourceList{{
+			GroupVersion: networkGVR.GroupVersion().String(),
+			APIResources: []metav1.APIResource{{Name: networkGVR.Resource}},
+		}}
+		dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			networkGVR: "NetworkPolicyList",
+		}, live)
+		c := &Cluster{kube: kube, dyn: dyn}
+		desired := &Plan{policies: []*unstructured.Unstructured{want}}
+		applied := &Record{Policies: []map[string]any{want.Object}}
+		obs, err := c.ObserveThreeWay(t.Context(), desired, applied)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep, err := ReconcileThreeWay(desired, applied, obs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := BuildRemediationPlan(rep, IntentRemediationApprovalRequired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appr, err := NewPlanApproval(plan, clusterID, "alice", []string{"shop"}, true, time.Hour, "adv", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := appr.Sign(priv); err != nil {
+			t.Fatal(err)
+		}
+		policy := AuthorizationPolicy{AuthorizedApprovers: []string{"alice"}, RequireSignature: true, TrustedApprovers: []ed25519.PublicKey{pub}}
+		return c, desired, applied, plan, appr, policy, live, kube, dyn
+	}
+
+	countWrites := func(dyn *dynfake.FakeDynamicClient) int {
+		n := 0
+		for _, a := range dyn.Actions() {
+			if a.GetVerb() == "create" || a.GetVerb() == "update" || a.GetVerb() == "delete" || a.GetVerb() == "patch" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("lease contention blocks writes", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, _, _, dyn := newFixture()
+		other := &Cluster{kube: c.kube}
+		lease, err := other.AcquireMutationLease(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lease.Release(t.Context()) }()
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			Now: func() time.Time { return now },
+		})
+		if !errors.Is(err, ErrBusy) || res.Executed || res.Evidence.MutationOutcome != "uncertain" || countWrites(dyn) != 0 {
+			t.Fatalf("expected ErrBusy with zero writes: res=%+v err=%v writes=%d", res, err, countWrites(dyn))
+		}
+	})
+
+	t.Run("replaced UID blocks in precheck", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, live, _, dyn := newFixture()
+		replaced := live.DeepCopy()
+		replaced.SetUID("uid-new")
+		if err := dyn.Tracker().Update(networkGVR.GroupVersion().WithResource(networkGVR.Resource), replaced, "shop"); err != nil {
+			t.Fatal(err)
+		}
+		dyn.ClearActions()
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			Now: func() time.Time { return now },
+		})
+		if err == nil || !strings.Contains(err.Error(), "observedUID") || res.Evidence.MutationOutcome != "skipped" ||
+			res.Evidence.Reconciliation != ThreeWayConflictDetected || countWrites(dyn) != 0 {
+			t.Fatalf("expected UID conflict refusal with zero writes: res=%+v err=%v writes=%d", res, err, countWrites(dyn))
+		}
+	})
+
+	t.Run("mid-flight version bump blocks update", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, live, _, dyn := newFixture()
+		var gets atomic.Int32
+		dyn.PrependReactor("get", "networkpolicies", func(clienttesting.Action) (bool, runtime.Object, error) {
+			// Call 1: Precheck; Call 2: before-state checkpoint; Call 3+: final update re-read.
+			if gets.Add(1) >= 3 {
+				bumped := live.DeepCopy()
+				bumped.SetResourceVersion("11")
+				return true, bumped, nil
+			}
+			return false, nil, nil
+		})
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			Now: func() time.Time { return now },
+		})
+		if err == nil || !strings.Contains(err.Error(), "identity/version changed") || res.Executed || countWrites(dyn) != 0 {
+			t.Fatalf("expected mid-flight version bump refusal: res=%+v err=%v writes=%d", res, err, countWrites(dyn))
+		}
+	})
+
+	t.Run("mid-flight GitOps takeover blocks update", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, live, _, dyn := newFixture()
+		var gets atomic.Int32
+		dyn.PrependReactor("get", "networkpolicies", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if gets.Add(1) >= 3 {
+				owned := live.DeepCopy()
+				owned.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "app:net:shop/adv"})
+				return true, owned, nil
+			}
+			return false, nil, nil
+		})
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			Now: func() time.Time { return now },
+		})
+		if err == nil || !strings.Contains(err.Error(), "ownership changed") || res.Executed || countWrites(dyn) != 0 {
+			t.Fatalf("expected GitOps takeover refusal: res=%+v err=%v writes=%d", res, err, countWrites(dyn))
+		}
+	})
+
+	t.Run("checkpoint write failure aborts before policy write", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, _, kube, dyn := newFixture()
+		kube.PrependReactor("create", "configmaps", func(a clienttesting.Action) (bool, runtime.Object, error) {
+			cm := a.(clienttesting.CreateAction).GetObject().(*corev1.ConfigMap)
+			if _, ok := cm.Data[mutationCheckpointKey]; ok {
+				return true, nil, errors.New("checkpoint storage unavailable")
+			}
+			return false, nil, nil
+		})
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			Now: func() time.Time { return now },
+		})
+		if err == nil || !strings.Contains(err.Error(), "checkpoint") || res.Executed || countWrites(dyn) != 0 {
+			t.Fatalf("expected checkpoint failure refusal with zero writes: res=%+v err=%v writes=%d", res, err, countWrites(dyn))
+		}
+	})
+
+	t.Run("proof outage records unknown assurance", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, _, _, _ := newFixture()
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			ProviderReady: map[string]bool{"network": true},
+			Proofs:        func(context.Context) ([]Proof, error) { return nil, errors.New("proof runner down") },
+			Now:           func() time.Time { return now },
+		})
+		if err == nil || !strings.Contains(err.Error(), "proof runner down") || !res.Executed || res.Verified ||
+			res.Evidence.VerificationLevel != AssuranceUnknown {
+			t.Fatalf("expected unknown assurance on proof outage: res=%+v err=%v", res, err)
+		}
+	})
+
+	t.Run("allowed proof downgrades assurance to unknown", func(t *testing.T) {
+		c, desired, applied, plan, appr, policy, _, _, _ := newFixture()
+		res, err := c.ExecuteApprovedSteps(t.Context(), ExecuteStepsRequest{
+			IntentDigest: intentD, Desired: desired, Applied: applied, Plan: plan, Approval: appr, Policy: policy,
+			ProviderReady: map[string]bool{"network": true},
+			Proofs: func(context.Context) ([]Proof, error) {
+				return []Proof{{Name: "network ingress allowed", Outcome: "allowed"}}, nil
+			},
+			Now: func() time.Time { return now },
+		})
+		if err != nil || !res.Executed || !res.Verified || res.Evidence.VerificationLevel != AssuranceUnknown {
+			t.Fatalf("expected allowed proof to downgrade assurance to unknown: res=%+v err=%v", res, err)
+		}
+	})
 }
