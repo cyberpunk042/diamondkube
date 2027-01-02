@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
 // ExecuteRequest bundles the exact inputs required to run an authorized RemediationPlan
-// through the protected mutation lifecycle and produce a sealed EvidenceBundle.
+// through the protected mutation lifecycle and produce sealed evidence and optional provenance.
+// Non-empty plans require a live Precheck hook; omitting Verify records unknown assurance.
 type ExecuteRequest struct {
 	IntentDigest     string
 	Plan             *RemediationPlan
@@ -16,6 +18,9 @@ type ExecuteRequest struct {
 	Policy           AuthorizationPolicy
 	PreviousEvidence string
 	EvidenceDir      string
+	ProvenanceDir    string
+	Compiled         *CompiledIntent
+	RecordDigest     string
 	Exceptions       []ExceptionEvaluation
 	Precheck         func(context.Context) (*ThreeWayReport, error)
 	Apply            func(context.Context, *Mutation) error
@@ -67,19 +72,23 @@ func VerifyPlanPreconditions(plan *RemediationPlan, live *ThreeWayReport) error 
 }
 
 // ExecuteResult returns the authorization verdict, optional post-verification state,
-// and a sealed tamper-evident EvidenceBundle for every completed, skipped or denied run.
+// sealed tamper-evident EvidenceBundle, and optional unified ProvenanceRecord.
 type ExecuteResult struct {
 	Authorization *AuthorizationResult `json:"authorization"`
 	Executed      bool                 `json:"executed"`
+	Verified      bool                 `json:"verified"`
 	PostReport    *ThreeWayReport      `json:"postReport,omitempty"`
 	Posture       *EffectivePosture    `json:"posture,omitempty"`
 	Evidence      *EvidenceBundle      `json:"evidence"`
 	EvidenceEntry *EvidenceEntry       `json:"evidenceEntry,omitempty"`
+	Provenance    *ProvenanceRecord    `json:"provenance,omitempty"`
 }
 
-// ExecuteApprovedPlan gates req.Apply behind AuthorizeRemediation, executes inside
-// WithMutationOperation, links the mutation journal reference, optionally verifies
-// convergence, seals an EvidenceBundle, and appends it when req.EvidenceDir is set.
+// ExecuteApprovedPlan verifies plan integrity, gates req.Apply behind AuthorizeRemediation,
+// requires a live Precheck on non-empty plans, executes inside WithMutationOperation,
+// links the mutation journal reference, verifies convergence when Verify is provided
+// (never claiming operational assurance without verification), seals an EvidenceBundle,
+// and appends optional EvidenceDir and ProvenanceDir records.
 func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (*ExecuteResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -124,8 +133,26 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			}
 		}
 	}
+	if req.ProvenanceDir != "" {
+		existingProv, err := LoadProvenanceChain(req.ProvenanceDir)
+		if err != nil {
+			return nil, fmt.Errorf("load provenance chain: %w", err)
+		}
+		if len(existingProv) > 0 {
+			last := existingProv[len(existingProv)-1]
+			if clusterID != last.Cluster {
+				return nil, fmt.Errorf("provenance store belongs to another cluster (%q != %q)", clusterID, last.Cluster)
+			}
+			if now.Before(last.At) {
+				return nil, errors.New("execution timestamp precedes latest entry in provenance store")
+			}
+		}
+	}
 
-	auth, err := AuthorizeRemediation(req.Plan, clusterID, req.Approval, now, req.Policy)
+	// Snapshot the plan right before authorization so concurrent mutations cannot swap steps.
+	approvedPlan := *req.Plan
+	approvedPlan.Steps = slices.Clone(req.Plan.Steps)
+	auth, err := AuthorizeRemediation(&approvedPlan, clusterID, req.Approval, now, req.Policy)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +165,7 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			PreviousDigest:    prevEvidence,
 			IntentDigest:      req.IntentDigest,
 			Reconciliation:    reconciliation,
-			PlanDigest:        req.Plan.Digest,
+			PlanDigest:        approvedPlan.Digest,
 			ApprovalDigest:    auth.ApprovalDigest,
 			MutationOutcome:   outcome,
 			JournalRef:        journalRef,
@@ -156,12 +183,24 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 			}
 			result.EvidenceEntry = entry
 		}
+		if req.ProvenanceDir != "" {
+			prov, pErr := ProvenanceFromExecution(req.IntentDigest, req.Compiled, req.Approval, result)
+			if pErr != nil {
+				return pErr
+			}
+			prov.RecordDigest = req.RecordDigest
+			sealedProv, aErr := AppendProvenance(req.ProvenanceDir, prov)
+			if aErr != nil {
+				return aErr
+			}
+			result.Provenance = sealedProv
+		}
 		return nil
 	}
 
 	if !auth.Allowed {
 		recon := ThreeWayDriftDetected
-		if req.Plan.OverallRisk == RiskUnknown {
+		if approvedPlan.OverallRisk == RiskUnknown {
 			recon = ThreeWayUnknownState
 		}
 		if sErr := seal(recon, "skipped", AssuranceUnknown); sErr != nil {
@@ -169,30 +208,40 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 		}
 		return result, fmt.Errorf("remediation not authorized: %s", auth.Reason)
 	}
-	if len(req.Plan.Steps) == 0 {
+	if len(approvedPlan.Steps) == 0 {
 		if sErr := seal(ThreeWayConverged, "skipped", AssuranceConfigured); sErr != nil {
 			return result, sErr
 		}
 		return result, nil
 	}
+	if req.Precheck == nil {
+		return result, errors.New("execution of a non-empty plan requires a live Precheck hook")
+	}
 	if req.Apply == nil {
 		return result, errors.New("execution requires an Apply callback")
+	}
+	for _, step := range approvedPlan.Steps {
+		if step.Action == "propose-git" || step.Action == "review" || step.GitOpsOwner != "" {
+			return result, fmt.Errorf("plan forbids direct execution for %s (%s)", step.Key, step.Action)
+		}
 	}
 
 	precheckFailed := false
 	precheckReadErr := false
 	if execErr := c.WithMutationOperation(ctx, "apply", func(m *Mutation) error {
 		journalRef = m.JournalRef()
-		if req.Precheck != nil {
-			live, pErr := req.Precheck(ctx)
-			if pErr != nil {
-				precheckFailed, precheckReadErr = true, true
-				return fmt.Errorf("live precondition read failed: %w", pErr)
-			}
-			if vErr := VerifyPlanPreconditions(req.Plan, live); vErr != nil {
-				precheckFailed = true
-				return vErr
-			}
+		if err := req.Plan.VerifyDigest(); err != nil || req.Plan.Digest != approvedPlan.Digest {
+			precheckFailed = true
+			return errors.New("remediation plan changed after authorization")
+		}
+		live, pErr := req.Precheck(ctx)
+		if pErr != nil {
+			precheckFailed, precheckReadErr = true, true
+			return fmt.Errorf("live precondition read failed: %w", pErr)
+		}
+		if vErr := VerifyPlanPreconditions(&approvedPlan, live); vErr != nil {
+			precheckFailed = true
+			return vErr
 		}
 		return req.Apply(ctx, m)
 	}); execErr != nil {
@@ -210,16 +259,16 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 	}
 	result.Executed = true
 
-	recon := ThreeWayDriftDetected
-	level := AssuranceOperational
+	// Never claim operational assurance without independent post-execution verification.
+	recon := ThreeWayUnknownState
+	level := AssuranceUnknown
 	var verifyErr error
 	if req.Verify != nil {
 		post, posture, vErr := req.Verify(ctx)
 		if vErr != nil {
 			verifyErr = vErr
-			recon = ThreeWayUnknownState
-			level = AssuranceUnknown
 		} else {
+			result.Verified = true
 			result.PostReport = post
 			result.Posture = posture
 			if post != nil {

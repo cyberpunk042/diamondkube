@@ -66,14 +66,23 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	modReport := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items:  []ThreeWayItem{{Key: "NetworkPolicy/payments/diamondkube-deny", Status: ThreeWayDriftDetected, Action: "update"}},
+	}
+	matchPrecheck := func(context.Context) (*ThreeWayReport, error) { return modReport, nil }
 	ready := true
 	fresh := now
+	provChainDir := filepath.Join(t.TempDir(), ProvenanceFolder)
 	okRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
 		IntentDigest:     intentDigest,
 		Plan:             modPlan,
 		Approval:         approval,
 		Policy:           AuthorizationPolicy{AuthorizedApprovers: []string{"alice"}, Executor: "bot", RequireSeparation: true},
 		PreviousEvidence: noop.Evidence.Digest,
+		ProvenanceDir:    provChainDir,
+		Compiled:         &CompiledIntent{CompilerVersion: 1, Capabilities: IntentCapabilities{Network: "kubernetes"}},
+		Precheck:         matchPrecheck,
 		Apply:            func(context.Context, *Mutation) error { called++; return nil },
 		Verify: func(context.Context) (*ThreeWayReport, *EffectivePosture, error) {
 			return &ThreeWayReport{Status: ThreeWayConverged},
@@ -85,12 +94,42 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !okRes.Executed || called != 1 || okRes.Evidence.VerificationLevel != AssuranceVerified ||
+	if !okRes.Executed || !okRes.Verified || called != 1 || okRes.Evidence.VerificationLevel != AssuranceVerified ||
 		okRes.Evidence.MutationOutcome != "completed" || okRes.Evidence.ApprovalDigest != approval.Digest {
 		t.Fatalf("unexpected approved execution: %+v called=%d", okRes, called)
 	}
+	if okRes.Provenance == nil || okRes.Provenance.EvidenceDigest != okRes.Evidence.Digest || okRes.Provenance.Approver != "alice" {
+		t.Fatalf("missing or invalid provenance record: %+v", okRes.Provenance)
+	}
 	if err := okRes.Evidence.Verify(); err != nil {
 		t.Fatalf("evidence verify failed: %v", err)
+	}
+	if ch, err := LoadProvenanceChain(provChainDir); err != nil || len(ch) != 1 {
+		t.Fatalf("provenance chain reload failed: len=%d err=%v", len(ch), err)
+	}
+
+	// Missing Precheck on non-empty plan MUST fail closed before running Apply.
+	if _, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         modPlan,
+		Approval:     approval,
+		Apply:        func(context.Context, *Mutation) error { called++; return nil },
+		Now:          func() time.Time { return now },
+	}); err == nil || !strings.Contains(err.Error(), "Precheck") || called != 1 {
+		t.Fatalf("expected missing Precheck refusal, err=%v called=%d", err, called)
+	}
+
+	// Omitting Verify MUST report unknown assurance (never operational) and Verified=false.
+	unverRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         modPlan,
+		Approval:     approval,
+		Precheck:     matchPrecheck,
+		Apply:        func(context.Context, *Mutation) error { return nil },
+		Now:          func() time.Time { return now },
+	})
+	if err != nil || unverRes.Verified || unverRes.Evidence.VerificationLevel != AssuranceUnknown || unverRes.Evidence.Reconciliation != ThreeWayUnknownState {
+		t.Fatalf("expected unknown assurance without Verify hook: res=%+v err=%v", unverRes, err)
 	}
 
 	// 4. Failed Apply seals uncertain evidence and returns the error.
@@ -99,6 +138,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 		IntentDigest: intentDigest,
 		Plan:         modPlan,
 		Approval:     approval,
+		Precheck:     matchPrecheck,
 		Apply:        func(context.Context, *Mutation) error { return boom },
 		Now:          func() time.Time { return now },
 	})
@@ -131,6 +171,7 @@ func TestExecuteApprovedPlan(t *testing.T) {
 		Plan:         modPlan,
 		Approval:     approval,
 		EvidenceDir:  evDir,
+		Precheck:     matchPrecheck,
 		Apply: func(_ context.Context, m *Mutation) error {
 			mutRef = m.JournalRef()
 			return nil
