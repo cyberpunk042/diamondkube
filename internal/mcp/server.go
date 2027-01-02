@@ -82,6 +82,20 @@ func Tools() []Tool {
 			Description: "Evaluate progressive multi-cluster rollout stage gates from a RolloutInput YAML/JSON document.",
 			InputSchema: map[string]any{"type": "object", "required": []string{"yaml"}, "properties": map[string]any{"yaml": map[string]any{"type": "string"}}},
 		},
+		{
+			Name:        "diamondkube_build_audit_report",
+			Description: "Assemble a chronological read-only AuditReport from optional local evidence, provenance, revision, and rollout stores (not a certification).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"cluster":       map[string]any{"type": "string"},
+					"evidenceDir":   map[string]any{"type": "string"},
+					"provenanceDir": map[string]any{"type": "string"},
+					"rolloutState":  map[string]any{"type": "string"},
+					"revisionsFile": map[string]any{"type": "string"},
+				},
+			},
+		},
 	}
 }
 
@@ -174,6 +188,50 @@ func callTool(name string, rawArgs json.RawMessage) (any, error) {
 			return nil, err
 		}
 		return guard.EvaluateRollout(parsed.IntentDigest, parsed.Targets)
+	case "diamondkube_build_audit_report":
+		var in struct {
+			Cluster       string `json:"cluster"`
+			EvidenceDir   string `json:"evidenceDir"`
+			ProvenanceDir string `json:"provenanceDir"`
+			RolloutState  string `json:"rolloutState"`
+			RevisionsFile string `json:"revisionsFile"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return nil, err
+		}
+		ai := guard.AuditReportInput{Cluster: in.Cluster}
+		if in.RevisionsFile != "" {
+			revs, err := guard.ListRevisions(guard.RevisionsNextTo(in.RevisionsFile))
+			if err != nil {
+				return nil, err
+			}
+			ai.Revisions = revs
+		}
+		if in.EvidenceDir != "" {
+			ev, err := guard.LoadEvidenceChain(in.EvidenceDir)
+			if err != nil {
+				ai.EvidenceErr = err.Error()
+			} else {
+				ai.Evidence = ev
+			}
+		}
+		if in.ProvenanceDir != "" {
+			pr, err := guard.LoadProvenanceChain(in.ProvenanceDir)
+			if err != nil {
+				ai.ProvenanceErr = err.Error()
+			} else {
+				ai.Provenance = pr
+			}
+		}
+		if in.RolloutState != "" {
+			rs, err := guard.LoadRolloutState(in.RolloutState)
+			if err != nil {
+				return nil, err
+			}
+			ai.Rollout = rs
+			ai.IntentDigest = rs.IntentDigest
+		}
+		return guard.BuildAuditReport(ai)
 	default:
 		return nil, fmt.Errorf("unknown read-only tool %q", name)
 	}

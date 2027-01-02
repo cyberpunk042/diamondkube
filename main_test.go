@@ -464,8 +464,18 @@ func TestGovernCLI(t *testing.T) {
 	if got := govern([]string{"-rollout-state", rsPath, "-update-cluster", "prod-1", "-update-status", "failed", "-update-reason", "boom", "-json"}); got != 1 {
 		t.Fatalf("rollout-state halt on failure: got %d, want 1", got)
 	}
+	// Tampered provDir (stray.txt added above) must surface valid=false and exit 1.
+	if got := govern([]string{"-audit-report", "-cluster", "prod", "-evidence", evDir, "-provenance", provDir, "-rollout-state", rsPath, "-compliance", "baseline", "-markdown"}); got != 1 {
+		t.Fatalf("audit-report with tampered provenance: got %d, want 1", got)
+	}
+	if got := govern([]string{"-audit-report", "-cluster", "prod", "-evidence", evDir, "-rollout-state", rsPath, "-compliance", "baseline", "-json"}); got != 0 {
+		t.Fatalf("audit-report clean json: got %d, want 0", got)
+	}
+	if got := clusters([]string{"-intent", filepath.Join(dir, "x.yaml")}); got != 2 {
+		t.Fatalf("clusters -intent without -posture: got %d, want 2", got)
+	}
 
-	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"extra"}} {
+	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"-markdown"}, {"-revisions-file", "x.yaml"}, {"-audit-report", "-json", "-markdown"}, {"-audit-report", "-inherit", org}, {"extra"}} {
 		if got := govern(bad); got != 2 {
 			t.Errorf("govern(%v): got %d, want 2", bad, got)
 		}
