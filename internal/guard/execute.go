@@ -17,9 +17,52 @@ type ExecuteRequest struct {
 	PreviousEvidence string
 	EvidenceDir      string
 	Exceptions       []ExceptionEvaluation
+	Precheck         func(context.Context) (*ThreeWayReport, error)
 	Apply            func(context.Context, *Mutation) error
 	Verify           func(context.Context) (*ThreeWayReport, *EffectivePosture, error)
 	Now              func() time.Time
+}
+
+// VerifyPlanPreconditions confirms a fresh ThreeWayReport still matches every bound
+// step digest, identity, version, status and action in plan, with no new unreviewed drift.
+func VerifyPlanPreconditions(plan *RemediationPlan, live *ThreeWayReport) error {
+	if plan == nil {
+		return errors.New("precondition check requires a remediation plan")
+	}
+	if live == nil {
+		return errors.New("precondition check requires a fresh three-way report")
+	}
+	byKey := make(map[string]ThreeWayItem, len(live.Items))
+	for _, it := range live.Items {
+		byKey[it.Key] = it
+	}
+	planned := make(map[string]bool, len(plan.Steps))
+	for _, step := range plan.Steps {
+		planned[step.Key] = true
+		it, ok := byKey[step.Key]
+		if !ok {
+			return fmt.Errorf("precondition failed for %s: missing from live report", step.Key)
+		}
+		for _, chk := range []struct{ field, want, got string }{
+			{"status", step.Status, it.Status},
+			{"action", step.Action, it.Action},
+			{"desiredSHA256", step.DesiredSHA256, it.DesiredSHA256},
+			{"appliedSHA256", step.AppliedSHA256, it.AppliedSHA256},
+			{"observedSHA256", step.ObservedSHA256, it.ObservedSHA256},
+			{"observedUID", step.ObservedUID, it.ObservedUID},
+			{"observedVersion", step.ObservedVersion, it.ObservedVersion},
+		} {
+			if chk.want != chk.got {
+				return fmt.Errorf("precondition failed for %s: %s changed (%q != %q)", step.Key, chk.field, chk.got, chk.want)
+			}
+		}
+	}
+	for _, it := range live.Items {
+		if it.Status != ThreeWayConverged && !planned[it.Key] {
+			return fmt.Errorf("precondition failed: unreviewed %s on %s", it.Status, it.Key)
+		}
+	}
+	return nil
 }
 
 // ExecuteResult returns the authorization verdict, optional post-verification state,
@@ -135,11 +178,31 @@ func (c *Cluster) ExecuteApprovedPlan(ctx context.Context, req ExecuteRequest) (
 		return result, errors.New("execution requires an Apply callback")
 	}
 
+	precheckFailed := false
+	precheckReadErr := false
 	if execErr := c.WithMutationOperation(ctx, "apply", func(m *Mutation) error {
 		journalRef = m.JournalRef()
+		if req.Precheck != nil {
+			live, pErr := req.Precheck(ctx)
+			if pErr != nil {
+				precheckFailed, precheckReadErr = true, true
+				return fmt.Errorf("live precondition read failed: %w", pErr)
+			}
+			if vErr := VerifyPlanPreconditions(req.Plan, live); vErr != nil {
+				precheckFailed = true
+				return vErr
+			}
+		}
 		return req.Apply(ctx, m)
 	}); execErr != nil {
-		if sErr := seal(ThreeWayUnknownState, "uncertain", AssuranceUnknown); sErr != nil {
+		recon, outcome := ThreeWayUnknownState, "uncertain"
+		if precheckFailed {
+			outcome = "skipped"
+			if !precheckReadErr {
+				recon = ThreeWayConflictDetected
+			}
+		}
+		if sErr := seal(recon, outcome, AssuranceUnknown); sErr != nil {
 			return result, errors.Join(execErr, sErr)
 		}
 		return result, execErr

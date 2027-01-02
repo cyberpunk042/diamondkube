@@ -39,7 +39,7 @@ const usage = `Usage:
   diamondkube clusters see all your clusters side by side, the weakest first
   diamondkube compare  see where two saved setups differ
   diamondkube revisions list, inspect or diff saved setup revisions
-  diamondkube reconcile validate a SecurityIntent or run read-only reconciliation and remediation planning
+  diamondkube reconcile validate, reconcile, or run a read-only reconciliation loop with health/evidence
   diamondkube govern   evaluate intent inheritance, exceptions, proposals, rollouts or evidence offline
   diamondkube report   write a report for an auditor, with what the cluster really does
   diamondkube version  say which version this is
@@ -415,8 +415,9 @@ func revisions(args []string) int {
 	return 0
 }
 
-// reconcile validates a SecurityIntent offline (-validate), or runs read-only reconciliation
-// and deterministic remediation planning against a cluster. It never modifies the cluster.
+// reconcile validates a SecurityIntent offline (-validate), runs read-only reconciliation
+// and deterministic remediation planning against a cluster, or loops on -every with optional
+// evidence-chain logging and a read-only health/status server. It never modifies the cluster.
 // Exit codes: 0 converged/valid, 1 drift or conflict, 2 unknown or error.
 func reconcile(args []string) int {
 	var o options
@@ -425,6 +426,9 @@ func reconcile(args []string) int {
 	intentPath := f.String("intent", "", "SecurityIntent YAML/JSON file for three-way reconciliation or offline validation")
 	validateOnly := f.Bool("validate", false, "validate and normalize -intent offline without connecting to a cluster")
 	mode := f.String("mode", "", "remediation mode: observe, recommend, approval-required or controlled (default: intent mode or observe)")
+	every := f.Duration("every", 0, "optional observe-only loop interval, such as 5m (0 runs once)")
+	evidenceDir := f.String("evidence-dir", "", "optional append-only diamondkube-evidence directory (requires -intent)")
+	healthListen := f.String("health-listen", "", "optional HTTP address for read-only /healthz and /status (requires -every)")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -435,6 +439,18 @@ func reconcile(args []string) int {
 	}
 	if f.NArg() > 0 {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
+	}
+	if *every < 0 {
+		return fail(errors.New("-every must be positive"))
+	}
+	if *healthListen != "" && *every == 0 {
+		return fail(errors.New("-health-listen requires -every"))
+	}
+	if *evidenceDir != "" && *intentPath == "" {
+		return fail(errors.New("-evidence-dir requires -intent"))
+	}
+	if *validateOnly && (*every > 0 || *healthListen != "" || *evidenceDir != "") {
+		return fail(errors.New("-validate cannot be combined with -every, -health-listen or -evidence-dir"))
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -483,6 +499,14 @@ func reconcile(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *every > 0 {
+		if err := runReconcileLoop(ctx, c, o.file, intent, intentDigest, *every, *evidenceDir, *healthListen); err != nil && !errors.Is(err, context.Canceled) {
+			return fail(err)
+		}
+		return 0
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
@@ -542,6 +566,12 @@ func reconcile(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if *evidenceDir != "" {
+		posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
+		if _, err := appendCycleEvidence(c.Context, *evidenceDir, intentDigest, report.Status, plan.Digest, posture.LowestLevel, report.At); err != nil {
+			return fail(err)
+		}
+	}
 	if *asJSON {
 		out := map[string]any{"report": report, "plan": plan}
 		if compiled != nil {
@@ -570,6 +600,151 @@ func reconcile(args []string) int {
 	default:
 		return 1
 	}
+}
+
+// appendCycleEvidence seals and appends one read-only reconciliation cycle bundle,
+// auto-chaining from the latest entry stored in dir.
+func appendCycleEvidence(cluster, dir, intentDigest, recon, planDigest, level string, at time.Time) (*guard.EvidenceEntry, error) {
+	existing, err := guard.LoadEvidenceChain(dir)
+	if err != nil {
+		return nil, err
+	}
+	prev := ""
+	if len(existing) > 0 {
+		prev = existing[len(existing)-1].Digest
+	}
+	bundle, err := guard.SealEvidence(guard.EvidenceBundle{
+		Cluster:           cluster,
+		At:                at,
+		PreviousDigest:    prev,
+		IntentDigest:      intentDigest,
+		Reconciliation:    recon,
+		PlanDigest:        planDigest,
+		MutationOutcome:   "skipped",
+		VerificationLevel: level,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return guard.AppendEvidence(dir, bundle)
+}
+
+// reconcileHealthHandler serves read-only /healthz and /status endpoints for a Controller loop.
+func reconcileHealthHandler(ctrl *guard.Controller) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if ctrl.Healthy() {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "ok\n")
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, "unhealthy\n")
+	})
+	mux.HandleFunc("/status", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ctrl.Status())
+	})
+	return mux
+}
+
+// runReconcileLoop runs a strictly observe-only Controller loop until ctx is cancelled.
+func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, intent *guard.SecurityIntent, intentDigest string, every time.Duration, evidenceDir, healthListen string) error {
+	var lastReport *guard.ThreeWayReport
+	ctrl, err := guard.NewController(guard.ControllerConfig{
+		Cluster:  c.Context,
+		Mode:     guard.IntentRemediationObserve,
+		Interval: every,
+	}, guard.ControllerHooks{
+		Observe: func(octx context.Context) (*guard.Plan, *guard.Record, map[string]guard.ObservedPolicy, error) {
+			octx, cancel := context.WithTimeout(octx, 2*time.Minute)
+			defer cancel()
+			applied, err := guard.LoadRecord(recordPath)
+			if err != nil && (!errors.Is(err, os.ErrNotExist) || intent == nil) {
+				return nil, nil, nil, err
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				applied = nil
+			}
+			var desired *guard.Plan
+			if intent != nil {
+				ws, err := c.Workloads(octx)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				var base guard.Choices
+				if applied != nil {
+					base = applied.Answers
+				}
+				facts, err := c.Facts(octx, ws, base)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				nsSet := map[string]bool{}
+				for _, w := range ws {
+					nsSet[w.Namespace] = true
+				}
+				namespaces := make([]string, 0, len(nsSet))
+				for ns := range nsSet {
+					namespaces = append(namespaces, ns)
+				}
+				slices.Sort(namespaces)
+				compiled, err := guard.CompileIntent(intent, c.Capabilities(facts), namespaces, base)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if desired, err = guard.BuildPlan(ws, compiled.Choices, facts); err != nil {
+					return nil, nil, nil, err
+				}
+			} else {
+				// Observe-only record mode compares live state against the saved Record.
+				desired, err = guard.BuildPlanFromRecord(applied)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+			}
+			observed, err := c.ObserveThreeWay(octx, desired, applied)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			lastReport, err = guard.ReconcileThreeWay(desired, applied, observed)
+			return desired, applied, observed, err
+		},
+		Record: func(s guard.CycleStatus) {
+			fmt.Printf("%s cycle=%d stage=%s reconciliation=%s converged=%v err=%q\n",
+				s.At.Format(time.RFC3339), s.Cycle, s.Stage, s.Reconciliation, s.Converged, s.Err)
+			if evidenceDir != "" && s.Err == "" && lastReport != nil {
+				posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: lastReport}), s.At)
+				if _, err := appendCycleEvidence(c.Context, evidenceDir, intentDigest, s.Reconciliation, s.PlanDigest, posture.LowestLevel, s.At); err != nil {
+					fmt.Fprintln(os.Stderr, "diamondkube reconcile: append evidence:", err)
+				}
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if healthListen != "" {
+		if host, _, err := net.SplitHostPort(healthListen); err != nil || !loopbackHost(host) {
+			fmt.Fprintf(os.Stderr, "Warning: -health-listen %q serves /healthz and /status without authentication. Bind it on 127.0.0.1.\n", healthListen)
+		}
+		l, err := net.Listen("tcp", healthListen)
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: reconcileHealthHandler(ctrl), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		defer func() {
+			shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(shut)
+		}()
+		go func() {
+			if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintln(os.Stderr, "diamondkube reconcile: health listener failed:", err)
+			}
+		}()
+	}
+	return ctrl.Run(ctx)
 }
 
 // govern runs offline deterministic governance checks for intent inheritance, managed

@@ -33,7 +33,7 @@ Compiles a `SecurityIntent` into concrete `Choices` based on detected cluster ca
 
 [`internal/guard/reconcile_threeway.go`](../../internal/guard/reconcile_threeway.go)
 
-Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Captures live `UID` and `ResourceVersion` preconditions alongside content fingerprints, and compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
+Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Captures live `UID` and `ResourceVersion` preconditions alongside content fingerprints, provides `BuildPlanFromRecord()` for saved-setup reconciliation, and compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
 
 ### remediation.go
 
@@ -57,7 +57,7 @@ Defines first-class, owned, expiring `SecurityException` (`diamondkube.io/v1alph
 
 [`internal/guard/effective.go`](../../internal/guard/effective.go)
 
-Distinguishes `configured`, `operational`, `observed`, `verified`, and `unknown` protection for each security control. `EvaluateEffectiveSecurity()` never calls a control `verified` without a fresh passing proof and a ready provider, and downgrades any control whose live proof allowed a disallowed action to `unknown`.
+Distinguishes `configured`, `operational`, `observed`, `verified`, and `unknown` protection for each security control. `CollectControlEvidence()` derives `ControlEvidence` records from a `ThreeWayReport`, provider readiness map, and live `Proof` outcomes; `EvaluateEffectiveSecurity()` never calls a control `verified` without a fresh passing proof and a ready provider, and downgrades any control whose live proof allowed a disallowed action to `unknown`.
 
 ### intent_inherit.go
 

@@ -179,4 +179,81 @@ func TestExecuteApprovedPlan(t *testing.T) {
 	}); err == nil || corruptCalls != 0 {
 		t.Fatalf("expected corrupted store refusal before Apply, err=%v calls=%d", err, corruptCalls)
 	}
+
+	// 7. Live Precheck blocks Apply on changed UID/version, extra drift, or read error.
+	boundReport := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items: []ThreeWayItem{{
+			Key:             "NetworkPolicy/payments/diamondkube-deny",
+			Status:          ThreeWayDriftDetected,
+			Action:          "update",
+			DesiredSHA256:   strings.Repeat("1", 64),
+			AppliedSHA256:   strings.Repeat("2", 64),
+			ObservedSHA256:  strings.Repeat("3", 64),
+			ObservedUID:     "uid-1",
+			ObservedVersion: "10",
+		}},
+	}
+	boundPlan, err := BuildRemediationPlan(boundReport, IntentRemediationApprovalRequired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundAppr, err := NewPlanApproval(boundPlan, clusterID, "alice", []string{"payments"}, false, time.Hour, "bound", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPlanPreconditions(boundPlan, boundReport); err != nil {
+		t.Fatalf("matching precheck failed: %v", err)
+	}
+
+	changedVersion := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items: []ThreeWayItem{{
+			Key:             boundReport.Items[0].Key,
+			Status:          ThreeWayDriftDetected,
+			Action:          "update",
+			DesiredSHA256:   boundReport.Items[0].DesiredSHA256,
+			AppliedSHA256:   boundReport.Items[0].AppliedSHA256,
+			ObservedSHA256:  boundReport.Items[0].ObservedSHA256,
+			ObservedUID:     "uid-1",
+			ObservedVersion: "11",
+		}},
+	}
+	preCalls := 0
+	preRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         boundPlan,
+		Approval:     boundAppr,
+		Precheck:     func(context.Context) (*ThreeWayReport, error) { return changedVersion, nil },
+		Apply:        func(context.Context, *Mutation) error { preCalls++; return nil },
+		Now:          func() time.Time { return now },
+	})
+	if err == nil || !strings.Contains(err.Error(), "observedVersion") || preCalls != 0 ||
+		preRes.Executed || preRes.Evidence.MutationOutcome != "skipped" ||
+		preRes.Evidence.Reconciliation != ThreeWayConflictDetected || preRes.Evidence.JournalRef == "" {
+		t.Fatalf("expected precondition conflict refusal with journal ref, res=%+v err=%v calls=%d", preRes, err, preCalls)
+	}
+
+	extraDrift := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items: append(append([]ThreeWayItem{}, boundReport.Items...), ThreeWayItem{
+			Key: "NetworkPolicy/orders/diamondkube-extra", Status: ThreeWayDriftDetected, Action: "create",
+		}),
+	}
+	if err := VerifyPlanPreconditions(boundPlan, extraDrift); err == nil || !strings.Contains(err.Error(), "unreviewed") {
+		t.Fatalf("expected unreviewed drift rejection, got %v", err)
+	}
+
+	readErrRes, err := c.ExecuteApprovedPlan(t.Context(), ExecuteRequest{
+		IntentDigest: intentDigest,
+		Plan:         boundPlan,
+		Approval:     boundAppr,
+		Precheck:     func(context.Context) (*ThreeWayReport, error) { return nil, errors.New("api down") },
+		Apply:        func(context.Context, *Mutation) error { preCalls++; return nil },
+		Now:          func() time.Time { return now },
+	})
+	if err == nil || !strings.Contains(err.Error(), "precondition read failed") || preCalls != 0 ||
+		readErrRes.Evidence.Reconciliation != ThreeWayUnknownState || readErrRes.Evidence.MutationOutcome != "skipped" {
+		t.Fatalf("expected precondition read error handling, res=%+v err=%v", readErrRes, err)
+	}
 }

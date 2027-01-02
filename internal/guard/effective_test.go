@@ -69,3 +69,62 @@ func TestEvaluateEffectiveSecurity(t *testing.T) {
 		t.Fatalf("expected all verified, got %+v", allV)
 	}
 }
+
+func TestCollectControlEvidence(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2027, 1, 1, 19, 30, 0, 0, time.UTC)
+	report := &ThreeWayReport{
+		Status: ThreeWayDriftDetected,
+		Items: []ThreeWayItem{
+			{Key: "ValidatingPolicy/diamondkube-no-root", Status: ThreeWayConverged, Action: "none"},
+			{Key: "NetworkPolicy/shop/diamondkube-deny", Status: ThreeWayConverged, Action: "none"},
+			{Key: "AuthorizationPolicy/shop/diamondkube-mesh", Status: ThreeWayDriftDetected, Action: "update"},
+			{Key: "KubeArmorPolicy/shop/diamondkube-run", Status: ThreeWayDriftDetected, Action: "create"},
+			{Key: "ImageValidatingPolicy/diamondkube-sign", Status: ThreeWayConverged, Action: "none"},
+			{Key: "ConfigMap/diamondkube/diamondkube-notes", Status: ThreeWayConverged, Action: "none"},
+		},
+	}
+	proofs := []Proof{
+		{Rule: "no-root", Name: "run as root", Outcome: "blocked"},
+		{Name: "network ingress blocked", Outcome: "blocked"},
+		{Name: "mesh unauthorized caller", Outcome: "allowed"},
+		{Rule: "check-image", Name: "unsigned image", Outcome: "reported"},
+		{Name: "unrelated test", Outcome: "allowed"},
+	}
+	collected := CollectControlEvidence(EvidenceSnapshot{
+		Report:        report,
+		ProviderReady: map[string]bool{"admission": true, "network": true, "identity": true, "supplyChain": true},
+		Proofs:        proofs,
+		ProofAt:       &now,
+	})
+	posture := EvaluateEffectiveSecurity(collected, now)
+	byCtrl := map[string]EffectiveControl{}
+	for _, c := range posture.Controls {
+		byCtrl[c.Control] = c
+	}
+	if byCtrl["admission"].Level != AssuranceVerified {
+		t.Errorf("admission: got %+v, want verified", byCtrl["admission"])
+	}
+	if byCtrl["network"].Level != AssuranceVerified {
+		t.Errorf("network: got %+v, want verified", byCtrl["network"])
+	}
+	if byCtrl["identity"].Level != AssuranceUnknown {
+		t.Errorf("identity (allowed proof): got %+v, want unknown", byCtrl["identity"])
+	}
+	if byCtrl["runtime"].Level != AssuranceUnknown {
+		t.Errorf("runtime (missing create): got %+v, want unknown", byCtrl["runtime"])
+	}
+	if byCtrl["supplyChain"].Level != AssuranceObserved {
+		t.Errorf("supplyChain (reported proof, converged): got %+v, want observed", byCtrl["supplyChain"])
+	}
+	if len(byCtrl) != 5 {
+		t.Fatalf("expected 5 control domains, got %+v", byCtrl)
+	}
+	// Unknown provider readiness must stay configured, never operational.
+	noReady := EvaluateEffectiveSecurity(CollectControlEvidence(EvidenceSnapshot{
+		Report: &ThreeWayReport{Items: []ThreeWayItem{{Key: "ValidatingPolicy/x", Status: ThreeWayConverged}}},
+	}), now)
+	if noReady.LowestLevel != AssuranceConfigured {
+		t.Fatalf("unknown readiness should stay configured, got %+v", noReady)
+	}
+}
