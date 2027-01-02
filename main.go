@@ -950,7 +950,7 @@ func runReconcileLoop(ctx context.Context, c *guard.Cluster, recordPath string, 
 		elector = c.NewLeaderElector("", "", 0)
 		defer func() { _ = elector.Release(context.Background()) }()
 	}
-	ctrl, err := guard.NewController(guard.ControllerConfig{
+	ctrl, err = guard.NewController(guard.ControllerConfig{
 		Cluster:  clusterID,
 		Mode:     guard.IntentRemediationObserve,
 		Interval: every,
