@@ -249,7 +249,8 @@ func (s *Server) reconcileStatus(r *http.Request) (any, error) {
 		return nil, err
 	}
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
-	return map[string]any{"report": report, "plan": plan, "posture": posture}, nil
+	impact := guard.AnalyzePlanImpact(plan, nil)
+	return map[string]any{"report": report, "plan": plan, "posture": posture, "impact": impact}, nil
 }
 
 // TrafficFile is where "diamondkube learn" keeps its notes, next to the saved setup.

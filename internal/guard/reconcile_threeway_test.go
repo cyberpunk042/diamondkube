@@ -170,6 +170,32 @@ func TestObserveThreeWayReadOnly(t *testing.T) {
 			t.Fatalf("ThreeWayItem dropped UID/RV: %+v", it)
 		}
 	}
+
+	// GitOps ownership (Argo CD / Flux) switches direct writes to propose-git.
+	pArgo := threeWayNP(policyPrefix+"argo", map[string]any{managedByLabel: managedBy}, nil)
+	pArgo.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "app:net:ns/name"})
+	pFlux := threeWayNP(policyPrefix+"flux", map[string]any{managedByLabel: managedBy, "kustomize.toolkit.fluxcd.io/name": "security"}, nil)
+	if got := gitOpsOwner(pArgo); got != "argocd" {
+		t.Fatalf("gitOpsOwner(argocd) = %q, want argocd", got)
+	}
+	if got := gitOpsOwner(pFlux); got != "flux" {
+		t.Fatalf("gitOpsOwner(flux) = %q, want flux", got)
+	}
+	argoObs := ObservedPolicy{Key: key(pArgo), Exists: true, Managed: true, GitOpsOwner: "argocd", SHA256: strings.Repeat("b", 64)}
+	argoReport, err := ReconcileThreeWay(&Plan{policies: []*unstructured.Unstructured{pArgo}}, &Record{Policies: []map[string]any{pArgo.Object}}, map[string]ObservedPolicy{key(pArgo): argoObs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it := argoReport.Items[0]; it.Action != "propose-git" || it.GitOpsOwner != "argocd" || !strings.Contains(it.Reason, "Git") {
+		t.Fatalf("expected propose-git for Argo CD-owned drift, got %+v", it)
+	}
+	argoPlan, err := BuildRemediationPlan(argoReport, IntentRemediationControlled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argoPlan.Decision != DecisionStop || argoPlan.Steps[0].GitOpsOwner != "argocd" || !strings.Contains(argoPlan.Steps[0].Rollback, "pull request") {
+		t.Fatalf("expected direct-write DecisionStop on GitOps-owned resource, got %+v", argoPlan)
+	}
 	if obs[key(pDenied)].Err == "" {
 		t.Fatalf("expected error on denied policy: %+v", obs[key(pDenied)])
 	}

@@ -33,7 +33,7 @@ Compiles a `SecurityIntent` into concrete `Choices` based on detected cluster ca
 
 [`internal/guard/reconcile_threeway.go`](../../internal/guard/reconcile_threeway.go)
 
-Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Captures live `UID` and `ResourceVersion` preconditions alongside content fingerprints, provides `BuildPlanFromRecord()` for saved-setup reconciliation, and compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
+Separates reading live state (`ObserveThreeWay()`) from pure three-way comparison (`ReconcileThreeWay()`). Captures live `UID` and `ResourceVersion` preconditions alongside content fingerprints, detects Argo CD / Flux ownership via `gitOpsOwner()` so drifted GitOps-owned objects propose `propose-git` rather than competing in-cluster, provides `BuildPlanFromRecord()` for saved-setup reconciliation, and compares desired plan, last applied `Record`, and observed live cluster policies to distinguish `converged`, `desired-changed`, `retire`, `drift-detected`, `conflict-detected`, `ownership-conflict`, `orphaned-managed`, and `unknown-state`. Never modifies the cluster.
 
 ### remediation.go
 
@@ -82,6 +82,18 @@ Links one cycle's intent digest, reconciliation status, remediation plan digest,
 [`internal/guard/evidence_store.go`](../../internal/guard/evidence_store.go)
 
 Verifies ordered chains of `EvidenceBundle` records and stores them in an append-only local directory (`diamondkube-evidence/`). `VerifyEvidenceChain()` enforces per-entry integrity, single-cluster scope, contiguous `PreviousDigest` links, and non-decreasing timestamps. `AppendEvidence()` and `LoadEvidenceChain()` read and write through `os.Root`, refuse symlinks and unexpected entries, strictly decode JSON, verify deterministic filenames, and never overwrite existing files.
+
+### provider.go
+
+[`internal/guard/provider.go`](../../internal/guard/provider.go)
+
+Standardizes capability reporting across supported enforcement providers (`kyverno`, `kubernetes-networkpolicy`, `calico`, `cilium`, `istio`, `linkerd`, `kubearmor`, `tetragon`, `trivy`) via `DefaultProviders()` and `EvaluateProviders()`, reusing `CollectControlEvidence()` and `EvaluateEffectiveSecurity()`.
+
+### impact.go
+
+[`internal/guard/impact.go`](../../internal/guard/impact.go)
+
+Computes deterministic blast-radius indicators (`PlanImpact`) for a `RemediationPlan` via `AnalyzePlanImpact()`, counting direct writes, GitOps handoffs (`propose-git`), review-only steps, cluster-scoped changes, affected namespaces, exposed apps/attack paths from `Paths`, and explicit unknown effects when exposure data is absent or uncertain.
 
 ### proposal.go
 
