@@ -147,7 +147,7 @@ func (c *Cluster) TrafficInCluster() traffic.Keeper { return trafficMap{c} }
 
 // Load reads what was learned so far.
 func (k trafficMap) Load(ctx context.Context) ([]byte, error) {
-	m, err := k.c.kube.CoreV1().ConfigMaps(WatcherSpace).Get(ctx, TrafficNotes, metav1.GetOptions{})
+	m, err := k.c.kube.CoreV1().ConfigMaps(k.c.brandName()).Get(ctx, k.c.watcherName(TrafficNotes), metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +156,8 @@ func (k trafficMap) Load(ctx context.Context) ([]byte, error) {
 
 // Save replaces what was learned.
 func (k trafficMap) Save(ctx context.Context, b []byte) error {
-	api := k.c.kube.CoreV1().ConfigMaps(WatcherSpace)
-	m, err := api.Get(ctx, TrafficNotes, metav1.GetOptions{})
+	api := k.c.kube.CoreV1().ConfigMaps(k.c.brandName())
+	m, err := api.Get(ctx, k.c.watcherName(TrafficNotes), metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
@@ -353,14 +353,15 @@ func (c *Cluster) Learned(ctx context.Context, file string) (*Learned, error) {
 		return nil, err
 	}
 	out.Network, out.Why, out.Command, out.Here = e.network, e.why, e.command, e.network == "Calico"
-	d, err := c.kube.AppsV1().Deployments(WatcherSpace).Get(ctx, learnerName, metav1.GetOptions{})
+	space, learner := c.brandName(), c.watcherName(learnerName)
+	d, err := c.kube.AppsV1().Deployments(space).Get(ctx, learner, metav1.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return nil, fmt.Errorf("read the learner: %w", err)
 	}
 	if err == nil {
 		out.Installed, out.Running = true, d.Status.ReadyReplicas > 0
 		if !out.Running {
-			if out.Problem, err = c.whyNotReady(ctx, learnerName); err != nil {
+			if out.Problem, err = c.whyNotReady(ctx, learner); err != nil {
 				return nil, err
 			}
 		}
@@ -374,7 +375,7 @@ func (c *Cluster) Learned(ctx context.Context, file string) (*Learned, error) {
 		return out, nil
 	}
 	if out.Installed && out.Running && time.Since(b.Last()) > 5*time.Minute {
-		out.Problem = "It runs, but it can't hear anything now. Look at its log: kubectl logs -n " + WatcherSpace + " deployment/" + learnerName
+		out.Problem = "It runs, but it can't hear anything now. Look at its log: kubectl logs -n " + space + " deployment/" + learner
 	}
 	ws, err := c.Workloads(ctx)
 	if err != nil {
