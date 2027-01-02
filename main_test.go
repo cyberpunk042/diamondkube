@@ -180,6 +180,10 @@ spec:
 		{"-manifest"},
 		{"-image", "img:1"},
 		{"-manifest", "-image", "img:1", "-validate"},
+		{"-apply"},
+		{"-approval", "a.json"},
+		{"-gitops-repo", "https://github.com/org/repo.git"},
+		{"-gitops-confirm", "abc"},
 		{"-intent", goodPath, "-validate", "-every", "1m"},
 		{"-intent", goodPath, "-validate", "-providers"},
 		{"-intent", goodPath, "-validate", "-compliance", "baseline"},
@@ -429,6 +433,28 @@ func TestGovernCLI(t *testing.T) {
 	}
 	if got := govern([]string{"-evidence", evDir, "-anchor", cliAnchor, "-trusted-key", pubFile}); got != 0 {
 		t.Fatalf("verify CLI-anchored evidence: got %d, want 0", got)
+	}
+
+	// Persistent fleet rollout state inspect + update via govern -rollout-state.
+	rs, err := guard.NewRolloutState(ref, []guard.RolloutTarget{
+		{Cluster: "dev-1", Stage: guard.RolloutDev},
+		{Cluster: "prod-1", Stage: guard.RolloutProduction},
+	}, time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsPath := filepath.Join(dir, "rollout-state.json")
+	if err := guard.SaveRolloutState(rsPath, rs, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := govern([]string{"-rollout-state", rsPath}); got != 0 {
+		t.Fatalf("rollout-state initial: got %d, want 0", got)
+	}
+	if got := govern([]string{"-rollout-state", rsPath, "-update-cluster", "dev-1", "-update-status", "succeeded", "-update-verified"}); got != 0 {
+		t.Fatalf("rollout-state promote dev-1: got %d, want 0", got)
+	}
+	if got := govern([]string{"-rollout-state", rsPath, "-update-cluster", "prod-1", "-update-status", "failed", "-update-reason", "boom", "-json"}); got != 1 {
+		t.Fatalf("rollout-state halt on failure: got %d, want 1", got)
 	}
 
 	for _, bad := range [][]string{nil, {"-inherit", org, "-proposal", goodProp}, {"-rollout", rollReady, "-evidence", evDir}, {"-trusted-key", pubPath}, {"-anchor", anchorPath}, {"-posture", posturePath}, {"extra"}} {

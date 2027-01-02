@@ -417,6 +417,19 @@ func revisions(args []string) int {
 	return 0
 }
 
+// loadEd25519PublicKey reads a single base64-encoded Ed25519 public key from path.
+func loadEd25519PublicKey(path string) ([]ed25519.PublicKey, error) {
+	kb, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, errors.New("trusted key file must contain a base64 Ed25519 public key")
+	}
+	return []ed25519.PublicKey{ed25519.PublicKey(raw)}, nil
+}
+
 // reconcile validates a SecurityIntent offline (-validate), runs read-only reconciliation
 // and deterministic remediation planning against a cluster, or loops on -every with optional
 // evidence-chain logging and a read-only health/status server. It never modifies the cluster.
@@ -437,6 +450,14 @@ func reconcile(args []string) int {
 	manifest := f.Bool("manifest", false, "emit a hardened observe-only controller YAML manifest offline (requires -image)")
 	image := f.String("image", "", "container image for -manifest (prefer a pinned digest)")
 	brand := f.String("brand", "", "optional brand/namespace name for -manifest")
+	applyApproved := f.Bool("apply", false, "execute exact approved steps via ExecuteApprovedSteps (requires -intent, -approval, -trusted-key)")
+	approvalFile := f.String("approval", "", "signed PlanApproval file for -apply")
+	trustedKey := f.String("trusted-key", "", "base64 Ed25519 public key file for -apply")
+	provenanceDir := f.String("provenance-dir", "", "optional append-only diamondkube-provenance directory for -apply")
+	prove := f.Bool("prove", false, "run live attack proofs during -apply post-execution verification")
+	gitopsRepo := f.String("gitops-repo", "", "optional Git repository URL to preview or push a -gitops-pr proposal")
+	gitopsDir := f.String("gitops-dir", ".", "subdirectory inside -gitops-repo")
+	gitopsConfirm := f.String("gitops-confirm", "", "preview digest confirming push to -gitops-repo")
 	asJSON := f.Bool("json", false, "write JSON")
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
@@ -449,8 +470,8 @@ func reconcile(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	if *manifest {
-		if *validateOnly || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR {
-			return fail(errors.New("-manifest cannot be combined with cluster reconciliation or -validate flags"))
+		if *validateOnly || *healthListen != "" || *evidenceDir != "" || *showProviders || *complianceFlag != "" || *gitopsPR || *applyApproved {
+			return fail(errors.New("-manifest cannot be combined with cluster reconciliation, -apply or -validate flags"))
 		}
 		doc, err := guard.RenderControllerManifest(guard.ControllerManifestConfig{
 			Image:    *image,
@@ -465,6 +486,22 @@ func reconcile(args []string) int {
 	}
 	if *image != "" || *brand != "" {
 		return fail(errors.New("-image and -brand require -manifest"))
+	}
+	if *applyApproved {
+		if *intentPath == "" || *approvalFile == "" || *trustedKey == "" {
+			return fail(errors.New("-apply requires -intent, -approval and -trusted-key"))
+		}
+		if *validateOnly || *every > 0 || *gitopsPR || *gitopsRepo != "" {
+			return fail(errors.New("-apply cannot be combined with -validate, -every, -gitops-pr or -gitops-repo"))
+		}
+	} else if *approvalFile != "" || *trustedKey != "" || *provenanceDir != "" || *prove {
+		return fail(errors.New("-approval, -trusted-key, -provenance-dir and -prove require -apply"))
+	}
+	if *gitopsRepo != "" && !*gitopsPR {
+		return fail(errors.New("-gitops-repo requires -gitops-pr"))
+	}
+	if *gitopsConfirm != "" && *gitopsRepo == "" {
+		return fail(errors.New("-gitops-confirm requires -gitops-repo"))
 	}
 	if *every < 0 {
 		return fail(errors.New("-every must be positive"))
@@ -538,6 +575,7 @@ func reconcile(args []string) int {
 
 	var (
 		compiled *guard.CompiledIntent
+		desired  *guard.Plan
 		report   *guard.ThreeWayReport
 		caps     guard.IntentCapabilities
 	)
@@ -572,7 +610,7 @@ func reconcile(args []string) int {
 		if err != nil {
 			return fail(err)
 		}
-		desired, err := guard.BuildPlan(ws, compiled.Choices, facts)
+		desired, err = guard.BuildPlan(ws, compiled.Choices, facts)
 		if err != nil {
 			return fail(err)
 		}
@@ -605,6 +643,56 @@ func reconcile(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	if *applyApproved {
+		if planMode != guard.IntentRemediationApprovalRequired && planMode != guard.IntentRemediationControlled {
+			return fail(fmt.Errorf("-apply requires -mode approval-required or controlled (got %q)", planMode))
+		}
+		keys, err := loadEd25519PublicKey(*trustedKey)
+		if err != nil {
+			return fail(err)
+		}
+		appr, err := guard.LoadPlanApproval(*approvalFile)
+		if err != nil {
+			return fail(err)
+		}
+		var proofsFn func(context.Context) ([]guard.Proof, error)
+		if *prove {
+			proofsFn = c.Prove
+		}
+		execRes, err := c.ExecuteApprovedSteps(ctx, guard.ExecuteStepsRequest{
+			IntentDigest:  intentDigest,
+			Desired:       desired,
+			Applied:       applied,
+			Plan:          plan,
+			Approval:      appr,
+			Policy:        guard.AuthorizationPolicy{RequireSignature: true, TrustedApprovers: keys},
+			EvidenceDir:   *evidenceDir,
+			ProvenanceDir: *provenanceDir,
+			Compiled:      compiled,
+			Proofs:        proofsFn,
+		})
+		if *asJSON {
+			if code := writeJSON(execRes); code != 0 {
+				return code
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube reconcile:", err)
+			return 1
+		}
+		if !*asJSON {
+			fmt.Printf("Executed=%v Verified=%v Reconciliation=%s Assurance=%s\n",
+				execRes.Executed, execRes.Verified, execRes.Evidence.Reconciliation, execRes.Evidence.VerificationLevel)
+		}
+		if execRes.PostReport != nil && execRes.PostReport.Status == guard.ThreeWayConverged && execRes.Verified {
+			return 0
+		}
+		if len(plan.Steps) == 0 {
+			return 0
+		}
+		return 1
+	}
+
 	posture := guard.EvaluateEffectiveSecurity(guard.CollectControlEvidence(guard.EvidenceSnapshot{Report: report}), report.At)
 	if *evidenceDir != "" {
 		if _, err := appendCycleEvidence(c.Context, *evidenceDir, intentDigest, report.Status, plan.Digest, posture.LowestLevel, report.At); err != nil {
@@ -615,6 +703,7 @@ func reconcile(args []string) int {
 		providers  []guard.ProviderStatus
 		compliance *guard.ComplianceReport
 		proposal   *guard.GitOpsProposal
+		pushedPR   *guard.Proposal
 	)
 	if *showProviders {
 		providers = guard.EvaluateProviders(caps, report, nil, nil, nil, report.At)
@@ -640,6 +729,11 @@ func reconcile(args []string) int {
 		if proposal, err = guard.BuildGitOpsProposal(intentDigest, plan, guard.AnalyzePlanImpact(plan, nil), compliance); err != nil {
 			return fail(err)
 		}
+		if *gitopsRepo != "" {
+			if pushedPR, err = guard.ProposeGitOpsRemediation(ctx, *gitopsRepo, *gitopsDir, proposal, *gitopsConfirm); err != nil {
+				return fail(err)
+			}
+		}
 	}
 	if *asJSON {
 		out := map[string]any{"report": report, "plan": plan, "posture": posture}
@@ -654,6 +748,9 @@ func reconcile(args []string) int {
 		}
 		if proposal != nil {
 			out["gitopsProposal"] = proposal
+		}
+		if pushedPR != nil {
+			out["gitopsPush"] = pushedPR
 		}
 		if code := writeJSON(out); code != 0 {
 			return code
@@ -682,6 +779,9 @@ func reconcile(args []string) int {
 		if proposal != nil {
 			fmt.Println()
 			fmt.Print(proposal.Body)
+		}
+		if pushedPR != nil {
+			fmt.Printf("\nGitOps PR branch=%s pushed=%v digest=%s link=%s\n", pushedPR.Branch, pushedPR.Pushed, pushedPR.Digest, pushedPR.Link)
 		}
 	}
 	switch report.Status {
@@ -863,6 +963,11 @@ func govern(args []string) int {
 	proposal := f.String("proposal", "", "AIProposal YAML/JSON file to validate and evaluate")
 	baseline := f.String("baseline", "", "optional baseline SecurityIntent file for -proposal")
 	rollout := f.String("rollout", "", "RolloutInput YAML/JSON file to evaluate progressive stage gates")
+	rolloutState := f.String("rollout-state", "", "persistent RolloutState JSON/YAML file to inspect or update")
+	updateCluster := f.String("update-cluster", "", "cluster name to update in -rollout-state")
+	updateStatus := f.String("update-status", "", "new target status for -update-cluster (pending, ready, succeeded, failed, halted)")
+	updateVerified := f.Bool("update-verified", false, "mark -update-cluster as independently verified")
+	updateReason := f.String("update-reason", "", "optional reason for -update-cluster")
 	evidence := f.String("evidence", "", "directory containing a diamondkube-evidence bundle chain to verify")
 	provenance := f.String("provenance", "", "directory containing a diamondkube-provenance chain to verify")
 	anchor := f.String("anchor", "", "optional signed EvidenceAnchor file for -evidence")
@@ -893,14 +998,15 @@ func govern(args []string) int {
 		return fail(fmt.Errorf("unexpected %q", f.Arg(0)))
 	}
 	modes := 0
-	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
+	for _, s := range []string{*inherit, *exceptions, *proposal, *rollout, *rolloutState, *evidence, *provenance, *verifyApproval, *compliance, *keygenDir, *createApproval, *anchorEvidence} {
 		if s != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval or -anchor-evidence"))
+		return fail(errors.New("specify exactly one of -inherit, -exceptions, -proposal, -rollout, -rollout-state, -evidence, -provenance, -verify-approval, -compliance, -keygen, -create-approval or -anchor-evidence"))
 	}
+	loadTrustedKey := loadEd25519PublicKey
 	loadPrivateKey := func(path string) (ed25519.PrivateKey, error) {
 		kb, err := os.ReadFile(path)
 		if err != nil {
@@ -920,17 +1026,6 @@ func govern(args []string) int {
 	}
 	if *trustedKey != "" && *verifyApproval == "" && *anchor == "" {
 		return fail(errors.New("-trusted-key requires -verify-approval or -anchor"))
-	}
-	loadTrustedKey := func(path string) ([]ed25519.PublicKey, error) {
-		kb, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(kb)))
-		if err != nil || len(raw) != ed25519.PublicKeySize {
-			return nil, errors.New("trusted key file must contain a base64 Ed25519 public key")
-		}
-		return []ed25519.PublicKey{ed25519.PublicKey(raw)}, nil
 	}
 	writeJSON := func(v any) int {
 		e := json.NewEncoder(os.Stdout)
@@ -997,6 +1092,39 @@ func govern(args []string) int {
 			if !ev.Usable {
 				return 1
 			}
+		}
+		return 0
+	}
+
+	if *rolloutState != "" {
+		st, err := guard.LoadRolloutState(*rolloutState)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "diamondkube govern:", err)
+			return 1
+		}
+		if *updateCluster != "" {
+			if *updateStatus == "" {
+				return fail(errors.New("-update-cluster requires -update-status"))
+			}
+			st, err = guard.UpdateRolloutTarget(st, *updateCluster, *updateStatus, *updateVerified, "", *updateReason, time.Now().UTC())
+			if err != nil {
+				return fail(err)
+			}
+			if err := guard.SaveRolloutState(*rolloutState, st, true); err != nil {
+				return fail(err)
+			}
+		} else if *updateStatus != "" || *updateVerified || *updateReason != "" {
+			return fail(errors.New("-update-status, -update-verified and -update-reason require -update-cluster"))
+		}
+		if *asJSON {
+			if code := writeJSON(st); code != 0 {
+				return code
+			}
+		} else {
+			fmt.Print(st.Plan.Text())
+		}
+		if st.Plan.Halted || (!st.Plan.Complete && len(st.Plan.Ready) == 0) {
+			return 1
 		}
 		return 0
 	}
