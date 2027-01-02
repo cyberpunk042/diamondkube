@@ -137,11 +137,17 @@ Standardizes capability reporting across supported enforcement providers (`kyver
 
 Computes deterministic blast-radius indicators (`PlanImpact`) for a `RemediationPlan` via `AnalyzePlanImpact()`, counting direct writes, GitOps handoffs (`propose-git`), review-only steps, cluster-scoped changes, affected namespaces, exposed apps/attack paths from `Paths`, and explicit unknown effects when exposure data is absent or uncertain.
 
+### impact_sim.go
+
+[`internal/guard/impact_sim.go`](../../internal/guard/impact_sim.go)
+
+Simulates graph-backed policy change impact (`SimulatePlanImpact()`) across a `RemediationPlan` before approval, tracing every step through `SecurityGraph` edges to highlight affected internet-exposed workloads, exploited CVEs, reachable cloud IAM roles, AI lethal-trifecta workloads, and explicit unknown effects (with a decision-support-only disclaimer).
+
 ### security_graph.go
 
 [`internal/guard/security_graph.go`](../../internal/guard/security_graph.go)
 
-Unifies internet exposure, attack paths, policy state, and effective control assurance into one deterministic, sorted `SecurityGraph` via `BuildSecurityGraph()`, with outgoing reachability traversal through `BlastRadius()`.
+Unifies internet exposure, attack paths, RBAC permissions, cloud IAM identities, exploited CVEs, AI lethal-trifecta workloads, policy state, and effective control assurance into one deterministic, sorted `SecurityGraph` via `BuildSecurityGraph()`, with `BlastRadius()` (outgoing), `Incoming()` (reverse), and `CriticalWorkloads()` queries.
 
 ### gitops_plan.go
 
