@@ -218,6 +218,32 @@ jobs:
           kubectl get validatingpolicies,imagevalidatingpolicies -o yaml || true
           kubectl logs -n kyverno -l app.kubernetes.io/component=admission-controller --tail=100 || true
 
+  # Isolated deployment acceptance: exercise the actual image, probes, PVC and RBAC.
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: go.mod}
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with: {cluster_name: diamondkube-controller, node_image: kindest/node:v1.37.0}
+      - name: Install Kyverno
+        run: |
+          command=$(go test -count=1 -v -run TestKyvernoCommand ./internal/guard/ | sed -n 's/^.*COMMAND //p')
+          test -n "$command"
+          $command --kube-context kind-diamondkube-controller --timeout 5m
+      - name: Build the actual controller image
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o dist/diamondkube-amd64 .
+          cp LICENSE dist/LICENSES.txt
+          docker build --build-arg TARGETARCH=amd64 -t diamondkube.test/diamondkube:ci .
+          kind load docker-image diamondkube.test/diamondkube:ci --name diamondkube-controller
+      - name: Controller deployment and recovery
+        run: demo/controller-smoke.sh ./dist/diamondkube-amd64
+
   # The newest Kubernetes, with its new way to add containers to a running pod. kind hasn't published this
   # node image for everyone yet, so this is the one that kind itself uses, by its exact content.
   newest-kubernetes:
@@ -1114,7 +1140,7 @@ jobs:
   # The watcher's image. It only comes out when every test above passed.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [unit, systems, packages, demo, agents, node-tools, kyverno, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
+    needs: [unit, systems, packages, demo, agents, node-tools, kyverno, controller, newest-kubernetes, ask, apps, tools, argo, visitors, egress, kubearmor, tetragon, istio, linkerd, databases, cilium, calico, learn, nodes, size, clusters, prometheus, vulnerabilities, kubescape, old-policies]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

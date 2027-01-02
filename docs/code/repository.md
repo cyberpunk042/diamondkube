@@ -50,6 +50,7 @@ The folder `demo` makes clusters to try things on. CI uses the same files, so th
 | [`audited.sh`](../../demo/audited.sh) | Makes the audit policy and the key for `audited-kind.yaml`. Run it first |
 | [`sign.sh`](../../demo/sign.sh) | Fills a registry with images that are signed in every way we support, unsigned, or signed by a stranger, some with proof of how they were built. Makes the keys |
 | [`node-tools.sh`](../../demo/node-tools.sh) | Downloads what the makers of tools like Longhorn publish. It installs nothing: a test reads the files |
+| [`controller-smoke.sh`](../../demo/controller-smoke.sh) | Deploys the shipping observe-only controller on a disposable kind cluster, injects API, leadership and storage faults, and verifies persistent evidence and absence of policy writes |
 | [`pretend.sh`](../../demo/pretend.sh) | Runs tests for real clusters against the pretend one of [the browser demo](demo.md) |
 | [`size.sh`](../../demo/size.sh) | Adds 200 pretend nodes and 2,000 pretend apps. Kwok plays the nodes, and everything else is real |
 
